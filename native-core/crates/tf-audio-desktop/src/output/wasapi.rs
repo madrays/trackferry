@@ -1,4 +1,4 @@
-//! Windows WASAPI 共享模式与独占模式（位完美）输出后端。
+//! Windows WASAPI 共享模式与独占模式输出后端。
 //!
 //! 在 Windows 目标平台下通过 `windows` crate 直接调用：
 //! - `IMMDeviceEnumerator` 枚举音频端点设备

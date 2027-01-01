@@ -1,11 +1,13 @@
 use crate::decoder::PcmSource;
 use crate::dsp::{ReplayGainLimiter, ReplayGainMode};
+use crate::error::AudioResult;
 use crate::tags::ReplayGain;
 
 // 撤销和实际接管在同一把锁下判定。锁内不探测文件、不解码、不等声卡。
 #[derive(Default)]
 pub(crate) struct NextSlot {
     pub pending: Option<(u64, Box<dyn PcmSource>)>,
+    pub writing: Option<u64>,
     pub started: u64,
 }
 
@@ -39,7 +41,25 @@ pub(crate) struct Overlap {
 }
 
 impl Overlap {
-    // 每帧共用一对互补系数。先分别应用增益，再进同一条 EQ、音量和限幅链路。
+    // 先取旧曲，按已取得的帧数读取新曲。任一侧暂时没有数据时，把 Buffering
+    // 交回工作循环，保留已有采样和包络进度，仍可响应暂停、拖动与停止。
+    pub fn read(
+        &mut self,
+        next: &mut dyn PcmSource,
+        out: &mut Vec<f32>,
+        max: usize,
+    ) -> AudioResult<usize> {
+        if self.tail.is_empty() {
+            let count = max.min((self.total - self.done) as usize);
+            if self.source.read_frames(&mut self.tail, count)? == 0 {
+                self.done = self.total;
+                return next.read_frames(out, max);
+            }
+        }
+        let channels = self.source.format_info().channels.max(1) as usize;
+        next.read_frames(out, max.min(self.tail.len() / channels))
+    }
+
     pub fn mix(
         &mut self,
         samples: &mut [f32],
@@ -47,34 +67,25 @@ impl Overlap {
         mode: ReplayGainMode,
     ) -> bool {
         let channels = self.source.format_info().channels.max(1) as usize;
-        let count = (samples.len() / channels).min((self.total - self.done) as usize);
         let old = self.tags.limiter(mode).linear_gain();
         let new = gain.linear_gain();
-        // 淡化起点可能落在一个网络解码块中间。先读完这个块，再取后续块，短读不等于曲终。
-        let mut mixed = 0;
-        while mixed < count {
-            let read = self
-                .source
-                .read_frames(&mut self.tail, count - mixed)
-                .unwrap_or(0);
-            if read == 0 {
-                break;
+        if self.done == self.total {
+            for sample in samples {
+                *sample *= new;
             }
-            for (i, frame) in samples[mixed * channels..(mixed + read) * channels]
-                .chunks_exact_mut(channels)
-                .enumerate()
-            {
-                let t = (self.done + i as u64 + 1) as f32 / self.total as f32;
-                for (j, s) in frame.iter_mut().enumerate() {
-                    *s = self.tail[i * channels + j] * old * (1.0 - t) + *s * new * t;
-                }
+            return true;
+        }
+        for (frame, previous) in samples
+            .chunks_exact_mut(channels)
+            .zip(self.tail.chunks_exact(channels))
+        {
+            self.done += 1;
+            let t = self.done as f32 / self.total as f32;
+            for (s, prev) in frame.iter_mut().zip(previous) {
+                *s = *prev * old * (1.0 - t) + *s * new * t;
             }
-            mixed += read;
-            self.done += read as u64;
         }
-        for sample in &mut samples[mixed * channels..] {
-            *sample *= new;
-        }
-        self.done == self.total || mixed < count
+        self.tail.drain(..samples.len());
+        self.done == self.total
     }
 }

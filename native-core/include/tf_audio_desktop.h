@@ -77,7 +77,7 @@ char* tf_audio_set_volume(TfAudioHandle* handle, float volume);
 /** 切换 8 套全端一致 EQ 预设（flat / bass_boost / vocal_clear / pop / classical / jazz / rock / late_night）。 */
 char* tf_audio_set_eq_preset(TfAudioHandle* handle, const char* preset_name);
 
-/** 切换共享模式 / 独占位完美模式（WASAPI Exclusive / CoreAudio Hog）。 */
+/** 切换共享模式 / 独占模式（WASAPI Exclusive / CoreAudio Hog）。 */
 char* tf_audio_set_exclusive(TfAudioHandle* handle, bool exclusive);
 
 /** 高频无锁读取 32 段出声对齐 FFT 频谱与峰值（调用方需提供 32 个 float 空间）。 */

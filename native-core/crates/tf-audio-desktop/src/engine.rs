@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -116,6 +116,7 @@ struct SharedAtomics {
     volume_bits: AtomicU32,
     exclusive: AtomicBool,
     next: Mutex<NextSlot>,
+    first_write_done: Condvar,
     seek_generation: AtomicU64,
     seekable: AtomicBool,
     frame_sequence: AtomicU64,
@@ -172,6 +173,7 @@ impl DesktopAudioEngine {
             volume_bits: AtomicU32::new(0.85f32.to_bits()),
             exclusive: AtomicBool::new(false),
             next: Mutex::default(),
+            first_write_done: Condvar::new(),
             seek_generation: AtomicU64::new(0),
             seekable: AtomicBool::new(true),
             frame_sequence: AtomicU64::new(0),
@@ -333,6 +335,7 @@ impl DesktopAudioEngine {
         let mut slot = self.shared.next.lock().unwrap();
         if token == 0
             || slot.pending.is_some()
+            || slot.writing.is_some()
             || !self.shared.is_playing.load(Ordering::Acquire)
             || source.format_info().sample_rate != self.shared.sample_rate.load(Ordering::Relaxed)
         {
@@ -344,8 +347,14 @@ impl DesktopAudioEngine {
 
     pub(crate) fn transitioned(&self, token: u64, cancel: bool) -> bool {
         let mut slot = self.shared.next.lock().unwrap();
-        if cancel && slot.pending.as_ref().is_some_and(|p| p.0 == token) {
-            slot.pending = None;
+        if cancel {
+            if slot.pending.as_ref().is_some_and(|p| p.0 == token) {
+                slot.pending = None;
+            }
+            // 已送往输出后无法撤销。只有同步撤销需要等这一次写入的结果，普通时钟轮询不等待。
+            while slot.writing == Some(token) {
+                slot = self.shared.first_write_done.wait(slot).unwrap();
+            }
         }
         token != 0 && token == slot.started
     }
@@ -506,20 +515,51 @@ impl Drop for DesktopAudioEngine {
     }
 }
 
-fn publish_transition(
-    shared: &SharedAtomics,
-    source: &dyn PcmSource,
-    slot: &mut NextSlot,
-    token: u64,
-) {
-    shared
-        .duration_ms
-        .store(source.format_info().duration_ms, Ordering::Relaxed);
-    shared
-        .seekable
-        .store(source.is_seekable(), Ordering::Relaxed);
-    shared.position_ms.store(0, Ordering::Relaxed);
-    slot.started = token;
+struct FirstBlock {
+    source: Box<dyn PcmSource>,
+    samples: Vec<f32>,
+    frames: usize,
+}
+
+impl SharedAtomics {
+    // 先取到旧曲的最后一段或 EOF，再认领下一项。等待旧曲缓冲时仍可以撤销。
+    fn begin_first_write(&self, current: &dyn PcmSource, limit: usize) -> Option<FirstBlock> {
+        let mut source = {
+            let mut slot = self.next.lock().unwrap();
+            if !slot.ready(current) {
+                return None;
+            }
+            let (token, source) = slot.pending.take()?;
+            slot.writing = Some(token);
+            source
+        };
+        let mut samples = Vec::with_capacity(2048);
+        if let Ok(frames) = source.read_frames(&mut samples, limit) {
+            if frames > 0 {
+                return Some(FirstBlock {
+                    source,
+                    samples,
+                    frames,
+                });
+            }
+        }
+        // 未备好时保留旧曲全部采样，实际曲终交给原路径重试。
+        self.finish_first_write(None);
+        None
+    }
+
+    fn finish_first_write(&self, accepted: Option<&dyn PcmSource>) {
+        let mut slot = self.next.lock().unwrap();
+        if let Some(token) = slot.writing.take() {
+            if let Some(source) = accepted {
+                self.duration_ms
+                    .store(source.format_info().duration_ms, Ordering::Relaxed);
+                self.seekable.store(source.is_seekable(), Ordering::Relaxed);
+                slot.started = token;
+            }
+            self.first_write_done.notify_all();
+        }
+    }
 }
 
 fn run_audio_worker(
@@ -888,55 +928,58 @@ fn run_audio_worker(
             continue;
         };
 
-        let mut count = 1024;
-        if overlap.is_none() {
-            let mut slot = shared.next.lock().unwrap();
-            if let Some((before, frames)) =
-                slot.frames_before_mix(src.as_ref(), shared.crossfade_ms.load(Ordering::Relaxed))
-            {
-                if before == 0 {
-                    let (token, upcoming) = slot.pending.take().unwrap();
+        let mut first_write = false;
+        let block = if let Some(old) = &mut overlap {
+            old.read(src.as_mut(), &mut pcm_buf, 1024)
+        } else {
+            let plan = shared
+                .next
+                .lock()
+                .unwrap()
+                .frames_before_mix(src.as_ref(), shared.crossfade_ms.load(Ordering::Relaxed));
+            let (count, fade_frames) = match plan {
+                Some((0, length)) => (length.min(1024) as usize, length),
+                Some((before, _)) => (before.min(1024) as usize, 0),
+                None => (1024, 0),
+            };
+            src.read_frames(&mut pcm_buf, count).map(|frames| {
+                if frames > 0 && fade_frames == 0 {
+                    return frames;
+                }
+                let limit = if frames == 0 { 1024 } else { frames };
+                let Some(head) = shared.begin_first_write(src.as_ref(), limit) else {
+                    return frames;
+                };
+                let previous = std::mem::replace(src, head.source);
+                let tail = std::mem::replace(&mut pcm_buf, head.samples);
+                if frames > 0 {
                     overlap = Some(Overlap {
-                        source: std::mem::replace(src, upcoming),
+                        source: previous,
                         tags: gain,
-                        total: frames,
+                        total: fade_frames,
                         done: 0,
-                        tail: Vec::with_capacity(2048),
+                        tail,
                     });
-                    gain = src.replay_gain();
-                    rg = gain.limiter(rg.mode);
-                    publish_transition(&shared, src.as_ref(), &mut slot, token);
-                } else {
-                    count = before.min(1024) as usize;
                 }
-            }
-        }
+                gain = src.replay_gain();
+                rg = gain.limiter(rg.mode);
+                first_write = true;
+                head.frames
+            })
+        };
 
-        match src.read_frames(&mut pcm_buf, count) {
+        match block {
             Ok(0) => {
+                // 未准备好或格式不匹配，按实际结束位置交给上层正常切歌。
                 let mut slot = shared.next.lock().unwrap();
-                if slot.ready(src.as_ref()) {
-                    let (token, upcoming) = slot.pending.take().unwrap();
-                    *src = upcoming;
-                    gain = src.replay_gain();
-                    rg = gain.limiter(rg.mode);
-                    overlap = None;
-                    publish_transition(&shared, src.as_ref(), &mut slot, token);
-                } else {
-                    // 格式不匹配时让原来的曲终流程重开设备，保留失败回退。
-                    slot.pending = None;
-
-                    // 总长可能是估的，也可能未知。放完就以实际位置为准：界面拿位置和总长比，
-                    // 差几秒就一直等不到“播完”，也就不切下一首。位置也要走到底，不再扣输出延迟：
-                    // 比延迟还短的片段否则会停在 0，和没放过一样。
-                    let position = src.position_ms();
-                    shared.position_ms.store(position, Ordering::Relaxed);
-                    shared.duration_ms.store(position, Ordering::Relaxed);
-                    is_playing = false;
-                    shared.is_playing.store(false, Ordering::Release);
-                    drop(slot);
-                    let _ = backend.drain();
-                }
+                slot.pending = None;
+                let position = src.position_ms();
+                shared.position_ms.store(position, Ordering::Relaxed);
+                shared.duration_ms.store(position, Ordering::Relaxed);
+                is_playing = false;
+                shared.is_playing.store(false, Ordering::Release);
+                drop(slot);
+                let _ = backend.drain();
             }
             Ok(frames) => {
                 let mixed = overlap.is_some();
@@ -967,7 +1010,16 @@ fn run_audio_worker(
                         pcm_buf[i * 2 + 1] = pcm_buf[i];
                     }
                 }
-                if let Err(e) = backend.write_interleaved_f32(&pcm_buf) {
+                if let Err(e) = backend.write_interleaved_f32(&pcm_buf).and_then(|written| {
+                    if written == 0 {
+                        Err(AudioError::OutputDevice("输出未接收音频".into()))
+                    } else {
+                        Ok(())
+                    }
+                }) {
+                    if first_write {
+                        shared.finish_first_write(None);
+                    }
                     *shared.last_error.lock().unwrap() = Some(e.to_string());
                     is_playing = false;
                     shared.is_playing.store(false, Ordering::Relaxed);
@@ -977,6 +1029,9 @@ fn run_audio_worker(
                 // 按输出延迟推算真实出声时刻
                 let pos = src.position_ms().saturating_sub(latency_ms);
                 shared.position_ms.store(pos, Ordering::Relaxed);
+                if first_write {
+                    shared.finish_first_write(Some(src.as_ref()));
+                }
                 // 无声卡测试后端按轻微节流推进，避免空转吃满单核同时保证测试高速完成
                 if shared.backend_name == "null" {
                     thread::sleep(Duration::from_millis(2));
@@ -1002,6 +1057,7 @@ mod tests {
         output: Arc<Mutex<Vec<f32>>>,
         config: Option<OutputStreamConfig>,
         start: Option<mpsc::Receiver<()>>,
+        fail_at: Option<usize>,
     }
     impl AudioBackend for Recorder {
         fn backend_name(&self) -> &'static str {
@@ -1026,7 +1082,11 @@ mod tests {
             if let Some(rx) = self.start.take() {
                 rx.recv_timeout(Duration::from_secs(2)).unwrap();
             }
-            self.output.lock().unwrap().extend(buf.iter().step_by(2));
+            let mut output = self.output.lock().unwrap();
+            if self.fail_at == Some(output.len() / 2) {
+                return Err(AudioError::OutputDevice("测试设备写入失败".into()));
+            }
+            output.extend_from_slice(buf);
             Ok(buf.len() / 2)
         }
         fn output_latency_ms(&self) -> u64 {
@@ -1040,12 +1100,45 @@ mod tests {
         }
     }
 
+    // 和网络缓冲器一样，先返回短块，再暂时缺数据，然后继续交付完整曲尾。
+    struct DelayedTail(SymphoniaDecoder, bool);
+    impl PcmSource for DelayedTail {
+        fn format_info(&self) -> &crate::decoder::AudioFormatInfo {
+            self.0.format_info()
+        }
+        fn remaining_frames(&self) -> Option<u64> {
+            self.0.remaining_frames()
+        }
+        fn read_frames(&mut self, out: &mut Vec<f32>, max: usize) -> AudioResult<usize> {
+            if self.remaining_frames() == Some(2400) {
+                return self.0.read_frames(out, max.min(71));
+            }
+            if self.remaining_frames() == Some(2329) && !self.1 {
+                self.1 = true;
+                out.clear();
+                return Err(AudioError::Buffering);
+            }
+            self.0.read_frames(out, max)
+        }
+        fn seek_ms(&mut self, at: u64) -> AudioResult<u64> {
+            self.0.seek_ms(at)
+        }
+        fn position_ms(&self) -> u64 {
+            self.0.position_ms()
+        }
+    }
+
+    enum Input {
+        File,
+        Buffered,
+        Delayed,
+    }
     fn render_pair(
         ext: &str,
         ms: u32,
         cancel: bool,
         mode: ReplayGainMode,
-        buffered: bool,
+        input: Input,
     ) -> Vec<f32> {
         let output = Arc::new(Mutex::new(vec![]));
         let (tx, rx) = mpsc::channel();
@@ -1053,18 +1146,25 @@ mod tests {
             output: output.clone(),
             config: None,
             start: Some(rx),
+            fail_at: None,
         }));
         engine.set_volume(1.0).unwrap();
         engine.set_crossfade_ms(ms).unwrap();
         engine.set_replay_gain_mode(mode).unwrap();
         let path = format!("../../testdata/seam/0.{ext}");
-        if buffered {
-            let source = SymphoniaDecoder::open_file(path).unwrap();
-            let pcm = crate::pcm_buffer::BufferedPcm::start(Box::new(source), true, Arc::default())
-                .unwrap();
-            engine.load_prepared(Box::new(pcm), None, false).unwrap();
-        } else {
-            engine.play_file_sync(path, None, None, None).unwrap();
+        match input {
+            Input::File => engine.play_file_sync(path, None, None, None).unwrap(),
+            Input::Buffered => {
+                let source = SymphoniaDecoder::open_file(path).unwrap();
+                let pcm =
+                    crate::pcm_buffer::BufferedPcm::start(Box::new(source), true, Arc::default())
+                        .unwrap();
+                engine.load_prepared(Box::new(pcm), None, false).unwrap();
+            }
+            Input::Delayed => {
+                let source = DelayedTail(SymphoniaDecoder::open_file(path).unwrap(), false);
+                engine.load_prepared(Box::new(source), None, false).unwrap();
+            }
         }
         let mut next = SymphoniaDecoder::open_file(format!("../../testdata/seam/1.{ext}")).unwrap();
         next.prime().unwrap();
@@ -1087,22 +1187,77 @@ mod tests {
     }
 
     #[test]
+    fn temporary_tail_starvation_preserves_both_streams() {
+        let direct = render_pair("flac", 50, false, ReplayGainMode::Off, Input::File);
+        let delayed = render_pair("flac", 50, false, ReplayGainMode::Off, Input::Delayed);
+        assert_eq!(direct.len(), delayed.len());
+        assert_eq!(
+            direct
+                .iter()
+                .zip(delayed)
+                .position(|(a, b)| a.to_bits() != b.to_bits()),
+            None
+        );
+    }
+
+    #[test]
+    fn failed_first_write_never_publishes_the_incoming_song() {
+        for fade in [0, 50] {
+            let (tx, rx) = mpsc::channel();
+            let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+                output: Arc::default(),
+                config: None,
+                start: Some(rx),
+                fail_at: Some(12137 - fade * 48),
+            }));
+            engine.set_crossfade_ms(fade as u32).unwrap();
+            engine
+                .play_file_sync("../../testdata/seam/0.flac", None, None, None)
+                .unwrap();
+            let next = SymphoniaDecoder::open_file("../../testdata/seam/1.flac").unwrap();
+            assert!(engine.queue_next(6, Box::new(next)));
+            tx.send(()).unwrap();
+            for _ in 0..500 {
+                if !engine.read_clock().2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+            assert!(engine.snapshot().last_error.is_some());
+            assert!(!engine.transitioned(6, false), "fade={fade}");
+            assert_eq!(engine.read_clock().1, 252);
+        }
+    }
+
+    #[test]
+    fn recorder_captures_right_channel_independently() {
+        let mut sink = Recorder {
+            output: Arc::default(),
+            config: None,
+            start: None,
+            fail_at: None,
+        };
+        sink.write_interleaved_f32(&[0.1, -0.2, 0.3, -0.4]).unwrap();
+        assert_eq!(*sink.output.lock().unwrap(), [0.1, -0.2, 0.3, -0.4]);
+    }
+
+    #[test]
     fn gapless_output_matches_decoded_samples_after_startup_ramp() {
         for ext in ["flac", "mp3", "m4a"] {
-            let output = render_pair(ext, 0, false, ReplayGainMode::Off, false);
+            let output = render_pair(ext, 0, false, ReplayGainMode::Off, Input::File);
             let mut expected = Vec::new();
             for i in 0..2 {
                 let mut src =
                     SymphoniaDecoder::open_file(format!("../../testdata/seam/{i}.{ext}")).unwrap();
                 let mut buf = Vec::new();
                 src.read_frames(&mut buf, 24000).unwrap();
-                expected.extend(buf.iter().step_by(2).copied());
+                expected.extend_from_slice(&buf);
             }
-            assert_eq!(output.len(), 21804);
+            assert_eq!(output.len(), 21804 * 2);
             assert!(
-                output[1024..]
+                output[2048..]
                     .iter()
-                    .zip(&expected[1024..])
+                    .zip(&expected[2048..])
                     .all(|(a, b)| a.to_bits() == b.to_bits()),
                 "{ext}"
             );
@@ -1111,8 +1266,8 @@ mod tests {
 
     #[test]
     fn range_decoder_keeps_sub_millisecond_frames_across_split_chunks() {
-        let direct = render_pair("flac", 50, false, ReplayGainMode::Album, false);
-        let streamed = render_pair("flac", 50, false, ReplayGainMode::Album, true);
+        let direct = render_pair("flac", 50, false, ReplayGainMode::Album, Input::File);
+        let streamed = render_pair("flac", 50, false, ReplayGainMode::Album, Input::Buffered);
         assert_eq!(streamed.len(), direct.len());
         assert!(streamed
             .iter()
@@ -1122,18 +1277,22 @@ mod tests {
 
     #[test]
     fn overlap_uses_both_tracks_and_never_leaks_gain_or_cancelled_audio() {
-        let off = render_pair("flac", 0, false, ReplayGainMode::Off, false);
-        let faded = render_pair("flac", 50, false, ReplayGainMode::Track, false);
+        let off = render_pair("flac", 0, false, ReplayGainMode::Off, Input::File);
+        let faded = render_pair("flac", 50, false, ReplayGainMode::Track, Input::File);
         let start = 12137 - 2400;
-        assert_eq!(faded.len(), off.len() - 2400);
+        assert_eq!(faded.len(), off.len() - 2400 * 2);
         for i in 0..2400 {
             let t = (i + 1) as f32 / 2400.0;
-            let expected = off[start + i] * (0.98 / 0.8) * (1.0 - t) + off[12137 + i] * t;
-            assert!((faded[start + i] - expected).abs() < 0.000001);
+            for channel in 0..2 {
+                let a = (start + i) * 2 + channel;
+                let b = (12137 + i) * 2 + channel;
+                let expected = off[a] * (0.98 / 0.8) * (1.0 - t) + off[b] * t;
+                assert!((faded[a] - expected).abs() < 0.000001);
+            }
         }
-        assert_eq!(&faded[12137..], &off[12137 + 2400..]);
-        let cancelled = render_pair("flac", 50, true, ReplayGainMode::Off, false);
-        assert_eq!(&cancelled, &off[..12137]);
+        assert_eq!(&faded[12137 * 2..], &off[(12137 + 2400) * 2..]);
+        let cancelled = render_pair("flac", 50, true, ReplayGainMode::Off, Input::File);
+        assert_eq!(&cancelled, &off[..12137 * 2]);
     }
 
     #[test]
