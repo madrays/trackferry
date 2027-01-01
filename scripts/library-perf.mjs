@@ -56,9 +56,14 @@ try {
     localStorage.setItem('trackferry.play-output', 'here');
     localStorage.setItem('trackferry.preload', JSON.stringify({network: 'all'}));
     // 仅探测解码后的非静音样本，输出增益为零。不能据此判断声卡何时出声。
+    // 分开记媒体事件和采样。首次建立测量用的音频图也有开销，不能归给取流接口。
     let analyser;
+    document.addEventListener('loadedmetadata', e => {
+      if (e.target.tagName === 'AUDIO') window.metadata = performance.now();
+    }, true);
     document.addEventListener('playing', e => {
       if (e.target.tagName !== 'AUDIO') return;
+      window.started = performance.now();
       if (!analyser) {
         const ctx = new AudioContext();
         analyser = ctx.createAnalyser();
@@ -91,7 +96,12 @@ try {
   for (const [key, selector] of [['play', '.catalog .track-lead button'], ['next', '.nowbar-next:visible']]) {
     await page.locator(selector).first().click();
     await page.waitForFunction(() => window.signal > window.tap);
-    result['ui.' + key + 'PCM'] = await page.evaluate(() => window.signal - window.tap);
+    const [meta, playing, pcm] = await page.evaluate(() =>
+      [window.metadata, window.started, window.signal].map(t => t - window.tap));
+    assert.ok(meta >= 0 && playing >= meta && pcm >= playing);
+    result['ui.' + key + 'Metadata'] = meta;
+    result['ui.' + key + 'Playing'] = playing;
+    result['ui.' + key + 'PCM'] = pcm;
     if (key === 'play') {
       const prefetched = await page.waitForResponse(r => r.headers()['x-trackferry-preload'] === '1');
       await prefetched.finished();
