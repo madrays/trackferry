@@ -114,11 +114,20 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
         {
             "/api/client/v1/ping" => (200, """{"capabilities":{"play_sessions":true}}"""),
             "/api/client/v1/play-sessions" => (201, """{"id":"full","total":20001,"index":20000}"""),
+            "/api/client/v1/outputs/tv/commands" => (200, """{"confirmed":true}"""),
             "/api/devices/desk/handoff" => (200, """{"confirmed":false}"""),
             _ => (500, "{}")
         };
-        Assert.False(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv", rows, 20000, TimeSpan.Zero));
-        Assert.Empty(_calls);
+        // 电视也可接力，发的是完整会话的编号，只有服务端能按位置取其中两万首。
+        Assert.True(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv", rows, 20000, TimeSpan.FromSeconds(7)));
+        Assert.Equal("POST /api/client/v1/outputs/tv/commands", _calls.Last());
+        using (var tv = System.Text.Json.JsonDocument.Parse(_bodies.Last()))
+        {
+            Assert.Equal("full", tv.RootElement.GetProperty("from").GetProperty("session").GetString());
+            Assert.Equal(7000, tv.RootElement.GetProperty("position_ms").GetInt32());
+            Assert.True(tv.RootElement.GetProperty("wait_for_confirmation").GetBoolean());
+            Assert.False(tv.RootElement.TryGetProperty("items", out _));
+        }
         Assert.False(await _repository.HandoffToRemoteAsync(OutputTargetKind.XiaoAiSpeaker, "desk", rows, 20000, TimeSpan.Zero));
         Assert.Contains("POST /api/devices/desk/handoff", _calls);
         using var body = System.Text.Json.JsonDocument.Parse(_bodies.Last());

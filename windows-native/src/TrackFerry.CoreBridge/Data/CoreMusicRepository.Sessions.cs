@@ -137,6 +137,51 @@ public sealed partial class CoreMusicRepository
 
     private sealed class SessionConnectionException() : IOException("无法连接播放列表服务");
 
+    private async Task<JsonElement> CreateFolderSessionAsync(long account, string id, bool recursive, string sort,
+        string? selected, FolderResumeInfo? saved, bool restart, string mode, CancellationToken ct)
+    {
+        if (!await HasSessionsAsync(account, ct).ConfigureAwait(false)) throw new FolderQueueLimitException();
+        // 整夹不传 position_ms，服务端才会查这个范围的上次进度。
+        var body = new Dictionary<string, object>
+        {
+            ["key"] = Guid.NewGuid().ToString("N"), ["source"] = new { type = "folder", id, recursive, sort },
+            ["from_start"] = restart, ["mode"] = mode
+        };
+        if (selected != null)
+        {
+            body["track_id"] = long.Parse(selected);
+            body["position_ms"] = saved?.PositionMs ?? 0;
+        }
+        return await SessionRequestAsync(account, HttpMethod.Post, Sessions, body, ct).ConfigureAwait(false);
+    }
+
+    // 直接送电视时只核对当前条目，让服务端从这份会话取歌，避免把整个目录读回再上传。
+    internal async Task<(string Session, string Title, string Playlist, string Mode, TimeSpan Position, int Total)>
+        OpenTvFolderAsync(long account, string id, bool recursive, string sort, string? trackId,
+            FolderResumeInfo? resume, bool restart, string mode, CancellationToken ct)
+    {
+        var saved = !restart && trackId == null && resume?.Recursive == recursive ? resume : null;
+        var selected = trackId ?? saved?.TrackId;
+        if (selected != null && (!long.TryParse(selected, out var number) || number <= 0))
+            throw new InvalidDataException("曲目已移走，请刷新文件夹");
+        var state = await CreateFolderSessionAsync(account, id, recursive, sort, selected, saved, restart, mode, ct).ConfigureAwait(false);
+        var index = GetInt(state, "index", -1);
+        var total = GetInt(state, "total");
+        if (GetStr(state, "id") is not { Length: > 0 } session || GetInt(state, "skipped") != 0 ||
+            index < 0 || index >= total || !state.TryGetProperty("window", out var window))
+            throw new InvalidDataException("未能确认待播放的歌曲，请刷新文件夹");
+        foreach (var row in window.EnumerateArray())
+        {
+            if (GetInt(row, "index", -1) != index || GetInt(row, "slot", -1) != GetInt(state, "at", -2) ||
+                GetInt(row, "round") != GetInt(state, "round")) continue;
+            if (!GetBool(row, "playable") || GetLong(row, "id") <= 0 ||
+                selected != null && GetLong(row, "id").ToString() != selected) break;
+            return (session, GetStr(row, "title") ?? "", GetStr(state, "playlist_id") ?? ("libfolder:" + id + (recursive ? ":recursive" : "")),
+                GetStr(state, "mode") ?? mode, TimeSpan.FromMilliseconds(GetLong(state, "position_ms")), total);
+        }
+        throw new InvalidDataException("曲目已移走，请刷新文件夹");
+    }
+
     internal async Task<PlaybackUpdateState> ReadLargeFolderQueueAsync(string id, bool recursive, string sort,
         string? trackId, FolderResumeInfo? resume, bool restart, string mode, CancellationToken ct)
     {
@@ -149,19 +194,7 @@ public sealed partial class CoreMusicRepository
         {
             try
             {
-                if (!await HasSessionsAsync(account, ct).ConfigureAwait(false)) throw new FolderQueueLimitException();
-                // 整夹不传 position_ms，服务端才会查这个范围的上次进度。
-                var body = new Dictionary<string, object>
-                {
-                    ["key"] = Guid.NewGuid().ToString("N"), ["source"] = new { type = "folder", id, recursive, sort },
-                    ["from_start"] = restart, ["mode"] = mode
-                };
-                if (selected != null)
-                {
-                    body["track_id"] = long.Parse(selected);
-                    body["position_ms"] = saved?.PositionMs ?? 0;
-                }
-                var state = await SessionRequestAsync(account, HttpMethod.Post, Sessions, body, ct).ConfigureAwait(false);
+                var state = await CreateFolderSessionAsync(account, id, recursive, sort, selected, saved, restart, mode, ct).ConfigureAwait(false);
                 var queue = await ReadWindowsAsync(account, state, ct, preserveRanks: true).ConfigureAwait(false);
                 if (selected != null && queue.TrackId != selected)
                     throw new InvalidDataException("曲目已移走，请刷新文件夹");
@@ -224,7 +257,7 @@ public sealed partial class CoreMusicRepository
         int index, TimeSpan position, string? mode, string? list, string? playlist, CancellationToken ct)
     {
         var account = AccountGeneration;
-        if (kind == OutputTargetKind.AndroidTv || !HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
+        if (!HomeControlAllowed || !await HasSessionsAsync(account, ct).ConfigureAwait(false)) return false;
         var songs = queue.Select(t => long.TryParse(t.Id, out var id) && id > 0 ? (object)new { id }
             : new { online = t.Id.StartsWith("online:", StringComparison.OrdinalIgnoreCase) ? t.Id[7..] : t.Id,
                 title = t.Title, artist = t.ArtistName, source = t.EffectiveSourceKey, origin = t.Origin });

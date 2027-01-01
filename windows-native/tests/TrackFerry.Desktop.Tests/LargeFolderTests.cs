@@ -52,6 +52,48 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task TvTakesTheFolderSessionAndAnUnconfirmedTransferLeavesLocalPlaybackRunning()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var tv = new OutputTarget("paired", "电视", OutputTargetKind.AndroidTv, "", true, false);
+        var local = store.ActiveOutputTarget;
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var songs = Enumerable.Range(1, 170000).Select(id => song with { Id = id.ToString() }).ToList();
+        bool confirm = false;
+        _reply = path => path switch
+        {
+            "/api/client/v1/ping" => (200, """{"capabilities":{"play_sessions":true}}"""),
+            "/api/client/v1/play-sessions" => (201, """
+                {"id":"large","total":170000,"at":84999,"index":84999,"mode":"order","position_ms":7200,
+                 "window":[{"slot":84999,"index":84999,"id":85000,"title":"歌曲85000","playable":true}]}
+                """),
+            "/api/client/v1/outputs/paired/commands" => (200, JsonSerializer.Serialize(new { confirmed = confirm })),
+            _ => (200, "{}")
+        };
+        await store.PlayQueueAsync(songs, 84999, startPosition: TimeSpan.FromSeconds(7.2));
+        Assert.True(store.IsPlaying);
+        Assert.Null(store.HandoffRefusal(tv));
+        Assert.False(await store.HandoffCurrentToTargetAsync(tv));
+        Assert.Equal(local, store.ActiveOutputTarget);
+        Assert.True(store.IsPlaying);
+        Assert.Equal("85000", store.CurrentTrack?.Id);
+        Assert.Contains("POST /api/client/v1/outputs/paired/commands", _calls);
+        confirm = true;
+        Assert.True(await store.HandoffCurrentToTargetAsync(tv));
+        Assert.Equal(tv, store.ActiveOutputTarget);
+        _bodies.Clear();
+        await store.PlayLargeFolderAsync(_repository, "demo", true, "title", null, null, false);
+        using var create = JsonDocument.Parse(_bodies.Single(b => b.Contains("folder") && b.Contains("source")));
+        Assert.False(create.RootElement.TryGetProperty("position_ms", out _));
+        Assert.DoesNotContain(_calls, path => path.EndsWith("/window"));
+        using var command = JsonDocument.Parse(_bodies.Single(b => b.Contains("wait_for_confirmation")));
+        Assert.Equal("large", command.RootElement.GetProperty("from").GetProperty("session").GetString());
+        Assert.Equal(7200, command.RootElement.GetProperty("position_ms").GetInt32());
+        Assert.Equal("libfolder:demo:recursive", command.RootElement.GetProperty("playlist_id").GetString());
+    }
+
+    [Fact]
     public async Task LargeFolderAndLibraryKeepTheWholeRoundAcrossPlaybackAndRelay()
     {
         const int count = 170_000;

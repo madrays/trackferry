@@ -85,15 +85,24 @@ public sealed partial class PlaybackStore
         string? trackId, FolderResumeInfo? resume, bool restart, CancellationToken ct = default)
     {
         var target = ActiveOutputTarget;
-        if (target.Kind == OutputTargetKind.AndroidTv) throw new InvalidDataException(TvQueueLimit);
         var view = _view;
         var account = repository.AccountGeneration;
         var mode = PlaybackMode;
         var request = Interlocked.Increment(ref _queueRequest);
-        var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
-            restart, MapModeToApi(mode), ct), ct).ConfigureAwait(false);
         bool Current() => !_disposed && !ct.IsCancellationRequested && view == _view && account == repository.AccountGeneration &&
             ReferenceEquals(repository, _repository);
+        if (target.Kind == OutputTargetKind.AndroidTv)
+        {
+            if (!_homeAllowed) return;
+            var tv = await repository.OpenTvFolderAsync(account, folderId, recursive, sort, trackId, resume, restart,
+                MapModeToApi(mode), ct).ConfigureAwait(false);
+            if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
+            await PushRemoteAsync(target, tv.Title, tv.Total, tv.Position, token => repository.SendRelayAsync(
+                target.Kind, target.Id, new { session = tv.Session }, tv.Position, tv.Mode, null, tv.Playlist, account, token), ct).ConfigureAwait(false);
+            return;
+        }
+        var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
+            restart, MapModeToApi(mode), ct), ct).ConfigureAwait(false);
         if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
         if (!state.Tracks[state.Index].CanPlay) throw new InvalidDataException("这首歌暂时无法播放");
         var position = TimeSpan.FromSeconds(state.Position);
@@ -175,8 +184,6 @@ public sealed partial class PlaybackStore
                 throw new InvalidDataException("这首歌已不可用，请刷新曲库");
             if (!local)
             {
-                if (target.Kind == OutputTargetKind.AndroidTv && selection.Page.Count > ListRules.MaxQueue)
-                    throw new InvalidDataException(TvQueueLimit);
                 var rows = await Task.Run(() => candidate.Complete(ct), ct).ConfigureAwait(false);
                 return Current() && await PushQueueToTargetAsync(target, rows, selection.Index, "全部歌曲", ct: ct).ConfigureAwait(false);
             }
