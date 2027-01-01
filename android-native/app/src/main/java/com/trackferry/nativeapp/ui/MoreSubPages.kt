@@ -222,7 +222,7 @@ private fun SourceBadgeIcon(
 // ═════════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun SubPageGlassDialogSheet(
+internal fun SubPageGlassDialogSheet(
     title: String,
     subtitle: String? = null,
     onDismiss: () -> Unit,
@@ -2806,11 +2806,12 @@ private fun FlowContent(onBack: () -> Unit, pick: String?, pickKey: Int) {
                 val said = (0 until arr.length()).mapNotNull { i ->
                     arr.optJSONObject(i)?.let { flowOfCommand(it, byCommand[it.optLong("id", -1L)], cover, ::formatClock) }
                 }
-                val sent = runs.filter { it.optString("kind") == "push" }.map { flowOfPush(it, cover, ::formatClock) }
+                val attemptsById = runs.map { flowOfRun(it, cover, ::formatClock) }
+                val sent = attemptsById.filterNot { it.cut }
                 // 试过的和点开的那条留着，不被重新读取换掉
                 val kept = (records + liveRecords.values).filter { it.isTry || it.id == selectedRecordId }
                 cuts.clear()
-                cuts.addAll(runs.filter { it.optString("kind") != "push" }.map { flowOfRun(it, cover, ::formatClock) })
+                cuts.addAll(attemptsById.filter { it.cut })
                 records.clear()
                 records.addAll((said + sent + kept).distinctBy { it.id })
             }
@@ -3445,6 +3446,7 @@ internal data class OnlineSourceItem(
     val lastMs: Int = 0,
     val brand: String = "",
     val lastError: String = "",
+    val diagnosis: String? = null,
     val down: Boolean = false,
     val retryAt: Long = 0,
     val ok: Int = 0,
@@ -3558,6 +3560,8 @@ private class SettingsExtraUiState(val session: com.trackferry.nativeapp.data.Ne
     var library by mutableStateOf<LibraryFacts?>(null)
     var servers by mutableStateOf(emptyMap<String, LibraryServerView>())
     var feiniuExpired by mutableStateOf(false)
+    var loginDiagnosis by mutableStateOf<String?>(null)
+    var urlDiagnosis by mutableStateOf<String?>(null)
     var xiaomiRelink by mutableStateOf(false)
     var xiaomiSync by mutableStateOf("")
     var address by mutableStateOf<JSONObject?>(null)
@@ -5176,7 +5180,7 @@ fun SettingsSubPage(
                             lastAt = lastAtStr,
                             lastMs = s.optInt("last_ms", 0),
                             brand = s.optString("brand").trim(),
-                            lastError = s.optString("last_error").trim(),
+                            lastError = s.optString("last_error").trim(), diagnosis = s.optJSONObject("diagnosis")?.toString(),
                             down = sourceDown(s),
                             retryAt = s.optLong("open_until_ms"), ok = s.optInt("ok"), failed = s.optInt("failed"),
                         ),
@@ -5372,6 +5376,7 @@ fun SettingsSubPage(
                         .ifBlank { acc.optString("last_poll_at") }
                     xiaomiReported = true
                     extraUi.xiaomiRelink = acc.optBoolean("relink_required")
+                    extraUi.loginDiagnosis = acc.optJSONObject("diagnosis")?.toString()
                     extraUi.xiaomiSync = acc.optJSONObject("last_sync")?.let(::syncTitle).orEmpty()
                     SettingsSnapshotCache.update(libraryScope) { old ->
                         old.copy(
@@ -5618,6 +5623,7 @@ fun SettingsSubPage(
         extraUi.openCardSeq += 1
         extraUi.openCardRequest = id to extraUi.openCardSeq
     }
+    LaunchedEffect(startGroup) { if (startGroup == "address" || startGroup == "xiaomi") openCard(startGroup) }
     LaunchedEffect(extraUi.openCardSeq) {
         if (extraUi.openCardSeq == 0) return@LaunchedEffect
         val id = extraUi.openCardRequest?.first ?: return@LaunchedEffect
@@ -7110,6 +7116,7 @@ FolderSettingCard(
                 onToggle = { toggleCard("xiaomi") },
             ) {
                 if (xiaomiLinked) {
+                    if (extraUi.xiaomiRelink) DiagnosisLink(extraUi.loginDiagnosis)
                     SettingKeyValueRow("小米 ID", xiaomiUserId.ifBlank { "已绑定" })
                     agoOf(xiaomiLinkedAt).takeIf(String::isNotBlank)?.let { SettingKeyValueRow("关联", it) }
                     agoOf(xiaomiTokenNote).takeIf(String::isNotBlank)?.let { SettingKeyValueRow("访问令牌", "${it}更新，到期前自动续期") }
@@ -7395,6 +7402,7 @@ FolderSettingCard(
                                                     why == "status" -> "已保存，但 /stream/ 返回 HTTP $status，反向代理可能漏转了音频路径。"
                                                     else -> "已保存，但从 NAS 侧没连上：${detail.ifBlank { "网络不可达或路由未回环" }}。"
                                                 }
+                                                extraUi.urlDiagnosis = chk.optJSONObject("diagnosis")?.toString()
                                                 streamUrlResult = ok to msg
                                             }
                                             .onFailure { err ->
@@ -7447,6 +7455,7 @@ FolderSettingCard(
                     )
                 }
                 streamUrlResult?.let { (ok, text) ->
+                    if (!ok) DiagnosisLink(extraUi.urlDiagnosis)
                     Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
                     Text(text, color = if (ok) palette.ok else palette.bad, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.bodyLarge)
                 }
@@ -7893,6 +7902,7 @@ FolderSettingCard(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (src.enabled) DiagnosisLink(src.diagnosis)
                                 }
                             }
                             SourceRate(src.ok, src.failed)

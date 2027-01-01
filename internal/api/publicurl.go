@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"trackferry/internal/config"
+	"trackferry/internal/diagnosis"
+	"trackferry/internal/takeover"
 )
 
 // SettingPublicURL is where speakers are told to fetch audio. It is kept as a setting rather
@@ -225,9 +227,17 @@ func (s *Server) publicURLCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_url", err.Error())
 		return
 	}
+	out, d := probeAddress(r.Context(), clean)
+	if out["ok"] != true {
+		out["diagnosis"] = d
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func probeAddress(ctx context.Context, clean string) (map[string]any, *diagnosis.Report) {
 	nonce := newProbe()
 	defer dropProbe(nonce)
-	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	start := time.Now()
 	out := map[string]any{"url": clean}
@@ -254,7 +264,18 @@ func (s *Server) publicURLCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["ms"] = time.Since(start).Milliseconds()
-	writeJSON(w, http.StatusOK, out)
+	p := takeover.InspectStreamURL(clean)
+	at := fmt.Sprintf("%s · /stream/ · %d ms", p.Summary(), out["ms"])
+	reason := "服务器没有收到取歌地址的 HTTP 回包。"
+	switch out["why"] {
+	case "status":
+		reason = fmt.Sprintf("取歌路径返回 HTTP %d，没拿到验证文件。", out["status"])
+	case "other":
+		reason = "取歌路径返回 HTTP 200，但正文和本次验证文件不符。"
+	case nil:
+		return out, diagnosis.New("A04", "服务器已从取歌地址读回自己的验证文件。", at, "已排除服务器自检失败。还差音箱所在网络的结果，用同一 Wi-Fi 的手机打开「取歌地址」里的网址。", "", "")
+	}
+	return out, diagnosis.New("A03", reason, at, "在「取歌地址」选「填入本机局域网地址」，保留 NAS 映射端口，点「保存并试一下」。", "address", "去改取歌地址")
 }
 
 // probeServe answers publicURLCheck's request, and only for a nonce it handed out.

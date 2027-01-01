@@ -23,7 +23,8 @@ func TestUpgradeFrom41AddsSpeakerSleep(t *testing.T) {
 			must(t, old.apply(ctx, m))
 		}
 	}
-	_, err = old.SyncDevices(ctx, []DiscoveredDevice{{DeviceID: "room"}}, time.Now())
+	// Prepare the actual v41 layout. Current SyncDevices also writes firmware (v43).
+	_, err = raw.Exec(`INSERT INTO devices(device_id,name,first_seen_at,last_seen_at) VALUES('room','room',?,?)`, ts(time.Now()), ts(time.Now()))
 	must(t, err)
 	must(t, raw.Close())
 

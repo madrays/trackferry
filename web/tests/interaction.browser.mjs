@@ -281,3 +281,54 @@ test('歌曲总数返回时，随机播放按钮留在原处', async (t) => {
   const after = await button.boundingBox();
   assert.ok(Math.abs(before.x - after.x) < 1 && Math.abs(before.y - after.y) < 1);
 });
+
+test('接管和历史流转打开同一份脱敏现场，原曲复测不重选随机歌曲', async (t) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+    serviceWorkers: 'block', reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget { close() {} };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async s => { window.copied = s; } } });
+  });
+  const diagnosis = { code: 'F01', action: 'mp3', button: 'verify', copy: 'safe', reason: 'r', fields: [['format', 'FLAC']],
+    timeline: ['12:00:01–12:00:06 +10ms x'], evidence: 'e', advice: 'a' };
+  const run = { id: 12, device_id: 'd1', kind: 'test', started_ms: Date.now() - 12000, source: 'sample',
+    outcome: 'fetched', steps: [], detail: 'private', diagnosis };
+  let check;
+  await page.route('**/*', (route) => {
+    const { origin, pathname } = new URL(route.request().url());
+    if (origin !== 'http://localhost') return route.abort();
+    if (pathname === '/' || pathname.startsWith('/assets/')) return route.fulfill({ path: assets + (pathname === '/' ? '/index.html' : pathname) });
+    if (pathname === '/api/devices/d1/takeover-test') {
+      check = route.request().postDataJSON();
+      return route.fulfill({ json: { ...diagnosis, copy: 'both', check: { ...diagnosis, code: 'S01', action: undefined } } });
+    }
+    return route.fulfill({ json: {
+      '/api/session': { authenticated: true, user: { id: 1, name: '演示', role: 'admin' }, server_id: 'test', can: { settings: true, alarm_devices: '*', manage_lists: 'all' },
+        experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, build: { version: 'test', commit: 'test' } },
+      '/api/devices': { devices: [{ device_id: 'd1', name: 'sample', hardware: 'L05B', mode: 'takeover', alias: '', presence: 'online', model: '', notes: [], in_account: true, takeover_allowed: true, hush: 'normal' }] },
+      '/api/xiaomi': { account: { linked: true } }, '/api/observer': { devices: [] },
+      '/api/ai-mode': { config: { devices: [], chat: {}, speech: {} } },
+      '/api/commands': { commands: [] }, '/api/sources': { sources: [] }, '/api/tv/outputs': { devices: [] },
+      '/api/takeover/runs': { runs: [run], stream_ready: true },
+    }[pathname] ?? {} });
+  });
+  await page.goto('http://localhost/#/speakers');
+  await page.locator('.spk-row button').first().tap();
+  const segment = page.getByRole('dialog').getByRole('tab').last();
+  await segment.tap();
+  assert.equal(await segment.getAttribute('aria-selected'), 'true');
+  await page.locator('.diag-row').tap();
+  const report = page.locator('dialog.diag');
+  assert.ok(!(await report.innerText()).includes(run.detail));
+  await report.getByRole('button', { name: diagnosis.button }).tap();
+  await report.getByText(/S01/).waitFor();
+  assert.deepEqual(check, { source: 'check', run_id: 12, action: 'mp3' });
+  await report.locator('.diag-actions button').last().tap();
+  assert.equal(await page.evaluate(() => window.copied), 'both');
+  await page.goto('http://localhost/#/flow');
+  await page.reload();
+  await page.locator('.flow-more .diag-link').first().tap();
+  assert.equal(await report.locator('.diag-step').count(), 1);
+});

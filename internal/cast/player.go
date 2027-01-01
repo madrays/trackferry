@@ -5,13 +5,16 @@ import (
 	crand "crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/tv"
 )
 
@@ -260,10 +263,21 @@ func (p *player) work(ctx context.Context) {
 					p.ended(jctx)
 				}
 			} else {
+				start := time.Now()
 				err := p.do(jctx, *j.cmd)
 				r := tv.Result{ID: j.cmd.ID, State: "done"}
 				if err != nil {
 					r.State, r.Message = "failed", err.Error()
+					kind := "DLNA"
+					if strings.HasPrefix(p.id, "cast-") {
+						kind = "Chromecast"
+					}
+					stage := "执行指令"
+					var step *castFailure
+					if errors.As(err, &step) {
+						stage = step.stage
+					}
+					r.Diagnosis = diagnosis.New("C01", kind+" 在「"+stage+"」这一步失败。", fmt.Sprintf("本次指令含 %d 首，耗时 %d ms，结果 failed。", len(j.cmd.Items), time.Since(start).Milliseconds()), "点「重新搜索设备」，核对这台设备是否仍出现在投屏列表中。", "cast", "重新搜索设备")
 					p.log.Info("投放　操作没完成", "设备", p.name, "动作", j.cmd.Action, "原因", err.Error())
 				}
 				p.mu.Lock()
@@ -427,6 +441,13 @@ func (p *player) start(ctx context.Context, i int, pos time.Duration) error {
 	return p.startPrepared(ctx, i, pos, m)
 }
 
+type castFailure struct {
+	stage string
+	error
+}
+
+func (e *castFailure) Unwrap() error { return e.error }
+
 func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m Media) error {
 	p.mu.Lock()
 	p.index, p.loading, p.held, p.sawPlaying, p.away = i, true, false, false, false
@@ -443,7 +464,7 @@ func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m 
 	}
 	if err := p.r.Load(ctx, m, pos); err != nil {
 		done(m)
-		return err
+		return &castFailure{"发送音频地址", err}
 	}
 	done(m)
 	// A device takes the address at once and fetches it after; it has started only once it plays.
@@ -461,7 +482,7 @@ func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m 
 			return nil
 		}
 		if err == nil && st.State == Failed {
-			return errors.New("设备放不了这首歌")
+			return &castFailure{"设备回报播放错误", errors.New("设备放不了这首歌")}
 		}
 		select {
 		case <-ctx.Done():
@@ -469,7 +490,7 @@ func (p *player) startPrepared(ctx context.Context, i int, pos time.Duration, m 
 		case <-time.After(tickEvery / 2):
 		}
 	}
-	return errors.New("设备没有开始播放")
+	return &castFailure{"等待设备回报在播", errors.New("设备没有开始播放")}
 }
 
 func (p *player) do(ctx context.Context, c tv.Command) error {
@@ -488,7 +509,7 @@ func (p *player) do(ctx context.Context, c tv.Command) error {
 		// Keep the source and its queue until the target file is ready.
 		prepared, err := p.prepare(ctx, c.Items[c.Index])
 		if err != nil {
-			return err
+			return &castFailure{"准备音频", err}
 		}
 		p.mu.Lock()
 		p.queue, p.revision = slices.Clip(c.Items), token()

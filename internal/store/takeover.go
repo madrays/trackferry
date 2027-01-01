@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"trackferry/internal/diagnosis"
 )
 
 // Takeover outcomes.
@@ -28,19 +30,20 @@ type Step struct {
 
 // TakeoverRun is one takeover attempt.
 type TakeoverRun struct {
-	ID         int64  `json:"id"`
-	DeviceID   string `json:"device_id"`
-	DeviceName string `json:"device_name"`
-	CommandID  int64  `json:"command_id,omitempty"`
-	Kind       string `json:"kind"`
-	Source     string `json:"source"`
-	StartedMS  int64  `json:"started_ms"`
-	UpstreamMS int64  `json:"upstream_ms,omitempty"`
-	FinishedMS int64  `json:"finished_ms,omitempty"`
-	Outcome    string `json:"outcome"`
-	Detail     string `json:"detail,omitempty"`
-	Steps      []Step `json:"steps"`
-	Song       *Song  `json:"song,omitempty"` // sent from the library
+	ID         int64             `json:"id"`
+	DeviceID   string            `json:"device_id"`
+	DeviceName string            `json:"device_name"`
+	CommandID  int64             `json:"command_id,omitempty"`
+	Kind       string            `json:"kind"`
+	Source     string            `json:"source"`
+	StartedMS  int64             `json:"started_ms"`
+	UpstreamMS int64             `json:"upstream_ms,omitempty"`
+	FinishedMS int64             `json:"finished_ms,omitempty"`
+	Outcome    string            `json:"outcome"`
+	Detail     string            `json:"detail,omitempty"`
+	Diagnosis  *diagnosis.Report `json:"diagnosis,omitempty"`
+	Steps      []Step            `json:"steps"`
+	Song       *Song             `json:"song,omitempty"` // sent from the library
 }
 
 // Song is what a run plays.
@@ -86,13 +89,26 @@ func (s *Store) SaveRun(ctx context.Context, r *TakeoverRun) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE takeover_runs SET finished_ms = ?, outcome = ?, detail = ?, steps = ? WHERE id = ?`,
-		r.FinishedMS, r.Outcome, r.Detail, string(steps), r.ID)
+	report := ""
+	if r.Diagnosis != nil {
+		b, _ := json.Marshal(r.Diagnosis)
+		report = string(b)
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE takeover_runs SET finished_ms = ?, outcome = ?, detail = ?, steps = ?, diagnosis = ? WHERE id = ?`,
+		r.FinishedMS, r.Outcome, r.Detail, string(steps), report, r.ID)
+	return err
+}
+
+func (s *Store) SaveRecheck(ctx context.Context, id int64, d *diagnosis.Report) error {
+	b, err := json.Marshal(d)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx, `UPDATE takeover_runs SET recheck=? WHERE id=?`, string(b), id)
+	}
 	return err
 }
 
 const runCols = `r.id, r.device_id, COALESCE(NULLIF(d.alias, ''), d.name, x.name, ''), COALESCE(r.command_id, 0), r.kind, r.source,
-	r.started_ms, r.upstream_ms, r.finished_ms, r.outcome, r.detail, r.steps, r.song
+	r.started_ms, r.upstream_ms, r.finished_ms, r.outcome, r.detail, r.steps, r.song, r.diagnosis,r.recheck
 	FROM takeover_runs r LEFT JOIN devices d ON d.device_id = r.device_id LEFT JOIN removed_devices x ON x.device_id = r.device_id`
 
 // Runs lists recent takeover runs, newest first.
@@ -192,13 +208,22 @@ func (s *Store) FailRunningRuns(ctx context.Context, now time.Time) error {
 
 func scanRun(r scanner) (TakeoverRun, error) {
 	var t TakeoverRun
-	var steps, song string
+	var steps, song, report, check string
 	if err := r.Scan(&t.ID, &t.DeviceID, &t.DeviceName, &t.CommandID, &t.Kind, &t.Source, &t.StartedMS, &t.UpstreamMS, &t.FinishedMS,
-		&t.Outcome, &t.Detail, &steps, &song); err != nil {
+		&t.Outcome, &t.Detail, &steps, &song, &report, &check); err != nil {
 		return t, err
 	}
 	t.Steps = []Step{}
 	json.Unmarshal([]byte(steps), &t.Steps)
+	if report != "" {
+		json.Unmarshal([]byte(report), &t.Diagnosis)
+		if check != "" && t.Diagnosis != nil {
+			var follow diagnosis.Report
+			if json.Unmarshal([]byte(check), &follow) == nil {
+				t.Diagnosis.WithCheck(&follow)
+			}
+		}
+	}
 	if song != "" {
 		json.Unmarshal([]byte(song), &t.Song)
 	}

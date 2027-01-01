@@ -48,7 +48,7 @@ func (s *Server) tvSync(w http.ResponseWriter, r *http.Request) {
 		p.Position < 0 || p.Duration < 0 || p.Count < 0 || p.Count > tv.MaxQueue || p.Index < 0 || (p.Count > 0 && p.Index >= p.Count) ||
 		(p.Queue != nil && len(p.Queue) != p.Count) || !slices.Contains([]string{"idle", "paused", "buffering", "playing", "ended", "error"}, p.Phase) ||
 		!validTVRefs(p.Queue) || !validTVRefs([]tv.Ref{p.Current}) ||
-		(h.Result != nil && (len(h.Result.ID) > 30 || len(h.Result.Message) > 400 || !slices.Contains([]string{"done", "failed"}, h.Result.State))) {
+		(h.Result != nil && (h.Result.Diagnosis != nil || len(h.Result.ID) > 30 || len(h.Result.Message) > 400 || !slices.Contains([]string{"done", "failed"}, h.Result.State))) {
 		writeError(w, 400, "bad_report", "电视播放状态无效")
 		return
 	}

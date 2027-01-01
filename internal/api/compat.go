@@ -1,12 +1,14 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
 	"strings"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
 	"trackferry/internal/takeover"
@@ -87,7 +89,7 @@ func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store
 		} else if s.Stream.PushError(t) != nil {
 			why = stream.ErrUnsupported.Error()
 		}
-		writeError(out, http.StatusBadGateway, "no_audio", why)
+		writeProblem(out, 502, "no_audio", why, diagnosis.Conversion(fmt.Sprintf("请求 MP3 %d kbps，兼容副本返回 HTTP 502。", kbps)))
 	}
 }
 

@@ -46,7 +46,7 @@ func (f *Flow) playback() *Flow {
 		Layers: map[string]any{},
 	}
 	if run, ok := f.Run.(store.TakeoverRun); ok {
-		run.Source, run.Detail = "", "" // free-form track label and diagnostics
+		run.Source, run.Detail, run.Diagnosis = "", "", nil // free-form track label and diagnostics
 		run.Steps = slices.Clone(run.Steps)
 		for i := range run.Steps {
 			run.Steps[i].Detail = ""

@@ -1661,6 +1661,7 @@ class ClientApiService(
 
         fun extractErrorMessage(body: String, fallback: String): String {
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return fallback
+            AdminApiHelper.reportFailure(json)
             return json.optString("message").ifBlank {
                 json.optString("error").ifBlank { fallback }
             }

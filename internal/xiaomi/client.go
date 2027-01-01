@@ -425,6 +425,7 @@ type Device struct {
 	Name     string `json:"name"`
 	Alias    string `json:"alias"`
 	Model    string `json:"model"`
+	Firmware string `json:"romVersion"`
 	Hardware string `json:"hardware"`
 	MiotDID  string `json:"miotDID"`
 	Presence string `json:"presence"`

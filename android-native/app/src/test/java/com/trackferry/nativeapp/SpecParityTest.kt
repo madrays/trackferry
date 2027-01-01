@@ -707,6 +707,24 @@ class SpecParityTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun testAndFlowCarryTheSameExpandableEvidence() {
+        val source = JSONObject("""{"id":123,"kind":"test","device_id":"d","outcome":"fetched","steps":[],"diagnosis":{"code":"T01","reason":"case","timeline":["reading"]}}""")
+        val run = com.trackferry.nativeapp.ui.parseStereoTestRunJson(source)
+        val flow = com.trackferry.nativeapp.ui.flowOfRun(source, { null }, { "" })
+        assertTrue(run.diagnosis != null && run.diagnosis == flow.diagnosis && run.id == flow.runId)
+        source.remove("diagnosis")
+        assertTrue(com.trackferry.nativeapp.ui.parseStereoTestRunJson(source).diagnosis == null)
+        rule.setContent { TrackFerryTheme(preset = ThemePreset.Night) {
+            com.trackferry.nativeapp.ui.DiagnosisSheet(JSONObject(run.diagnosis!!)) {}
+        } }
+        rule.mainClock.advanceTimeBy(900)
+        rule.onNodeWithTag("diagnosis.reason", useUnmergedTree = true).assertIsDisplayed()
+        val time = rule.onNodeWithTag("diagnosis.timeline", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(time.config.getOrNull(SpecFont)?.first == DesignTokens.TypeSize.micro.value)
+    }
+
+    @Test
     fun wmaPreferenceUsesTheSpeakerSwitchAndDisablesDuringSave() {
         val checked = androidx.compose.runtime.mutableStateOf(false)
         val layout = DesignTokens.Layout

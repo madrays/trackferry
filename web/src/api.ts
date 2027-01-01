@@ -27,7 +27,7 @@ export interface TVSnapshot { playback: TVPlayback; items: TVTrack[]; whole?: fa
 /** What another output plays, for a list too long to go through this page: the server hands it on itself. */
 export interface RelayFrom { output?: string; /** this device's own list, instead of output */ session?: string; run_id?: number; revision?: string; entry?: string; swap?: TVRef }
 export interface TVCommand extends QueueScope { action: 'load' | 'insert' | 'play' | 'pause' | 'stop' | 'next' | 'previous' | 'seek' | 'jump' | 'mode' | 'remove' | 'volume'; items?: TVRef[]; index?: number; position_ms?: number; mode?: PlayMode; volume?: number; revision?: string; entry?: string; queue_mode?: 'next' | 'last'; source?: string; source_id?: string; name?: string; track_id?: number; ref?: string; from_start?: boolean; only?: string; order?: string; track_ids?: number[]; from?: RelayFrom }
-export interface TVResult { skipped?: number; id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
+export interface TVResult { diagnosis?: Diagnosis; skipped?: number; id: string; state: 'pending' | 'done' | 'failed' | 'superseded'; message?: string }
 
 export interface AnnounceSpeaker { id: string; name: string; hardware: string; playing: boolean; stereo: boolean }
 export interface AnnounceTargets { speakers: AnnounceSpeaker[]; max_seconds: number; /** why it cannot be used now; empty when it can */ unavailable: string }
@@ -359,6 +359,7 @@ export interface LinkResult {
 }
 
 export interface Account {
+  diagnosis?: Diagnosis;
   linked: boolean;
   user_id?: string;
   linked_at?: string;
@@ -624,7 +625,7 @@ export interface PublicURL {
   lan_urls?: string[];
   lan_url_parts?: URLParts[];
 }
-export interface PublicURLCheck { url: string; url_parts?: URLParts; ok: boolean; why?: 'unreachable' | 'other' | 'status'; status?: number; detail?: string; ms: number }
+export interface PublicURLCheck { diagnosis?: Diagnosis; url: string; url_parts?: URLParts; ok: boolean; why?: 'unreachable' | 'other' | 'status'; status?: number; detail?: string; ms: number }
 
 export interface RootReport {
   name: string;
@@ -637,6 +638,7 @@ export interface RootReport {
 }
 
 export interface ScanReport {
+  diagnosis?: Diagnosis;
   started_ms: number;
   finished_ms?: number;
   error?: string;
@@ -755,6 +757,7 @@ export interface NeteaseAccount { linked: boolean; name?: string; vip: boolean; 
 export interface NeteaseQR { state: 'waiting' | 'scanned' | 'expired' | 'done'; account: NeteaseAccount }
 
 export interface SourceHealth {
+  diagnosis?: Diagnosis;
   source: OnlineSource;
   /** What people named it: a music server they added. */
   label?: string;
@@ -917,7 +920,16 @@ export interface NonMusicWords { builtin: string[]; custom: string[]; max: numbe
 export interface Example { say: string; then: string; kind: string }
 export type Reading = Intent & { verb?: string; word?: string; why: 'song' | 'artist' | 'random' | 'control' | 'version' | 'favorite' | 'list' | 'no_verb' | 'not_music' | 'empty' };
 
+export interface Diagnosis {
+  code: string; reason: string; evidence: string; advice: string; action?: string; button?: string;
+  fields: [string, string][]; related?: string; timeline?: string[]; copy: string; check?: Diagnosis;
+}
+export function showDiagnosis(report: Diagnosis, run?: TakeoverRun) {
+  window.dispatchEvent(new CustomEvent('trackferry:diagnosis', { detail: { report, run } }));
+}
+
 export interface TakeoverRun {
+  diagnosis?: Diagnosis;
   id: number;
   device_id: string;
   device_name: string;
@@ -1194,6 +1206,7 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
     /* non-JSON error page */
   }
   if (version !== experienceVersion()) throw new DOMException('登录状态已变化', 'AbortError');
+  if (data?.diagnosis && (!res.ok || data.state === 'failed') && typeof window !== 'undefined') showDiagnosis(data.diagnosis);
   if (!res.ok) {
     if (res.status === 403 && data?.error === 'local_only') notifyExperience();
     if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password') && !path.startsWith('/api/me/password') && !path.startsWith('/api/xiaomi/password') && !(path === '/api/feiniu' && method === 'POST')) onUnauthorized();
@@ -1371,6 +1384,7 @@ export const api = {
   commands: (before = 0, limit = 50) => request<{ commands: Command[] }>('GET', `/api/commands?limit=${limit}${before ? `&before=${before}` : ''}`),
   setNativeNote: (id: number, native_note: NativeNote) => request<Command>('PATCH', `/api/commands/${id}`, { native_note }),
   takeoverRuns: (limit = 10, extra: { device_id?: string; keep_requests?: '1' } = {}) => request<{ runs: TakeoverRun[]; stream_ready: boolean }>('GET', `/api/takeover/runs?${new URLSearchParams({ limit: `${limit}`, ...extra })}`),
+  recheck: (run: TakeoverRun, action: string) => request<Diagnosis>('POST', `/api/devices/${encodeURIComponent(run.device_id)}/takeover-test`, { source: 'check', run_id: run.id, action }),
   takeoverTest: (id: string, source: 'tone' | 'library') => request<TakeoverRun>('POST', `/api/devices/${encodeURIComponent(id)}/takeover-test`, { source }),
   library: () => request<{ library: LibraryStatus; every_minutes: number; sources: SourceHealth[]; quality?: Quality; folder?: MusicFolder; use?: LibrarySources; fill?: FillStatus; ffmpeg?: boolean; server_mp3?: boolean; cast_mp3?: boolean; folders_enabled?: boolean; folders_available?: boolean; total_mvs?: number; folder_mvs?: Record<string, number>; folder_configured_dir?: string; folder_env_dir?: string; folder_main_dir?: string; folder_extra?: ExtraFolder[]; packaged?: boolean }>('GET', '/api/library'),
   setLibrarySource: (which: 'feiniu' | 'folder', on: boolean) => request<{ sources: LibrarySources }>('PUT', '/api/library/sources', { [which]: on }),

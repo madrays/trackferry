@@ -432,6 +432,7 @@ public sealed partial class FlowPage : Page
     {
         var palette = _services.ThemeManager.CurrentPalette;
         FocusSpokenText.Text = $"“{flow.SpokenText}”";
+        FlowDiagnosis.Content = flow.Diagnosis == null ? null : Controls.DiagnosisPanel.Link(flow.Diagnosis);
         FocusOutcomeText.Text = flow.Decision == "native" ? "交给小爱" : flow.Outcome;
         FocusTrackText.Text = string.IsNullOrWhiteSpace(flow.MatchedTitle)
             ? flow.IntentSummary

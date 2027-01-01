@@ -35,7 +35,7 @@ internal fun sourceReport(root: JSONObject?, kind: String): JSONObject? {
             val other = parts?.optJSONObject(i)?.optJSONObject("skipped_by") ?: continue
             for (reason in other.keys()) counts.put(reason, (counts.optInt(reason) - other.optInt(reason)).coerceAtLeast(0))
         }
-        return JSONObject().put("roots", raw.optJSONArray("roots")).put("skipped_by", counts)
+        return JSONObject().put("diagnosis", raw.optJSONObject("diagnosis")).put("roots", raw.optJSONArray("roots")).put("skipped_by", counts)
     }
     val parts = raw.optJSONArray("parts") ?: return null
     return (0 until parts.length()).firstNotNullOfOrNull { i -> parts.optJSONObject(i)?.takeIf { it.optString("source") == kind } }
@@ -73,6 +73,7 @@ internal fun LibraryScanInfo(root: JSONObject?, kind: String) {
     }
     row?.optString("error")?.takeIf(String::isNotBlank)?.let { Text(it, color = p.bad) }
     if (running) return
+    DiagnosisLink(row?.optJSONObject("diagnosis")?.toString())
     val skipped = row?.optJSONObject("skipped_by") ?: return
     val reasons = skipped.keys().asSequence().filter { skipped.optInt(it) > 0 }.toList()
     if (reasons.isEmpty()) return

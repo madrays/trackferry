@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/live"
 	"trackferry/internal/logx"
 	"trackferry/internal/store"
@@ -62,7 +63,9 @@ type Track struct {
 	Length   time.Duration // the song's length; unlike Duration it ends nothing by the clock alone
 	Lost     func() bool   // the speaker hung up before it had everything; optional
 
-	handle *stream.Handle // selected audio stream, including resumed slices
+	Original         store.TrackRow
+	ffmpeg, delegate bool
+	handle           *stream.Handle // selected audio stream, including resumed slices
 	// Resume prepares the same song from a point and says where it really starts; optional.
 	Resume func(ctx context.Context, at time.Duration) (Track, time.Duration, error)
 	// ResumeWait allows a cold cache to be rebuilt before seeking.
@@ -104,6 +107,7 @@ type Request struct {
 	Ended         func(End)
 	PlaybackEvent func(PlaybackEvent)
 	Progress      func(positionMS int64, finished bool)
+	Checked       chan<- *diagnosis.Report // optional result of a manual comparison at guard end
 
 	holdSleep <-chan sleepHold
 	clips     <-chan interjection // announcements for the speaker while this song is on; set by Start
@@ -611,12 +615,25 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			req.PlaybackEvent(event)
 		}
 	}
+	var obs observation
+	var altTrack *Track
+	curURL := req.Track.URL
+	volume, muted, restored := -1, false, false
 	finish := func(outcome, detail string) {
 		r.mu.Lock()
 		run.Outcome, run.Detail, run.FinishedMS = outcome, detail, e.now().UnixMilli()
+		obs.volume = volume
+		run.Diagnosis = obs.report(r, altTrack, curURL)
+		if outcome == store.OutcomeDispatched || outcome == store.OutcomeFetched {
+			d := run.Diagnosis
+			run.Detail = strings.Join([]string{d.Reason, d.Evidence, d.Advice}, "\n")
+		}
 		r.tell()
 		r.mu.Unlock()
 		r.settle()
+		if req.Checked != nil {
+			req.Checked <- run.Diagnosis
+		}
 		if outcome != store.OutcomeConfirmed && outcome != store.OutcomeFetched {
 			req.Trace.Done("")
 		}
@@ -631,22 +648,20 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	playAPILearned := ""
 	stereoPlayAPI := ""
 	stereoPeerID := ""
-	devMP3 := xiaomi.NoFLAC(req.Hardware)
+	obs.mp3 = xiaomi.NoFLAC(req.Hardware)
 	if e.st != nil {
 		if dv, derr := e.st.Device(bg, dev); derr == nil {
 			if req.AudioID == "" && dv.CoverAudioID != "" {
 				req.AudioID = dv.CoverAudioID
 			}
 			playAPILearned = dv.PlayAPILearned
-			devMP3 = xiaomi.WantsMP3(req.Hardware, dv.MP3, dv.MP3Off)
+			obs.firmware = dv.Firmware
+			obs.mp3 = xiaomi.WantsMP3(req.Hardware, dv.MP3, dv.MP3Off)
 		}
 		if pair, ok, perr := e.st.StereoPairForDevice(bg, dev); perr == nil && ok && pair.Active() && pair.LeadDeviceID == dev && xiaomi.ValidPlayAPI(pair.PlayAPI) {
 			stereoPlayAPI = pair.PlayAPI
 			stereoPeerID = pair.PeerDeviceID
 		}
-	}
-	if req.Track.WMA {
-		devMP3 = req.Track.MP3
 	}
 	forcedAPI := xiaomi.ValidPlayAPI(req.ForcePlayAPI)
 	var primaryAPI, altAPI string
@@ -670,7 +685,6 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	// 1. Mute, remembering the volume to come back to, and stop: all at once, because every
 	// call may take a speaker a second. The restore is deferred before anything can fail.
 	remute := false
-	volume, muted, restored := -1, false, false
 	restore := func() {
 		if !muted || restored {
 			return
@@ -681,6 +695,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			return // the newer run keeps the mute and finds the volume to come back to
 		}
 		v, err := e.putBack(dev, volume)
+		obs.add(e.now().UnixMilli()-run.StartedMS, fmt.Sprintf("恢复音量 %d · %s", v, reply(err)))
 		r.step(StepRestore, err == nil, fmt.Sprintf("音量 %d %s", v, describe(err)))
 	}
 	defer restore()
@@ -702,6 +717,9 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		go func() { stop1 <- e.halt(ctx, dev) }()
 		m := e.mute(ctx, dev)
 		volume, muted = m.volume, m.muted
+		if m.read != "" {
+			obs.add(e.now().UnixMilli()-run.StartedMS, "初始 "+m.read)
+		}
 		r.step(StepStatus, m.statusOK, m.status)
 		if m.muted || m.err != nil || m.note != "" {
 			r.step(StepMute, m.err == nil && m.note == "", m.note+describe(m.err))
@@ -796,7 +814,9 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			}
 		}()
 	}
-	curURL := req.Track.URL
+	if h := req.Track.handle; h != nil {
+		h.BeginGuard()
+	}
 	curRoute := req.Track.Route
 	curAPI := primaryAPI
 	switchedAPI := false
@@ -834,17 +854,11 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		}
 		return playCandidate{}, false
 	}
-	var attempts []PushAttempt
 	recordAttempt := func(api, route string, prof URLProfile, err error) {
 		markTried(api, curURL)
-		attempts = append(attempts, PushAttempt{
-			API:        api,
-			Route:      route,
-			Profile:    prof,
-			OK:         err == nil,
-			DeviceCode: deviceErrorCode(err),
-			ErrText:    describe(err),
-		})
+		obs.Attempts = append(obs.Attempts, PushAttempt{api, route, prof, err})
+		obs.add(e.now().UnixMilli()-run.StartedMS, "下发 "+routeLabel(route)+" "+xiaomi.PlayAPIMethod(api)+" "+prof.Summary()+" "+prof.Ext+" · "+reply(err))
+
 	}
 	push := func(name string) error {
 		prof := InspectStreamURL(curURL)
@@ -897,18 +911,13 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	// 4. Guard.
 	deadline := e.now().Add(e.timing.Guard)
 	var fetchedAt time.Time
-	left := false
 	replays := 0
 	pushed := e.now()
-	pollCount := 0
-	var lastStatus *xiaomi.PlayStatus
-	var lastStatusErr error
 	fast := e.timing.Poll / 2 // until it sounds: the mute lifts that much sooner
 	tick := time.NewTimer(fast)
 	defer tick.Stop()
 	fetched := req.Track.Fetched
 	altPrepared := false
-	var altTrack *Track // 换到在外线路时另备的流；音箱最后取的是不是它，接管后再定
 	ensureAltTrack := func() {
 		if altPrepared || req.Track.AltPrepare == nil {
 			return
@@ -916,6 +925,9 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		altPrepared = true
 		if prepared, ok := req.Track.AltPrepare(ctx); ok && prepared.URL != "" {
 			r.bindStream(prepared)
+			if prepared.handle != nil {
+				prepared.handle.BeginGuard()
+			}
 			oldAlt := req.Track.AltURL
 			req.Track.AltURL = prepared.URL
 			for i := range fallbackCandidates {
@@ -1008,7 +1020,7 @@ guard:
 			tick.Reset(fast / 2)
 			continue
 		case <-released:
-			left = true
+			obs.Released = true
 			r.step(StepReleased, true, "有新的口令交给小爱，不再守护")
 			break guard
 		case <-touched(hands, confirmed):
@@ -1026,14 +1038,12 @@ guard:
 			restore()
 		}
 		p, err := statusOrUnmute()
-		pollCount++
-		if err != nil {
-			lastStatusErr = err
-		} else {
-			cp := p
-			lastStatus = &cp
-			lastStatusErr = nil
+		obs.PollCount++
+		if err == nil && obs.firstRead == 0 {
+			obs.firstRead = e.now().UnixMilli()
 		}
+		obs.LastStatusErr = err
+		obs.poll(e.now().UnixMilli()-run.StartedMS, reading(p, err))
 		if err == nil {
 			expectedAudioID := xiaomi.EffectiveAudioID(req.AudioID)
 			foreign := p.Playing() && r.usesMusicAPI() && p.AudioID != "" && p.AudioID != expectedAudioID
@@ -1121,53 +1131,19 @@ guard:
 			return EndOther
 		}
 	default:
-		primaryProf := InspectStreamURL(req.Track.URL)
-		var altProf *URLProfile
-		if req.Track.AltURL != "" {
-			ap := InspectStreamURL(req.Track.AltURL)
-			altProf = &ap
-		}
-		triedAltRoute := req.Track.AltRoute != "" && slices.ContainsFunc(attempts, func(a PushAttempt) bool { return a.Route == req.Track.AltRoute })
-		diag := DiagnoseNoFetch(NoFetchInput{
-			Hardware:       req.Hardware,
-			Kind:           req.Kind,
-			Hush:           e.style(dev),
-			MP3:            devMP3,
-			PrimaryProfile: primaryProf,
-			AltProfile:     altProf,
-			SwitchedRoute:  triedAltRoute,
-			Attempts:       attempts,
-			PollCount:      pollCount,
-			LastStatus:     lastStatus,
-			LastStatusErr:  lastStatusErr,
-			Released:       left,
-		})
-		if !left {
-			hushName := e.style(dev)
-			if hushName == "" {
-				hushName = "normal"
-			}
-			e.log.Warn("接管　音箱未取流诊断",
-				"音箱型号", req.Hardware,
-				"种类", req.Kind,
-				"音频后缀", primaryProf.Ext,
-				"协议", primaryProf.Scheme,
-				"地址类型", primaryProf.HostKind,
-				"端口", primaryProf.Port,
-				"双地址切换", triedAltRoute,
-				"尝试接口", diag.TriedAPIs,
-				"推送记录", diag.AttemptLog,
-				"回读次数", pollCount,
-				"末次状态", diag.StatusSnap,
-				"压住小爱", hushName,
-				"转MP3", devMP3,
-				"诊断判断", diag.Summary,
-				"排查建议", strings.Join(diag.Suggestions, " | "))
-		}
-		finish(store.OutcomeDispatched, diag.Detail)
-		if left {
+		finish(store.OutcomeDispatched, "")
+		if obs.Released {
 			return EndOther
 		}
+		p := InspectStreamURL(req.Track.URL)
+		var methods []string
+		for _, a := range obs.Attempts {
+			m := xiaomi.PlayAPIMethod(a.API)
+			if !slices.Contains(methods, m) {
+				methods = append(methods, m)
+			}
+		}
+		e.log.Warn("接管　音箱未取流诊断", "音箱型号", req.Hardware, "种类", req.Kind, "音频后缀", p.Ext, "协议", p.Scheme, "地址类型", p.HostKind, "端口", p.Port, "尝试接口", strings.Join(methods, "→"), "回读次数", obs.PollCount, "诊断判断", run.Diagnosis.Code, "现场", run.Diagnosis.Copy)
 		report(PlaybackFailed)
 		if !retry {
 			return EndOther

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"trackferry/internal/audio"
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/feiniu"
 	"trackferry/internal/names"
 	"trackferry/internal/store"
@@ -69,15 +70,16 @@ type RootReport struct {
 
 // Report describes a scan.
 type Report struct {
-	StartedMS  int64  `json:"started_ms"`
-	FinishedMS int64  `json:"finished_ms,omitempty"`
-	Error      string `json:"error,omitempty"`
-	Added      int    `json:"added"` // new or changed files read
-	Removed    int64  `json:"removed"`
-	Source     string `json:"source,omitempty"` // a server's kind | files | off
-	Total      int    `json:"total,omitempty"`  // songs the server reports
-	CuePending int    `json:"cue_pending,omitempty"`
-	Skipped    int    `json:"skipped,omitempty"` // formats or CUE parts speakers cannot play
+	Diagnosis  *diagnosis.Report `json:"diagnosis,omitempty"`
+	StartedMS  int64             `json:"started_ms"`
+	FinishedMS int64             `json:"finished_ms,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Added      int               `json:"added"` // new or changed files read
+	Removed    int64             `json:"removed"`
+	Source     string            `json:"source,omitempty"` // a server's kind | files | off
+	Total      int               `json:"total,omitempty"`  // songs the server reports
+	CuePending int               `json:"cue_pending,omitempty"`
+	Skipped    int               `json:"skipped,omitempty"` // formats or CUE parts speakers cannot play
 	// SkippedBy counts them by why: cue, format, dts, broken; SkippedSome names a few of each.
 	SkippedBy   map[string]int      `json:"skipped_by,omitempty"`
 	SkippedSome map[string][]string `json:"skipped_some,omitempty"`
@@ -835,6 +837,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			state, rep.Error = "failed", err.Error()
 			l.loaded = false
 		}
+		rep.diagnose(err)
 		added, removed := rep.Added, rep.Removed
 		raw, _ := json.Marshal(rep)
 		l.running, l.cur, l.last = false, nil, rep
@@ -898,6 +901,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 		l.mu.Lock()
 		part.FinishedMS = time.Now().UnixMilli()
 		if part != rep {
+			part.diagnose(err)
 			rep.Total += part.Total
 			rep.Added += part.Added
 			rep.Removed += part.Removed
@@ -1661,4 +1665,57 @@ func walkMusic(root, skipReal string, folder func(string, []fs.DirEntry) error, 
 		return fn(root, nil, err)
 	}
 	return walk(root, namedDirEntry{DirEntry: fs.FileInfoToDirEntry(info), name: filepath.Base(root)})
+}
+
+func (r *Report) diagnose(err error) {
+	name := "音乐文件夹"
+	skipped, added := r.Skipped, r.Added
+	for _, p := range r.Parts {
+		skipped -= p.Skipped
+		added -= p.Added
+	}
+	if r.Source != "files" && r.Source != "many" {
+		if r.Source != KindFeiniu {
+			return
+		}
+		name = "飞牛音乐"
+	}
+	unreadable, damaged, bad := 0, 0, 0
+	for _, root := range r.Roots {
+		unreadable += root.Unreadable
+		damaged += root.Damaged
+		if root.Error != "" {
+			bad++
+		}
+	}
+	if err == nil && unreadable+damaged+skipped+bad == 0 {
+		return
+	}
+	proof := fmt.Sprintf("%d ms · 新增或更新 %d 首，跳过 %d 首，无法读取 %d 项，内容异常 %d 项，目录报错 %d 个。", r.FinishedMS-r.StartedMS, added, skipped, unreadable, damaged, bad)
+	reason, advice := "同步未完成", "对照本次记录，重新同步后比较新增和跳过的数量。"
+	code := "L01"
+	switch {
+	case errors.Is(err, fs.ErrPermission) || unreadable > 0:
+		reason, advice = "有内容无法读取", "给 TrackFerry 运行账号授予对应目录的读取和进入权限，再同步。"
+	case err != nil:
+		why := syncReason(err)
+		if why != syncOther {
+			reason += " · " + why
+		}
+		if why == "授权失败" {
+			advice = "在「飞牛音乐」重新连接，使用有音乐库读取权限的账号。"
+		}
+	case skipped > 0:
+		code, reason, advice = "L02", fmt.Sprintf("本轮跳过 %d 首", skipped), "对照未收录清单，把跳过的歌另存为独立 MP3，再同步。"
+		for _, key := range []string{"format", "dts", "broken", "cue"} {
+			if n := r.SkippedBy[key]; n > 0 {
+				proof += fmt.Sprintf(" %s %d", skipReason(key), n)
+			}
+		}
+	case damaged > 0:
+		reason, advice = "读到无法识别的文件内容", "用本机播放器打开明细中的文件，能完整播放再导出 MP3。"
+	default:
+		reason = "有目录未完成扫描"
+	}
+	r.Diagnosis = diagnosis.New(code, name+reason+"。", proof, advice, "scan", "重新同步曲库")
 }

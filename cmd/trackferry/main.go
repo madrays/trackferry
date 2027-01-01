@@ -35,6 +35,7 @@ import (
 	"trackferry/internal/auth"
 	"trackferry/internal/cache"
 	"trackferry/internal/config"
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/feiniu"
 	"trackferry/internal/fscheck"
 	"trackferry/internal/home"
@@ -69,6 +70,7 @@ var (
 )
 
 func main() {
+	diagnosis.Version = version
 	cmd := "serve"
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
@@ -359,7 +361,7 @@ func serve() error {
 		devs := make([]store.DiscoveredDevice, 0, len(found))
 		for _, d := range found {
 			devs = append(devs, store.DiscoveredDevice{DeviceID: d.DeviceID, Name: d.Name, Alias: d.Alias,
-				Model: d.Model, Hardware: d.Hardware, MiotDID: d.MiotDID, Presence: d.Presence, Account: d.Account})
+				Model: d.Model, Hardware: d.Hardware, Firmware: d.Firmware, MiotDID: d.MiotDID, Presence: d.Presence, Account: d.Account})
 		}
 		res, err := st.SyncDevices(ctx, devs, time.Now())
 		if err == nil {
@@ -1307,6 +1309,14 @@ func libraryStreams(lib *library.Library, streams *stream.Server, fn *feiniu.Man
 			}
 			return nil, err
 		}, "." + ext
+	}
+	streams.CanTranscode = func(rel string) bool {
+		for _, c := range copies(rel) {
+			if c.t.GUID != "" {
+				return true
+			}
+		}
+		return false
 	}
 	streams.Transcode = func(ctx context.Context, rel string, kbps int, w io.Writer) error {
 		all := copies(rel)

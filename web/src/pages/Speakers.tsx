@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type Account, type Device, type ObserverStatus, type StereoPair, type SyncInfo } from '../api';
 import { Notice } from '../components/Notice';
@@ -132,7 +133,7 @@ export function Speakers({ account, devices, onDevices, onRescan }: {
       {account.relink_required && (
         <Notice tone="error" title="小米登录已失效">
           <p>重新登录后自动恢复，音箱设置会保留。</p>
-          <div className="notice-actions"><button className="btn btn-small" onClick={onRescan}>重新登录</button></div>
+          <div className="notice-actions"><button className="btn btn-small" onClick={onRescan}>重新登录</button><DiagnosisLink report={account.diagnosis} /></div>
         </Notice>
       )}
       {!account.relink_required && explanation && (explanation.tone !== 'ok' || justSynced) && (

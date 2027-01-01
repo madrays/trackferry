@@ -1,3 +1,4 @@
+import { DiagnosisHost } from './components/Diagnosis';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, setUnauthorizedHandler, type Account as AccountT, type Device, type Session, type SyncInfo } from './api';
 import { buildSessionInfo, SessionProvider } from './session';
@@ -396,9 +397,13 @@ function Inner() {
         {place.page === 'partners' && got.partners && <got.partners.Partners navigate={navigate} />}
         {place.page === 'tv' && (canSettings ? (got.tv && <got.tv.TVDevices onPair={() => setPairing(true)} />) : <div className="empty"><p>这需要管理员来做。</p></div>)}
         {place.page === 'account' && got.account && (
-          <got.account.Account key={String(scanOnAccount)} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} onChanged={refresh} onLogout={logout} modeActions={modeActions} />
+          <got.account.Account key={String(scanOnAccount)} account={data.account} devices={data.devices} build={session.build} startScanning={scanOnAccount} openAt={place.id} onChanged={refresh} onLogout={logout} modeActions={modeActions} />
         )}
       </main>
+      <DiagnosisHost key={session?.user?.id} refresh={refresh} go={(action) => {
+        if (action === 'search' || action === 'speakers') navigate({ page: action });
+        else navigate({ page: 'account', id: action }, null, action === 'xiaomi');
+      }} />
       <HereSaid />
       <MVHost devices={data.devices} />
       <FerryBar />

@@ -1,38 +1,24 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { useEffect, useState } from 'react';
-import type { TakeoverRun } from '../api';
+import { showDiagnosis, type TakeoverRun } from '../api';
 import { landedAt, outcome, stepLabel } from '../route';
 import { clock, secs } from '../copy';
 
-function parseDetail(detail?: string): { headline: string; tips: string[] } | null {
-  if (!detail) return null;
-  const lines = detail.split('\n').map((l) => l.trim()).filter(Boolean);
-  if (lines.length === 0) return null;
-  return { headline: lines[0], tips: lines.slice(1) };
-}
-
 export function RunSteps({ run }: { run: TakeoverRun }) {
+  if (run.diagnosis) return <DiagnosisLink report={run.diagnosis} run={run} />;
   const landed = landedAt(run);
   const lead = run.upstream_ms ? run.started_ms - run.upstream_ms : 0;
-  const detail = parseDetail(run.detail);
-  const isDiag = Boolean(detail && detail.tips.length > 0);
+  const [headline, ...tips] = (run.detail ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
   const diagTone = run.outcome === 'failed' ? 'bad' : 'warn';
   return (
     <div className="runsteps">
       {landed !== undefined && (
         <p>开始接管 <b className="num">{secs(landed)} 秒</b>后放上{lead > 0 && <>，从小爱听清算起 <b className="num">{secs(lead + landed)} 秒</b></>}</p>
       )}
-      {detail && (
-        isDiag ? (
-          <div className={`run-diag run-diag-${diagTone}`}>
-            <p className="run-diag-head">{detail.headline}</p>
-            <ul className="run-tips">
-              {detail.tips.map((tip, i) => <li key={i}>{tip}</li>)}
-            </ul>
-          </div>
-        ) : (
-          <p className="muted">{detail.headline}</p>
-        )
-      )}
+      {tips.length ? <div className={`run-diag run-diag-${diagTone}`}>
+        <p className="run-diag-head">{headline}</p>
+        <ul className="run-tips">{tips.map((tip, i) => <li key={i}>{tip}</li>)}</ul>
+      </div> : headline && <p className="muted">{headline}</p>}
       <ol>
         {(run.steps ?? []).map((s, i) => (
           <li key={i} className={s.ok ? '' : 'bad'}>
@@ -53,6 +39,10 @@ export function RunRow({ run, autoOpen }: { run: TakeoverRun; autoOpen?: boolean
   useEffect(() => {
     if (shouldOpen) setOpen(true);
   }, [shouldOpen, run.id]);
+  if (run.diagnosis) return <li><button type="button" className="diag-row" onClick={() => showDiagnosis(run.diagnosis!, run)} aria-haspopup="dialog">
+    <span className="num">{clock(run.started_ms)}</span><span>{run.source}</span>
+    <span className={`tag tag-${o.tone}`}>{o.text} ›</span>
+  </button></li>;
   return (
     <li>
       <details className="run" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>

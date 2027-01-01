@@ -83,6 +83,7 @@ internal data class StereoTestRunState(
     val outcome: String, // "running" | "confirmed" | "fetched" | "dispatched" | "failed" | "cancelled"
     val detail: String = "",
     val steps: List<String> = emptyList(),
+    val device: String = "", val diagnosis: String? = null,
 )
 
 internal val STEREO_ROUTE_OPTIONS = listOf(
@@ -170,7 +171,7 @@ internal fun parseStereoTestRunJson(o: JSONObject): StereoTestRunState {
         id = o.optLong("id", 0L),
         outcome = o.optString("outcome", "running"),
         detail = o.optString("detail"),
-        steps = steps,
+        steps = steps, device = o.optString("device_id"), diagnosis = o.optJSONObject("diagnosis")?.toString(),
     )
 }
 

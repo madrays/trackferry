@@ -580,6 +580,11 @@ func (d *Dispatcher) trackOf(ctx context.Context, dev string, rt *routing.Route,
 	if d.Store != nil {
 		if srv, ok := d.Streams.(*stream.Server); ok {
 			if dv, e := d.Store.Device(context.Background(), dev); e == nil {
+				if m != nil {
+					track.Original = m.TrackRow
+				} else if f := rt.Found(); f != nil {
+					track.Original = store.TrackRow{Format: f.Candidate.Format, SampleRate: f.Stream.SampleRate, Bits: f.Candidate.File.Bits}
+				}
 				ApplyTrackRoute(&track, h, dv, srv)
 				// 若主线路是在家无损、备选线路是在外，且用户未显式关闭转码，首次切在外时按需快速准备 320k MP3 省流版本。
 				if m != nil && !wma && !converted && h.Lossless() && !dv.MP3Off && track.AltRoute == store.RouteAway {

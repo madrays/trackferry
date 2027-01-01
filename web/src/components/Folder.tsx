@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, reportOf, songsIn, sourceScan, type ExtraFolder, type FolderChange, type LibrarySources, type LibraryStatus, type MusicFolder, type RootReport } from '../api';
 import { SOURCES_CHANGED, sourcesChanged } from './Feiniu';
@@ -343,6 +344,7 @@ export function FolderCard({ onLight }: { onLight: (l: Light) => void }) {
               {!running && report && report.added > 0 ? <span>新读到 {n(report.added)} 首</span> : null}
             </div>
           </div>
+          {!running && <DiagnosisLink report={report?.diagnosis} />}
           {report?.error && <p className="field-error">{report.error}</p>}
           {skippedEntries.length > 0 && (
             <details className="st-more">

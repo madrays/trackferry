@@ -420,6 +420,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
     }
     // 小米账号有没有关联、要不要重新登录；没读到时是空，不乱提示
     var accountLinked by remember { mutableStateOf<Boolean?>(null) }
+    var loginDiagnosis by remember { mutableStateOf<String?>(null) }
     var accountRelink by remember { mutableStateOf(false) }
     var lastSync by remember { mutableStateOf<JSONObject?>(null) }
     var justSynced by remember { mutableStateOf(false) }
@@ -653,6 +654,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
     fun applyAccountJson(root: JSONObject) {
         val account = root.optJSONObject("account") ?: return
         accountLinked = account.optBoolean("linked", false)
+        loginDiagnosis = account.optJSONObject("diagnosis")?.toString()
         accountRelink = account.optBoolean("relink_required", false)
         lastSync = account.optJSONObject("last_sync")
     }
@@ -957,6 +959,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
                 )
                 if (notices.isNotEmpty()) item(key = "spk_notices") {
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
+                        if (accountRelink) DiagnosisLink(loginDiagnosis)
                         for (n in notices) SpeakerNoticeCard(n) { if (n.go == SpeakerNoticeGo.Link) onLinkAccount() else onOpenSettings() }
                     }
                 }
@@ -1211,6 +1214,7 @@ fun SpeakersAlarmsPage(onBack: () -> Unit, onLinkAccount: () -> Unit = {}, onOpe
             SpeakerSettingsDialog(
                 speaker = activeSpeaker,
                 canEditWma = canEditWma,
+                refreshed = { scope.launch { AdminApiHelper.requestJson(app, "GET", "/api/devices").onSuccess { applyDevicesJson(it) } } },
                 busy = speakerPatchBusy,
                 errorText = speakerDialogError,
                 onDismiss = {
@@ -2701,6 +2705,7 @@ private fun SpeakerSettingsDialog(
     busy: Boolean = false,
     errorText: String? = null,
     onDismiss: () -> Unit,
+    refreshed: () -> Unit,
     onPatchField: (field: String, value: Any, optimistic: SpeakerDeviceState, onDone: (Boolean, String) -> Unit) -> Unit,
     onOpenAI: () -> Unit,
     onDelete: () -> Unit,
@@ -2910,7 +2915,7 @@ private fun SpeakerSettingsDialog(
                 }
 
                 SpeakerSquareBtn(text = "配置这台音箱的 AI 问答", primary = false, small = true, onClick = onOpenAI)
-                if (speaker.mode != "off" && speaker.watchState != "unsupported") SpeakerTestPanel(speaker)
+                if (speaker.mode != "off" && speaker.watchState != "unsupported") SpeakerTestPanel(speaker, refreshed)
             }
         }
     }

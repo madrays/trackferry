@@ -302,7 +302,8 @@ public sealed partial class CoreMusicRepository
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
     };
 
-    internal static (bool Ok, string? Load, long Run) HandoffReply(bool ok, string text, Action<string>? notice)
+    public event Action<Diagnosis>? HandoffFailed;
+    internal static (bool Ok, string? Load, long Run) HandoffReply(bool ok, string text, Action<string>? notice, Action<Diagnosis>? failed = null)
     {
         try
         {
@@ -311,6 +312,7 @@ public sealed partial class CoreMusicRepository
             if (value.ValueKind != JsonValueKind.Object) return default;
             if (!ok || !GetBool(value, "confirmed"))
             {
+                if (Diagnosis.From(value) is { } report) failed?.Invoke(report);
                 if (GetStr(value, "error") is "cannot_push" or "cannot_handoff" or "unconfirmed" &&
                     GetStr(value, "message") is { Length: > 0 and <= 200 } reason) notice?.Invoke(reason);
                 return default;
@@ -384,7 +386,8 @@ public sealed partial class CoreMusicRepository
                         return await ConfirmAsync(retry, body, timeout.Token).ConfigureAwait(false);
                     }
                 }
-                return HandoffReply(response.StatusCode == System.Net.HttpStatusCode.OK, text, payload == body ? notice : null);
+                return HandoffReply(response.StatusCode == System.Net.HttpStatusCode.OK, text, payload == body ? notice : null,
+                    payload == body && account == AccountGeneration && HomeControlAllowed ? HandoffFailed : null);
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException)
             { return default; }

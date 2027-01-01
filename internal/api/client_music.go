@@ -524,6 +524,10 @@ func (s *Server) confirmTVHandoff(w http.ResponseWriter, r *http.Request, target
 			if message == "" {
 				message = "电视未确认接力，原设备继续播放"
 			}
+			if status.Diagnosis != nil {
+				writeProblem(w, 409, "unconfirmed", message, status.Diagnosis)
+				return
+			}
 			writeError(w, http.StatusConflict, "unconfirmed", message)
 			return
 		}

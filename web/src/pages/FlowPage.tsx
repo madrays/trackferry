@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Command, type Device, type LayerName, type Route, type TakeoverRun } from '../api';
 import { AcquireButton } from '../components/Acquire';
@@ -20,7 +21,7 @@ import { useEar } from '../outputs';
 import { serverNow, useLive } from '../live';
 import { isServer, laneOf, learnSources, resolveOrigin, sourceDisplayName, sourceTooltip, stepLabel, stopLabel } from '../route';
 import { useBrandPicture, playingPicture, useBackdrop } from '../stage/Stage';
-import { after, fromCommand, fromFlow, fromPush, fromRun, phase, type Story } from '../story';
+import { after, fromCommand, fromFlow, fromRun, phase, type Story } from '../story';
 
 function routePlayback(r?: Route | null): Playback | null {
   if (!r || r.decision === 'native') return null;
@@ -169,11 +170,11 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
     const flows = live.flows.map(fromFlow).reverse();
     const have = new Set(flows.map((s) => s.key));
     const old = (cmds ?? []).map((c) => fromCommand(c, runs.find((r) => r.kind === 'command' && r.command_id === c.id))).filter((s) => !have.has(s.key));
-    const sent = runs.filter((r) => r.kind === 'push' && !have.has(`r${r.id}`)).map(fromPush);
+    const sent = runs.filter((r) => r.kind !== 'command' && !have.has(`r${r.id}`)).map(fromRun).filter((s) => !s.cut);
     return [...flows, ...old, ...sent].sort((a, b) => b.seen - a.seen);
   }, [live.flows, cmds, runs]);
   const stories = useMemo(() => all.filter((s) => !ear || s.kind === 'try' || s.deviceId === ear), [all, ear]);
-  const cuts = useMemo(() => runs.filter((r) => r.kind !== 'push').map(fromRun), [runs]);
+  const cuts = useMemo(() => runs.filter((r) => r.kind !== 'push').map(fromRun).filter((s) => s.cut), [runs]);
   const rows = useMemo(() => gather([...stories, ...cuts].sort((a, b) => b.seen - a.seen)).slice(0, 24), [stories, cuts]);
   const openRow = rows.find((r) => r.chain && r.songs.some((s) => isStory(s, opened)));
   const openDev = openRow?.songs[0].deviceId ?? '';
@@ -254,7 +255,7 @@ export function FlowPage({ id, devices }: { id?: string; devices: Device[] }) {
           <p aria-live="polite">
             {story ? (
               <>
-                <b>{phase(story, t)}</b>
+                <b>{phase(story, t)}</b>{run?.diagnosis && settled && <DiagnosisLink report={run.diagnosis} run={run} />}
                 {song && story.kind !== 'test' && story.kind !== 'push' && (
                   <span>{[song.title, singer(song.artist)].filter(Boolean).join('　')}</span>
                 )}

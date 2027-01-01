@@ -1,32 +1,21 @@
 package com.trackferry.nativeapp.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
-import com.trackferry.nativeapp.design.DesignTokens.Layout as L
 import com.trackferry.nativeapp.design.DesignTokens.TypeSize as T
 import com.trackferry.nativeapp.design.LocalPalette
-import com.trackferry.nativeapp.design.TfSwitch
 import com.trackferry.nativeapp.network.AdminApiHelper
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.json.JSONArray
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-internal fun TestRunDetails(run: StereoTestRunState) {
+internal fun TestRunDetails(run: StereoTestRunState, refreshed: () -> Unit = {}) {
+    if (run.diagnosis != null) return DiagnosisLink(run.diagnosis, run.device, run.id, refreshed)
     val p = LocalPalette.current
     var open by remember(run.id) { mutableStateOf(false) }
     if (run.steps.isEmpty() && run.detail.isBlank()) return
@@ -38,7 +27,7 @@ internal fun TestRunDetails(run: StereoTestRunState) {
 }
 
 @Composable
-internal fun SpeakerTestPanel(speaker: SpeakerDeviceState) {
+internal fun SpeakerTestPanel(speaker: SpeakerDeviceState, refreshed: () -> Unit = {}) {
     val app = LocalContext.current.applicationContext as? TrackFerryApp
     val scope = rememberCoroutineScope()
     val p = LocalPalette.current
@@ -81,18 +70,10 @@ internal fun SpeakerTestPanel(speaker: SpeakerDeviceState) {
         })
     }
     (error ?: readError)?.let { Text(it, color = p.bad) }
-    runs.forEach { row ->
+    runs.forEach { row -> key(row.optLong("id")) {
         val run = parseStereoTestRunJson(row)
-        val outcome = when (run.outcome) {
-            "running" -> "正在接管…"
-            "confirmed" -> "确认在播"
-            "fetched" -> "音箱已取流"
-            "dispatched" -> "已下发，未确认取流"
-            "failed" -> "推送失败"
-            "cancelled" -> "被新口令取代"
-            else -> run.outcome
-        }
+        val outcome = runOutcomeText(run.outcome, run.detail)
         Text("${com.trackferry.nativeapp.core.agoText(row.optLong("started_ms"))} · ${speaker.name} · ${row.optString("source")} · $outcome", color = p.ink2, fontSize = T.caption)
-        TestRunDetails(run)
-    }
+        TestRunDetails(run, refreshed)
+    } }
 }

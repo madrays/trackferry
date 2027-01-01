@@ -281,6 +281,7 @@
                     </Expander.Header>
                     <StackPanel Spacing="12" Padding="4,4">
                         <StackPanel x:Name="MusicFolderRows" Spacing="8" Visibility="Collapsed" />
+                        <StackPanel x:Name="ScanDiagnoses" />
                         <Expander x:Name="LibrarySkipDetails" Visibility="Collapsed" HorizontalAlignment="Stretch">
                             <TextBlock x:Name="LibrarySkipReasons" TextWrapping="Wrap" />
                         </Expander>
@@ -623,7 +624,7 @@
                 <TextBlock Text="小爱音箱" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk3Brush}" Margin="4,0,0,2" />
 
                 <!-- 小米账号（扫码弹窗 + 账号密码弹窗 + 解除关联二次确认） -->
-                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
+                <Expander x:Name="LoginCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
                     <Expander.Header>
                         <Grid Padding="0,6" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -643,6 +644,7 @@
                         </Grid>
                     </Expander.Header>
                     <StackPanel Spacing="10" Padding="4,4">
+                        <ContentPresenter x:Name="LoginDiagnosis" />
                         <TextBlock x:Name="XiaomiMetaText" Text="尚未关联小米账号" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                         <TextBlock Text="解除后会删除 NAS 上的小米登录凭据，不再读取口令。音箱设置会保留，下次关联后恢复。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
@@ -655,7 +657,7 @@
                 </Expander>
 
                 <!-- 音箱取歌地址（独立保存 + 127.0.0.1 拦截 + 回连测试 + 恢复安装地址） -->
-                <Expander HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
+                <Expander x:Name="AddressCard" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="14" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}">
                     <Expander.Header>
                         <Grid Padding="0,6" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
@@ -683,6 +685,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" />
                             <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" CornerRadius="10" Padding="12,6" />
                         </Grid>
+                        <ContentPresenter x:Name="AddressDiagnosis" />
                         <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <Border Height="1" Background="{ThemeResource TfLineBrush}" Margin="0,4" />
                         <TextBlock Text="在外面也想听？" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />

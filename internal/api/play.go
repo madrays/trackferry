@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/diagnosis"
 	"trackferry/internal/library"
 	"trackferry/internal/listrules"
 	"trackferry/internal/lists"
@@ -181,11 +182,11 @@ func (s *Server) playOn(w http.ResponseWriter, r *http.Request, d store.Device, 
 		// Picked by hand: asked again even when it did not play a while ago.
 		found, err := s.Router.TakeOnline(online.Fresh(r.Context()), req.ID, req.Title, req.Artist)
 		if errors.Is(err, online.ErrGone) {
-			writeError(w, http.StatusNotFound, "gone", err.Error())
+			writeProblem(w, 404, "gone", err.Error(), online.Failure(req.ID, err, "手动点歌 · HTTP 404"))
 			return
 		}
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "no_audio", "这首放不了："+err.Error())
+			writeProblem(w, 502, "no_audio", "这首放不了："+err.Error(), online.Failure(req.ID, err, "手动点歌 · HTTP 502"))
 			return
 		}
 		if !s.requireHomeControl(w, r) {
@@ -654,6 +655,10 @@ func reportSkipped(w http.ResponseWriter) func(int) {
 func outputError(w http.ResponseWriter, err error) bool {
 	if !errors.Is(err, stream.ErrUnsupported) && !errors.Is(err, stream.ErrPending) && !errors.Is(err, stream.ErrConversion) {
 		return false
+	}
+	if errors.Is(err, stream.ErrConversion) {
+		writeProblem(w, 409, "cannot_push", err.Error(), diagnosis.Conversion("准备兼容副本失败，未下发原件。"))
+		return true
 	}
 	writeError(w, http.StatusConflict, "cannot_push", err.Error())
 	return true

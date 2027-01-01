@@ -70,7 +70,7 @@ function make(s: Omit<Story, 'landed' | 'failed' | 'end' | 'visits' | 'decided'>
 
 export function fromFlow(f: Flow): Story {
   return make({
-    key: f.command_id ? `c${f.command_id}` : f.kind === 'push' && f.run ? `r${f.run.id}` : `f${f.id}`, kind: f.kind, said: f.said, by: f.by, auto: f.auto, flow: `f${f.id}`, device: f.device ?? '', deviceId: f.device_id, commandId: f.command_id,
+    key: f.command_id ? `c${f.command_id}` : (f.kind === 'push' || f.kind === 'test') && f.run ? `r${f.run.id}` : `f${f.id}`, kind: f.kind, said: f.said, by: f.by, auto: f.auto, flow: `f${f.id}`, device: f.device ?? '', deviceId: f.device_id, commandId: f.command_id,
     start: f.upstream_ms && f.upstream_ms < f.seen_ms ? f.upstream_ms : f.seen_ms, seen: f.seen_ms, layers: f.layers,
     route: f.route ?? pushed(f.run), decidedAt: f.route ? f.seen_ms + f.route.ms : f.seen_ms, run: f.run ?? null, open: !f.done, audio: f.audio, player: f.player, note: f.note,
   });
@@ -90,7 +90,7 @@ export function fromPush(r: TakeoverRun): Story {
 }
 
 /** 口令和试音的接管记录。口令本身可能已经排到读取范围之外，留着断开前后两段连播。 */
-export const fromRun = (r: TakeoverRun): Story => r.kind === 'push' ? fromPush(r) : { ...fromPush(r), key: r.command_id ? `c${r.command_id}` : `r${r.id}`, auto: false, cut: true };
+export const fromRun = (r: TakeoverRun): Story => r.kind === 'test' && r.diagnosis ? { ...fromPush(r), kind: 'test' } : r.kind === 'push' ? fromPush(r) : { ...fromPush(r), key: r.command_id ? `c${r.command_id}` : `r${r.id}`, auto: false, cut: true };
 
 /** In one phrase, what is going on at t. */
 export function phase(s: Story, t: number): string {

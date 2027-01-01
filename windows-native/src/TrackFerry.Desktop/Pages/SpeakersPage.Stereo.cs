@@ -816,7 +816,9 @@ public sealed partial class SpeakersPage
                     }
                     resultBox.Children.Add(statusRow);
 
-                    if (!string.IsNullOrWhiteSpace(run.Detail))
+                    if (run.Diagnosis is { } d)
+                        resultBox.Children.Add(new Expander { Header = $"查看诊断 · {d.Code}", Content = DiagnosisPanel.Body(d) });
+                    else if (!string.IsNullOrWhiteSpace(run.Detail))
                     {
                         resultBox.Children.Add(new TextBlock
                         {
@@ -826,7 +828,7 @@ public sealed partial class SpeakersPage
                             TextWrapping = TextWrapping.Wrap
                         });
                     }
-                    if (run.Steps.Count > 0)
+                    if (run.Diagnosis == null && run.Steps.Count > 0)
                     {
                         resultBox.Children.Add(new TextBlock
                         {

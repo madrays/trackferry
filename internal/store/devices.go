@@ -28,7 +28,7 @@ const (
 	PlayAPIURL   = "url"
 )
 
-const deviceCols = `device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, hush, mp3, wma_mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak, account`
+const deviceCols = `device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, hush, mp3, wma_mp3, cover_audio_id, route_pin, route_learned, route_streak, play_api_learned, play_api_streak, account, firmware`
 
 // Device is a speaker known to TrackFerry.
 type Device struct {
@@ -36,6 +36,7 @@ type Device struct {
 	Name           string    `json:"name"`
 	Alias          string    `json:"alias"`
 	Model          string    `json:"model"`
+	Firmware       string    `json:"-"`
 	Hardware       string    `json:"hardware"`
 	MiotDID        string    `json:"miot_did"`
 	Presence       string    `json:"presence"`
@@ -62,6 +63,7 @@ type DiscoveredDevice struct {
 	Name     string
 	Alias    string
 	Model    string
+	Firmware string
 	Hardware string
 	MiotDID  string
 	Presence string
@@ -106,12 +108,12 @@ func (s *Store) SyncDevices(ctx context.Context, found []DiscoveredDevice, now t
 		} else {
 			res.Updated++
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO devices(device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, account)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 'off', ?, ?, 1, ?)
+		_, err := tx.ExecContext(ctx, `INSERT INTO devices(device_id, name, alias, model, hardware, miot_did, presence, mode, first_seen_at, last_seen_at, in_account, account, firmware)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 'off', ?, ?, 1, ?, ?)
 			ON CONFLICT(device_id) DO UPDATE SET name = excluded.name, alias = excluded.alias, model = excluded.model,
 				hardware = excluded.hardware, miot_did = excluded.miot_did, presence = excluded.presence,
-				last_seen_at = excluded.last_seen_at, in_account = 1, account = excluded.account`,
-			d.DeviceID, d.Name, d.Alias, d.Model, d.Hardware, d.MiotDID, d.Presence, at, at, d.Account)
+				last_seen_at = excluded.last_seen_at, in_account = 1, account = excluded.account, firmware = excluded.firmware`,
+			d.DeviceID, d.Name, d.Alias, d.Model, d.Hardware, d.MiotDID, d.Presence, at, at, d.Account, d.Firmware)
 		if err != nil {
 			return res, err
 		}
@@ -243,7 +245,7 @@ func scanDevice(r scanner) (Device, error) {
 	var d Device
 	var first, last string
 	var in, mp3 int
-	if err := r.Scan(&d.DeviceID, &d.Name, &d.Alias, &d.Model, &d.Hardware, &d.MiotDID, &d.Presence, &d.Mode, &first, &last, &in, &d.Hush, &mp3, &d.WMAMP3, &d.CoverAudioID, &d.RoutePin, &d.RouteLearned, &d.RouteStreak, &d.PlayAPILearned, &d.PlayAPIStreak, &d.Account); err != nil {
+	if err := r.Scan(&d.DeviceID, &d.Name, &d.Alias, &d.Model, &d.Hardware, &d.MiotDID, &d.Presence, &d.Mode, &first, &last, &in, &d.Hush, &mp3, &d.WMAMP3, &d.CoverAudioID, &d.RoutePin, &d.RouteLearned, &d.RouteStreak, &d.PlayAPILearned, &d.PlayAPIStreak, &d.Account, &d.Firmware); err != nil {
 		return d, err
 	}
 	d.InAccount, d.MP3, d.MP3Off = in == 1, mp3 == 1, mp3 == 2

@@ -43,6 +43,8 @@ func ApplyTrackRoute(t *Track, h *stream.Handle, dev store.Device, streams *stre
 		return
 	}
 	t.handle = h
+	t.ffmpeg = streams.FFmpeg()
+	t.delegate = streams.CanDelegate(t.Original.Path)
 	route, primaryBase, altRoute, altBase := ResolveSpeakerRoute(dev, streams)
 	if primaryBase != "" {
 		t.URL = h.URLWithBase(primaryBase)

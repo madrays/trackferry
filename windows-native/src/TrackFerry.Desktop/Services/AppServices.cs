@@ -358,6 +358,7 @@ public sealed partial class AppServices : IDisposable
         Directory.CreateDirectory(dataDir);
 
         CoreRepository = new CoreMusicRepository(dataDir, Environment.MachineName, RouteManager, SandboxRepository);
+        CoreRepository.HandoffFailed += PresentFailure;
         CoreRepository.HomeControlAllowed = false;
         CoreRepository.TokenRevoked += (_, reason) => HandleTokenRevoked(reason);
 
@@ -664,6 +665,7 @@ public sealed partial class AppServices : IDisposable
         CoreRepository.HomeControlAllowed = false;
         PlaybackStore.SetHomeControlAllowed(false);
         LiveApiClient = connectedClient;
+        connectedClient.Failure += report => { if (IsCurrent(connectedClient)) PresentFailure(report); };
         LiveApiClient.TokenRevoked += (sender, reason) => { if (ReferenceEquals(sender, ApiClient)) HandleTokenRevoked(reason); };
         LiveApiClient.ExperienceChanged += OnExperienceChanged;
         LiveApiClient.LiveConnected += (sender, _) => OnUi(() =>
@@ -1285,6 +1287,12 @@ public sealed partial class AppServices : IDisposable
         TrayIcon.IsDesktopLyricsVisible = DesktopLyricsWindow.IsVisible;
         TrayIcon.IsDesktopLyricsLocked = DesktopLyricsWindow.IsLocked;
     }
+
+    private void PresentFailure(Diagnosis report) => OnUi(() =>
+    {
+        if (MainWindow?.Content?.XamlRoot is { } root)
+            Controls.DiagnosisPanel.Show(root, report);
+    });
 
     public async Task RefreshBrandAsync(ITrackFerryApiClient? client = null)
     {

@@ -60,6 +60,7 @@ type muting struct {
 	muted     bool
 	status    string
 	statusOK  bool
+	read      string
 	err       error // of setting the volume
 	note      string
 }
@@ -93,6 +94,7 @@ func (e *Engine) mute(ctx context.Context, dev string) (m muting) {
 		m.volume = known
 	} else {
 		a := <-ask
+		m.read = reading(a.p, a.err)
 		if a.err != nil {
 			m.status = describe(a.err) + "，不静音"
 			return m
@@ -136,6 +138,7 @@ func (e *Engine) mute(ctx context.Context, dev string) (m muting) {
 		} else {
 			a = <-ask
 		}
+		m.read = reading(a.p, a.err)
 		if m.statusOK = a.err == nil; !m.statusOK {
 			m.status = fmt.Sprintf("%s，按上次的音量 %d", describe(a.err), known)
 			return m
