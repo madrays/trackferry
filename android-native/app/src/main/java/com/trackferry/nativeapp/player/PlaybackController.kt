@@ -2270,6 +2270,7 @@ class PlaybackController(
         }
         val mode = store.state.value.playMode
         if (mode == PlayMode.RepeatOne) {
+            playRequest++
             occurrence = ++nextOccurrence
             installedOccurrence = occurrence
             seekTo(0L)

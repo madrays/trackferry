@@ -666,6 +666,36 @@ class LocalHandoffTest {
         assertEquals("load1", writes.single { it.optString("action") == "pause" }.getString("load_id"))
     }
 
+    @Test fun repeatOneRejectsThePreviousRoundsHandoffPosition() = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val phone = controller()
+        val exo = player()
+        phone.attachExternalPlayer(exo)
+        handoffSent = CountDownLatch(1)
+        handoffGate = CountDownLatch(1)
+        try {
+            phone.playQueue(listOf(FakeMvHost.track("11").copy(streamUrl = "$base/song")), startFromMs = 60_000L)
+            phone.store.setPlayMode(PlayMode.RepeatOne)
+            waitForPlayer { exo.isPlaying }
+            val first = phone.occurrence
+            val move = async { phone.switchOutputTo("speaker") }
+            waitForPlayer { handoffSent.count == 0L }
+            assertTrue(handoffs.single().getLong("position_ms") >= 60_000L)
+            exo.seekTo(exo.duration)
+            waitForPlayer { phone.occurrence != first && exo.isPlaying }
+            handoffGate.countDown()
+            waitForPlayer { move.isCompleted }
+            assertTrue(move.await().isFailure)
+            assertEquals("local", phone.store.state.value.outputTargetId)
+            assertTrue(exo.isPlaying && exo.currentPosition < 60_000L)
+            assertFalse(phone.store.state.value.isBuffering)
+            assertEquals(listOf(77L), speakerPauses.toList())
+        } finally {
+            handoffGate.countDown()
+            phone.release()
+        }
+    }
+
     @Test fun naturalEndDuringSpeakerHandoff() = naturalEndWhileWaiting("speaker")
     @Test fun naturalEndDuringTvHandoff() = naturalEndWhileWaiting("tv")
     @Test fun naturalEndDuringCastHandoff() = naturalEndWhileWaiting("cast")
