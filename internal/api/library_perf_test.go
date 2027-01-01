@@ -193,6 +193,13 @@ func TestLibraryPerf(t *testing.T) {
 		cmd.Stdin = strings.NewReader(sessionCookie + "=" + cookie)
 		run(cmd)
 	}
+	if os.Getenv("TF_PERF_CLIENTS") != "" {
+		for _, route := range []string{"/shelf", "/playlists?source=all", "/tracks", "/search?q=海", "/folders/root"} {
+			name, _, _ := strings.Cut(route, "?")
+			file := filepath.Join(filepath.Dir(pages), "tv-"+filepath.Base(name)+".json")
+			must(os.WriteFile(file, get(tvAPI+route, tvToken), 0600))
+		}
+	}
 	if lib := os.Getenv("TF_PERF_CORE"); lib != "" {
 		run(exec.CommandContext(ctx, "python3", "../../scripts/library-perf.py", "--replay", pages, lib))
 	}

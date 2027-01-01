@@ -21,7 +21,10 @@ def replay(pages, library):
     lib.tf_library_call.argtypes, lib.tf_library_call.restype = [ptr, string], ptr
     lib.tf_core_free_string.argtypes = lib.tf_library_close.argtypes = [ptr]
     lib.tf_core_free_string.restype = lib.tf_library_close.restype = None
-    db = os.fsencode(Path(pages).with_suffix(".sqlite"))
+    target = Path(pages).with_suffix(".sqlite")
+    if target.exists():
+        raise FileExistsError(target)
+    db = os.fsencode(target)
     result = {}
 
     def call(body):
@@ -76,7 +79,31 @@ def replay(pages, library):
             1048576 if sys.platform == "darwin" else 1024)
     finally:
         lib.tf_library_close(handle)
+    if os.environ.get("TF_PERF_CLIENTS"):
+        result.update(clients(Path(pages).resolve().parent, library))
     print("PERF", json.dumps(result))
+
+
+def clients(directory, library):
+    root = Path(__file__).resolve().parent.parent
+    env = dict(os.environ, TF_PERF_FIXTURE=str(directory))
+    env.setdefault("DOTNET_ROLL_FORWARD", "Major")
+    if sys.platform == "darwin":
+        env.setdefault("JAVA_HOME", "/opt/homebrew/opt/openjdk@17")
+        env.setdefault("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))
+    gradle = ["./gradlew", "-q", "-I", "../scripts/library-perf/hosts.gradle",
+              ":app:testDebugUnitTest", "--tests", "*.LibraryPerfTest"]
+    commands = [
+        ("phone", "android-native", [*gradle, "-PtrackferryNativeTestLibrary=" + library]),
+        ("tv", "android-tv", gradle),
+        ("windows", "scripts/library-perf/windows",
+         ["dotnet", "run", "-c", "Release", "-p:NuGetAudit=false", "--", library]),
+    ]
+    result = {}
+    for label, folder, cmd in commands:
+        subprocess.run(cmd, cwd=root / folder, env=env, check=True, stdout=sys.stderr)
+        result.update(json.loads((directory / (label + ".json")).read_text()))
+    return result
 
 
 def main():
@@ -85,9 +112,15 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--web", action="store_true", help="用已构建网页和 Chromium")
     parser.add_argument("--core", type=Path, help="原生核心动态库")
+    parser.add_argument("--clients", action="store_true", help="加测手机、电视和 Windows 宿主代码，需 --core")
     args = parser.parse_args()
+    if args.runs < 1 or min(args.sizes) < 1000:
+        parser.error("至少 1 轮、每档至少 1000 首")
+    if args.clients and not args.core:
+        parser.error("--clients 需要 --core")
     root = Path(__file__).resolve().parent.parent
-    env = dict(os.environ, TF_PERF_WEB="1" if args.web else "",
+    env = dict(os.environ, TF_PERF_CLIENTS="1" if args.clients else "",
+               TF_PERF_WEB="1" if args.web else "",
                TF_PERF_CORE=str(args.core.resolve()) if args.core else "")
     with tempfile.TemporaryDirectory() as tmp:
         binary = str(Path(tmp) / "library.test")
