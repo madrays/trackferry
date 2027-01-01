@@ -920,6 +920,49 @@ func TestFixedPagesDisplacedSongs(t *testing.T) {
 	}
 }
 
+func TestServerScanSharesOnlyUnchangedRows(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	l, _ := newLib(t, nil)
+	f := &pagedFeiniuRemote{songs: makeSongs(4)}
+	f.songs[1].CoverID = ""
+	l.Servers = []Server{&fixedPages{fakeServer: fakeServer{linked: true}, kind: KindEmby, prefix: "em:", pages: f}}
+	if err := l.Linked(ctx, KindEmby); err != nil {
+		t.Fatal(err)
+	}
+	scan(t, l, 4)
+	l.SetCombinedMarks(map[string]bool{"em:g0": true})
+	// 封面已补写到库里，但还没有刷新内存。收藏则相反，只在界面显示。
+	before := l.index()
+	if err := l.st.CoverTried(ctx, before.serverRow("em:g1").ID, NetCover+"1"); err != nil {
+		t.Fatal(err)
+	}
+	known, err := l.st.ServerTracks(ctx, "em:", before.serverRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(known) != 4 || known.Get("em:g0").Favorite || known.Get("em:g1").Cover != NetCover+"1" || known.Get("em:missing").ID != 0 {
+		t.Fatal("同步前应按数据库原值比较")
+	}
+	for _, path := range []string{"em:g2", "em:g3"} {
+		if known[path] != before.serverRow(path) {
+			t.Fatalf("%s 重复保存了整行", path)
+		}
+	}
+	f.songs[1].Title = "改名"
+	f.songs = f.songs[:3]
+	scan(t, l, 3)
+	if r := l.Status().Last; r.Added != 1 || r.Removed != 1 {
+		t.Fatal(r)
+	}
+	if got, ok := l.ByPath("em:g1"); !ok || got.Title != "改名" || got.Cover != NetCover+"1" {
+		t.Fatal(got)
+	}
+	if !before.serverRow("em:g0").Favorite || before.serverRow("em:g1").Cover != "" || before.serverRow("em:g3") == nil {
+		t.Fatal("同步改写了旧快照")
+	}
+}
+
 func TestRestartResetsMissing(t *testing.T) {
 	t.Parallel()
 	for _, when := range []string{"between scans", "during scan"} {

@@ -173,9 +173,19 @@ func (s *Store) TrackSnapshot(ctx context.Context) ([]TrackRow, int64, error) {
 	return out, version, rows.Err()
 }
 
-// ServerTracks reads one music server's indexed tracks keyed by path, streaming directly into
-// the pre-sized map so large libraries avoid allocating an intermediate full-library slice.
-func (s *Store) ServerTracks(ctx context.Context, prefix string) (map[string]TrackRow, error) {
+// ServerTrackSet 里的曲目可能来自已发布的索引，只能读。删键只影响本轮同步。
+type ServerTrackSet map[string]*TrackRow
+
+func (m ServerTrackSet) Get(path string) TrackRow {
+	if t := m[path]; t != nil {
+		return *t
+	}
+	return TrackRow{}
+}
+
+// ServerTracks 以同一个读事务里的原始记录为准。完全相同才借用索引里的
+// 行和路径。显示用的收藏、歌名、隐藏曲目和未发布的变更都不能代替库里的值。
+func (s *Store) ServerTracks(ctx context.Context, prefix string, indexed func(string) *TrackRow) (ServerTrackSet, error) {
 	tx, err := s.rd.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -185,7 +195,7 @@ func (s *Store) ServerTracks(ctx context.Context, prefix string) (map[string]Tra
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tracks WHERE guid <> '' AND substr(path, 1, length(?)) = ?`, prefix, prefix).Scan(&count); err != nil {
 		return nil, err
 	}
-	out := make(map[string]TrackRow, count)
+	out := make(ServerTrackSet, count)
 	if count == 0 {
 		return out, nil
 	}
@@ -194,12 +204,21 @@ func (s *Store) ServerTracks(ctx context.Context, prefix string) (map[string]Tra
 		return nil, err
 	}
 	defer rows.Close()
+	pool := trackStrings{}
+	var t TrackRow
 	for rows.Next() {
-		var t TrackRow
+		t = TrackRow{}
 		if err := scanTrack(rows, &t); err != nil {
 			return nil, err
 		}
-		out[t.Path] = t
+		if indexed != nil {
+			if old := indexed(t.Path); old != nil && *old == t {
+				out[old.Path] = old
+				continue
+			}
+		}
+		pool.compact(&t)
+		out[t.Path] = new(t)
 	}
 	return out, rows.Err()
 }

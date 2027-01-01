@@ -158,7 +158,7 @@ func cueTracks(group []*Row) []store.FeiniuCueTrack {
 // file of every cut. Discarded cuts have counted towards pagination already;
 // their rejection keys are left for the normal end-of-scan cleanup. The song of a
 // cut that is a favourite is marked in hearts.
-func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, files map[string]store.FeiniuCueFile, known map[string]store.TrackRow, seen map[string]bool, fresh [][2]string, hearts map[string]bool) (store.FeiniuCueChanges, error) {
+func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, files map[string]store.FeiniuCueFile, known store.ServerTrackSet, seen map[string]bool, fresh [][2]string, hearts map[string]bool) (store.FeiniuCueChanges, error) {
 	change := store.FeiniuCueChanges{Files: map[string]store.FeiniuCueFile{}, Moves: map[string]string{}, Refs: map[string]store.FeiniuCueRef{}, Drop: map[string]bool{}}
 	f, _ := srv.(Feiniu)
 	reader, _ := f.FeiniuAPI.(cueHeaderReader)
@@ -197,7 +197,7 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 		dir := path.Dir(g.path)
 		switch g.kind {
 		case cueHeld:
-			if t := known[g.old.SongPath]; t.ID != 0 && t.FilePath == g.path {
+			if t := known.Get(g.old.SongPath); t.ID != 0 && t.FilePath == g.path {
 				g.song = &t
 				dirs[dir] = append(slices.Clip(dirs[dir]), g.song)
 			}
@@ -262,7 +262,7 @@ func (l *Library) resolveCueFiles(ctx context.Context, srv Server, rows []Row, f
 
 // cueNeighbours gathers the plain files beside the leftover sheets. Rows saved by
 // this scan are read back by their paths; the rest are still in memory.
-func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.TrackRow, groups map[string]*cueGroup, known map[string]store.TrackRow, seen map[string]bool, fresh [][2]string, rows []Row) error {
+func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.TrackRow, groups map[string]*cueGroup, known store.ServerTrackSet, seen map[string]bool, fresh [][2]string, rows []Row) error {
 	add := func(t store.TrackRow) {
 		dir := path.Dir(t.FilePath)
 		if _, ok := dirs[dir]; ok && t.Cue == nil && t.FilePath != "" {
@@ -286,7 +286,7 @@ func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.Tr
 		_, listed := seen[p]
 		g := groups[t.FilePath]
 		if g == nil && listed && !changed[p] {
-			add(t)
+			add(*t)
 		}
 		// A plain song can acquire a sheet and change GUID in the same scan.
 		// In 1.32 all indexed virtual cuts, unlike a plain song, had Cue set.
@@ -295,7 +295,7 @@ func (l *Library) cueNeighbours(ctx context.Context, dirs map[string][]*store.Tr
 		}
 		if t.Cue != nil {
 			if !listed && !t.Cue.Source.DTS {
-				g.prior = append(g.prior, t)
+				g.prior = append(g.prior, *t)
 			}
 		} else if !listed || slices.ContainsFunc(g.rows, func(r *Row) bool { return r.GUID == t.GUID }) {
 			g.old.SongPath, g.old.SongID = p, t.ID
@@ -341,7 +341,7 @@ func recoverSingle(g *cueGroup, songs, real []*store.TrackRow) {
 	chosen.Track = *g.song
 }
 
-func (g *cueGroup) references(change *store.FeiniuCueChanges, songs []*store.TrackRow, known map[string]store.TrackRow, seen map[string]bool) {
+func (g *cueGroup) references(change *store.FeiniuCueChanges, songs []*store.TrackRow, known store.ServerTrackSet, seen map[string]bool) {
 	old, file := g.old, g.file
 	to := g.song
 	if g.kind != cueSingle {
@@ -355,9 +355,9 @@ func (g *cueGroup) references(change *store.FeiniuCueChanges, songs []*store.Tra
 		prev := old.SongPath
 		file.SongPath, file.SongID = to.Path, old.SongID
 		seen[to.Path] = true
-		to.ID = known[to.Path].ID
+		to.ID = known.Get(to.Path).ID
 		if prev != "" && prev != to.Path {
-			if known[prev].FilePath == g.path {
+			if known.Get(prev).FilePath == g.path {
 				change.Moves[prev] = to.Path
 				delete(known, prev)
 			}
@@ -405,13 +405,13 @@ func (g *cueGroup) references(change *store.FeiniuCueChanges, songs []*store.Tra
 		}
 		track.Target = target.Path
 		if j < 0 {
-			track.MissingID = cmp.Or(prior.id, known[from].ID)
+			track.MissingID = cmp.Or(prior.id, known.Get(from).ID)
 		}
 		if i < len(old.Tracks) && old.Tracks[i] == *track && old.Key == file.Key {
 			continue
 		}
 		if from != old.SongPath {
-			change.Refs[from] = store.FeiniuCueRef{ID: known[from].ID, Target: target}
+			change.Refs[from] = store.FeiniuCueRef{ID: known.Get(from).ID, Target: target}
 		}
 		if j >= 0 {
 			change.Refs[missing] = store.FeiniuCueRef{ID: prior.id, Target: target}

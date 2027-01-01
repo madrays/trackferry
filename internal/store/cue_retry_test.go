@@ -110,10 +110,10 @@ func TestCueRetryRestoresOnlyItsOwnFreeID(t *testing.T) {
 				track.Cue.Source.Scope = "two"
 			}
 			must(t, st.SaveFeiniuCues(ctx, 3, "one", FeiniuCueChanges{Retire: map[string]CueRejection{key: r}}, []TrackRow{track}, nil))
-			got, err := st.ServerTracks(ctx, "fn:")
+			got, err := st.ServerTracks(ctx, "fn:", nil)
 			must(t, err)
-			a := got[track.Path]
-			if len(got) != 2 || got[other.Path] != other || a.ID == 0 || (a.ID == old) != (mode == "free") {
+			a := got.Get(track.Path)
+			if len(got) != 2 || got.Get(other.Path) != other || a.ID == 0 || (a.ID == old) != (mode == "free") {
 				t.Fatal(old, other, got)
 			}
 			left, err := st.CueRejections(ctx)
