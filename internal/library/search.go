@@ -33,8 +33,8 @@ type index struct {
 	hay                  []string // normalised title, artist and album, for Find
 	albums               []Album  // newest first
 	artists              []Artist // most songs first
-	catalog              func() catalog
-	tracks               func() trackOrder
+	catalog              catalog
+	tracks               trackOrder
 	folders              func() *folderTree
 	folderSources        []FolderSourceInfo
 	folderVideos         folderVideos
@@ -55,22 +55,41 @@ func newIndex(rows []store.TrackRow) *index {
 	x := &index{born: indexes.Add(1), rows: rows, byTitle: make(map[string][]int, len(rows)), byArtist: map[string][]int{},
 		byArtistHan: map[string][]int{}, byArtistLatin: map[string][]int{},
 		byPath: make(map[string]int, len(rows)), byID: make(map[int64]int, len(rows)), hay: make([]string, len(rows)), covers: map[string]bool{}}
-	// Singers are what tags credit; a file name's guess does not count.
+	// 同一份署名只在建索引时拆一次。先认标签里的真歌手，文件名猜出的歌手仍不作证。
+	type credit struct {
+		keys    []string
+		aliases []names.ArtistAlias
+		norm    string
+	}
+	credits := make(map[string]credit)
+	parse := func(raw string) credit {
+		c, ok := credits[raw]
+		if !ok {
+			c = credit{names.Artists(raw), names.ArtistAliases(raw), names.Norm(raw)}
+			credits[raw] = c
+		}
+		return c
+	}
 	singers := map[string]bool{}
-	for _, t := range rows {
-		if t.Tagged {
-			for _, a := range names.Artists(t.Artist) {
-				singers[a] = true
-			}
-			for _, a := range names.ArtistHanAliases(t.Artist) {
-				singers[a] = true
+	for i := range rows {
+		t := &rows[i]
+		if !t.Tagged {
+			continue
+		}
+		if _, ok := credits[t.Artist]; ok {
+			continue
+		}
+		c := parse(t.Artist)
+		for _, a := range c.keys {
+			singers[a] = true
+		}
+		for _, a := range c.aliases {
+			if a.Kind == names.AliasHan {
+				singers[a.Name] = true
 			}
 		}
 	}
 	keys := make(map[string]bool, 4)
-	seen := make(map[string]bool, 4)
-	seenHan := make(map[string]bool, 4)
-	seenLatin := make(map[string]bool, 4)
 	for i, t := range rows {
 		if a, b, ok := credited(t, singers); ok {
 			// The singer sits in the title (#44), or a file is named "歌名 - 歌手": show and find it
@@ -86,11 +105,14 @@ func newIndex(rows []store.TrackRow) *index {
 		if strings.HasPrefix(t.Cover, LocalCover) {
 			x.covers[t.Cover] = true
 		}
-		x.hay[i] = names.Norm(t.Title) + "\x00" + names.Norm(t.Artist) + "\x00" + names.Norm(t.Album)
+		c := parse(t.Artist)
+		title := names.Norm(t.Title)
+		x.hay[i] = title + "\x00" + c.norm + "\x00" + names.Norm(t.Album)
 		clear(keys)
-		keys[names.Norm(t.Title)] = true
-		plain, _ := names.SplitTitle(t.Title)
-		keys[names.Norm(plain)] = true
+		keys[title] = true
+		if plain, _ := names.SplitTitle(t.Title); plain != t.Title {
+			keys[names.Norm(plain)] = true
+		}
 		if a, b, ok := halves(t); ok {
 			// Nobody else names either half as a singer: either may be the song, either the singer.
 			keys[names.Norm(a)], keys[names.Norm(b)] = true, true
@@ -103,34 +125,27 @@ func newIndex(rows []store.TrackRow) *index {
 		}
 		if _, read := x.stored[i]; !t.Tagged && !read {
 			// "歌名 - 歌手" naming is common too: find the file by either half.
-			keys[names.Norm(t.Artist)] = true
+			keys[c.norm] = true
 		}
 		for k := range keys {
 			if k != "" {
 				x.byTitle[k] = append(x.byTitle[k], i)
 			}
 		}
-		clear(seen)
-		for _, a := range names.Artists(t.Artist) {
-			if !seen[a] {
-				seen[a] = true
-				x.byArtist[a] = append(x.byArtist[a], i)
+		for _, a := range c.keys {
+			// 同曲的署名连续写入，重名或简繁同名只记一次。
+			ids := x.byArtist[a]
+			if len(ids) == 0 || ids[len(ids)-1] != i {
+				x.byArtist[a] = append(ids, i)
 			}
 		}
-		clear(seenHan)
-		clear(seenLatin)
-		for _, a := range names.ArtistAliases(t.Artist) {
+		// ArtistAliases 已按语言和名字去重。
+		for _, a := range c.aliases {
 			switch a.Kind {
 			case names.AliasHan:
-				if !seenHan[a.Name] {
-					seenHan[a.Name] = true
-					x.byArtistHan[a.Name] = append(x.byArtistHan[a.Name], i)
-				}
+				x.byArtistHan[a.Name] = append(x.byArtistHan[a.Name], i)
 			case names.AliasLatin:
-				if !seenLatin[a.Name] {
-					seenLatin[a.Name] = true
-					x.byArtistLatin[a.Name] = append(x.byArtistLatin[a.Name], i)
-				}
+				x.byArtistLatin[a.Name] = append(x.byArtistLatin[a.Name], i)
 			}
 		}
 	}
@@ -200,7 +215,20 @@ type Result struct {
 
 // formatRank prefers what every speaker decodes.
 func formatRank(t store.TrackRow) int {
-	r := map[string]int{"mp3": 0, "flac": 1, "wav": 2, "m4a": 3, "aac": 3, "ogg": 4, "alac": 8}[t.Format]
+	// MP3 和未列出的格式沿用零分。
+	r := 0
+	switch t.Format {
+	case "flac":
+		r = 1
+	case "wav":
+		r = 2
+	case "m4a", "aac":
+		r = 3
+	case "ogg":
+		r = 4
+	case "alac":
+		r = 8
+	}
 	if t.SampleRate > 48000 || t.Bits > 16 {
 		r += 4 // hi-res: some models refuse it
 	}
@@ -599,6 +627,13 @@ func (x *index) fits(i int, terms []string) bool {
 	return !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(x.hay[i], term) })
 }
 
+// searchFields 分开取已经折叠的歌名、署名、专辑。Norm 只保留字母和数字。
+func (x *index) searchFields(i int) (title, artist, album string) {
+	title, rest, _ := strings.Cut(x.hay[i], "\x00")
+	artist, album, _ = strings.Cut(rest, "\x00")
+	return
+}
+
 // FindRows goes through every song Find finds, in its order, without its limit.
 func (v SyncSnapshot) FindRows(q string) iter.Seq[store.TrackRow] {
 	return func(yield func(store.TrackRow) bool) {
@@ -626,28 +661,28 @@ func (v SyncSnapshot) FindRows(q string) iter.Seq[store.TrackRow] {
 
 // Find is the free-text search of the management page.
 func (l *Library) Find(q string, limit int) []Match {
-	l.mu.RLock()
-	x := l.idx
-	l.mu.RUnlock()
+	x := l.index()
 	terms := Terms(q)
 	out := []Match{}
-	if len(terms) == 0 {
+	if len(terms) == 0 || limit <= 0 {
 		return out
 	}
-	for i, t := range x.rows {
-		hay := x.hay[i]
-		ok, score := true, formatRank(t)
+	// 与 FindRows 使用相同的命中顺序。只给要返回的歌曲算分、复制资料。
+	for i := range x.hay {
+		if !x.fits(i, terms) {
+			continue
+		}
+		t := x.rows[i]
+		title, artist, _ := x.searchFields(i)
+		score := formatRank(t)
 		for _, term := range terms {
-			if !strings.Contains(hay, term) {
-				ok = false
-				break
-			}
-			if names.Norm(t.Title) != term && names.Norm(t.Artist) != term {
+			if title != term && artist != term {
 				score += 10
 			}
 		}
-		if ok {
-			out = append(out, Match{TrackRow: t, Score: score})
+		out = append(out, Match{TrackRow: t, Score: score})
+		if len(out) == limit {
+			return out
 		}
 	}
 	if len(out) == 0 {
@@ -747,18 +782,12 @@ func credited(t store.TrackRow, singers map[string]bool) (artist, title string, 
 // Artists with more songs come first; albums keep the newest first.
 func (l *Library) FindNamed(q string, limit int) (artists []Artist, albums []Album) {
 	x := l.index()
-	var terms []string
-	for _, f := range strings.Fields(q) {
-		if n := names.Norm(f); n != "" {
-			terms = append(terms, n)
-		}
-	}
+	terms := Terms(q)
 	artists, albums = []Artist{}, []Album{}
 	if len(terms) == 0 {
 		return
 	}
-	holds := func(name string) bool {
-		n := names.Norm(name)
+	holds := func(n string) bool {
 		for _, t := range terms {
 			if !strings.Contains(n, t) {
 				return false
@@ -767,18 +796,31 @@ func (l *Library) FindNamed(q string, limit int) (artists []Artist, albums []Alb
 		return n != ""
 	}
 	for _, a := range x.artists {
-		if len(artists) < limit && holds(a.Name) {
+		if len(artists) < limit && holds(names.Norm(a.Name)) {
 			artists = append(artists, a)
 		}
 	}
 	// 专辑名对上的排前面；只是歌手对上的（搜歌手名时列出他的专辑）排后面。
 	var byArtist []Album
 	for _, a := range x.albums {
-		switch {
-		case holds(a.Name):
+		// 分组可能选了另一首的专辑名或较短的署名，只有相同的字段能复用。
+		i := a.rows[0]
+		_, artist, album := x.searchFields(i)
+		if a.Name != x.rows[i].Album {
+			album = names.Norm(a.Name)
+		}
+		if holds(album) {
 			albums = append(albums, a)
-		case holds(a.Name + " " + a.Artist):
-			byArtist = append(byArtist, a)
+			if len(albums) == limit {
+				return
+			}
+		} else if len(albums)+len(byArtist) < limit {
+			if a.Artist != x.rows[i].Artist {
+				artist = names.Norm(a.Artist)
+			}
+			if holds(album + artist) {
+				byArtist = append(byArtist, a)
+			}
 		}
 	}
 	albums = append(albums, byArtist...)

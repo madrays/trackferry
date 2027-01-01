@@ -71,10 +71,14 @@ func (x *index) group() {
 		for _, i := range ids {
 			t := x.rows[i]
 			// Show the credit as written, from a song this artist sings alone.
-			if as := names.Artists(t.Artist); len(as) == 1 && (a.Name == "" || t.Cover != "" && a.Cover == "") {
+			if a.Name != "" && t.Cover == "" {
+				continue
+			}
+			if as := names.Artists(t.Artist); len(as) == 1 {
 				a.Name, key = t.Artist, as[0]
 				if t.Cover != "" {
 					a.Cover = t.Cover
+					break
 				}
 			}
 		}

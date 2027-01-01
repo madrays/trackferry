@@ -114,8 +114,7 @@ type folderNodeData struct {
 	byTitle  func() []folderEntry
 	direct   []folderEntry
 	videos   []folderVideoPath // 只存本层视频，不进歌曲区间
-	rowSet   map[int]bool
-	lo, hi   int // 整棵子树的曲目在 folderTree.flat 里的区间，用于子树随机排除
+	lo, hi   int               // 整棵子树的曲目在 folderTree.flat 里的区间，用于子树随机排除
 }
 
 type folderTree struct {
@@ -324,12 +323,6 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		return tree
 	}
 
-	type rawCopy struct {
-		rowIdx   int
-		dirs     []string
-		fileName string
-	}
-
 	// 收集各来源下的全部曲目副本（包含孪生副本，保证每个来源的文件树完整不残缺）。
 	sourceNames := map[string]string{}
 	var sourceOrder []string
@@ -347,7 +340,7 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		}
 	}
 
-	bySource := map[string][]rawCopy{}
+	bySource := map[string]map[string][]folderEntry{}
 	sourceHasAny := map[string]bool{}
 	addCopy := func(rowIdx int, t store.TrackRow) {
 		src := sourceOf(t)
@@ -368,11 +361,16 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		if !ok {
 			return
 		}
-		bySource[src] = append(bySource[src], rawCopy{
-			rowIdx:   rowIdx,
-			dirs:     dirs,
-			fileName: fileName,
-		})
+		// 先按目录归组，每个目录只算一次祖先路径和编号。
+		if bySource[src] == nil {
+			bySource[src] = make(map[string][]folderEntry)
+		}
+		dir := strings.Join(dirs, "/")
+		items := bySource[src][dir]
+		// 每首的副本紧跟原曲，同目录只保留第一次出现的文件名。
+		if len(items) == 0 || items[len(items)-1].rowIdx != rowIdx {
+			bySource[src][dir] = append(items, folderEntry{rowIdx: rowIdx, fileName: fileName})
+		}
 	}
 
 	for i, row := range x.rows {
@@ -413,7 +411,6 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 				ID:   FolderRootAll,
 				Name: "全部曲库",
 			},
-			rowSet: map[int]bool{},
 		}
 	} else {
 		tree.rootID = FolderID(activeSources[0], "")
@@ -432,7 +429,6 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 				SourceName: srcName,
 				RelPath:    relPath,
 			},
-			rowSet: map[int]bool{},
 		}
 		tree.nodes[id] = n
 		if parentID != "" {
@@ -456,10 +452,8 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 
 		folderFor := func(relDirs []string) *folderNodeData {
 			curID := rootID
-			var built []string
-			for _, seg := range relDirs {
-				built = append(built, seg)
-				relPath := strings.Join(built, "/")
+			for i, seg := range relDirs {
+				relPath := strings.Join(relDirs[:i+1], "/")
 				nextID := FolderID(src, relPath)
 				ensureNode(nextID, curID, seg, src, srcName, relPath)
 				curID = nextID
@@ -473,15 +467,12 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 				folder.videos = append(folder.videos, v)
 			}
 		}
-		for _, item := range items {
-			folder := folderFor(item.dirs)
-			if !folder.rowSet[item.rowIdx] {
-				folder.rowSet[item.rowIdx] = true
-				folder.direct = append(folder.direct, folderEntry{
-					rowIdx:   item.rowIdx,
-					fileName: item.fileName,
-				})
+		for dir, entries := range items {
+			folder := tree.nodes[rootID]
+			if dir != "" {
+				folder = folderFor(strings.Split(dir, "/"))
 			}
+			folder.direct = entries
 		}
 	}
 
@@ -562,7 +553,6 @@ func buildFolderTree(x *index, configured []FolderSourceInfo, sourceOf func(stor
 		}
 		n.hi = len(tree.flat)
 
-		n.rowSet = nil
 		n.node.DirectTracks = len(n.direct)
 		n.node.ChildCount = len(n.children)
 		n.node.AddedMS = addedMS
@@ -688,13 +678,19 @@ func sortFolderEntries(x *index, entries []folderEntry, mode string, order *coll
 		if sameAlbum && albumID != "" {
 			slices.SortStableFunc(entries, func(a, b folderEntry) int {
 				ta, tb := x.rows[a.rowIdx], x.rows[b.rowIdx]
-				return cmp.Or(cmp.Compare(ta.DiscNo, tb.DiscNo), cmp.Compare(ta.TrackNo, tb.TrackNo), byStr(a.fileName, b.fileName), cmp.Compare(ta.ID, tb.ID))
+				if n := cmp.Or(cmp.Compare(ta.DiscNo, tb.DiscNo), cmp.Compare(ta.TrackNo, tb.TrackNo)); n != 0 {
+					return n
+				}
+				return cmp.Or(byStr(a.fileName, b.fileName), cmp.Compare(ta.ID, tb.ID))
 			})
 			return
 		}
 		slices.SortStableFunc(entries, func(a, b folderEntry) int {
 			ta, tb := x.rows[a.rowIdx], x.rows[b.rowIdx]
-			return cmp.Or(byStr(a.fileName, b.fileName), byStr(ta.Title, tb.Title), cmp.Compare(ta.ID, tb.ID))
+			if n := byStr(a.fileName, b.fileName); n != 0 {
+				return n
+			}
+			return cmp.Or(byStr(ta.Title, tb.Title), cmp.Compare(ta.ID, tb.ID))
 		})
 	}
 }
