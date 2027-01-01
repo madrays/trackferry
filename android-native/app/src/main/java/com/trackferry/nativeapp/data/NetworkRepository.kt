@@ -56,6 +56,9 @@ import com.trackferry.nativeapp.network.SpeakerControlState
 import com.trackferry.nativeapp.network.SpeakerHandoffSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -2171,7 +2174,16 @@ class NetworkRepository(
             check(id != null && id > 0) { "曲目已移走，请刷新" }
             body.put("track_id", id)
         }
-        tvLoad(ListSession(), target, body)
+        val owner = ListSession()
+        var undo: (suspend () -> Boolean)? = null
+        try {
+            // 阻塞的请求可能在取消后才确认。回到主线程之前先保留原连接上的撤回操作。
+            tvLoad(owner, target, body, onUndo = { undo = it })
+        } finally {
+            if (!currentCoroutineContext().isActive || !owner.current() || !homeAllowed) {
+                withContext(NonCancellable) { undo?.invoke() }
+            }
+        }
     }
 
     suspend fun handoffToRemote(
