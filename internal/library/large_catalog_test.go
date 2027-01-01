@@ -155,6 +155,32 @@ func TestRoundKeepsDrawOrderWithinArtistTurns(t *testing.T) {
 	}
 }
 
+func TestRefreshMarksCopiesOnlyWhenHeartsChange(t *testing.T) {
+	t.Parallel()
+	lib := &Library{idx: newIndex([]store.TrackRow{
+		{ID: 1, Path: "em:1", GUID: "1", Favorite: true},
+		{ID: 2, Path: "em:2", GUID: "2"},
+	})}
+	before := lib.Snapshot()
+	lib.SetCombinedMarks(map[string]bool{"em:1": true})
+	if &before.x.rows[0] != &lib.idx.rows[0] {
+		t.Fatal("刷新相同红心不应复制整个曲库")
+	}
+	lib.Mark("em:2", true)
+	if before.x.rows[1].Favorite || !lib.idx.rows[1].Favorite {
+		t.Fatal("新收藏应只出现在新快照")
+	}
+	changed := lib.Snapshot()
+	lib.SetMarks(map[string]bool{})
+	if !changed.x.rows[0].Favorite || !changed.x.rows[1].Favorite || lib.idx.rows[0].Favorite || lib.idx.rows[1].Favorite {
+		t.Fatal("切换到本地收藏影响了旧快照或没有清空当前红心")
+	}
+	lib.SetMarks(nil)
+	if !lib.idx.rows[0].Favorite || lib.idx.rows[1].Favorite {
+		t.Fatal("没有恢复来源的原始收藏")
+	}
+}
+
 // 未打开过的目录和排序不能把旧数组挂在新快照上。已排好的顺序只含下标，
 // 改收藏后应继续复用，并从当前快照读取红心。
 func TestMarksReleaseRowsAndReuseOrder(t *testing.T) {

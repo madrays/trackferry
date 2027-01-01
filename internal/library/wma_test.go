@@ -473,7 +473,7 @@ func TestFeiniuPartialListingKeepsVerifiedAudio(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		saved, err := f.st.ServerTracks(ctx, RemotePrefix)
+		saved, err := f.st.ServerTracks(ctx, RemotePrefix, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -482,7 +482,7 @@ func TestFeiniuPartialListingKeepsVerifiedAudio(t *testing.T) {
 			if !ok || !f.IsCue(old.GUID) {
 				t.Fatal(old, got)
 			}
-			for _, row := range []store.TrackRow{got, saved[old.Path]} {
+			for _, row := range []store.TrackRow{got, saved.Get(old.Path)} {
 				if row.ID != old.ID || row.GUID != old.GUID || row.Format != "mp3" || row.Cue == nil || *row.Cue != *old.Cue ||
 					row.Size != old.Size || row.DurationMS != old.DurationMS || !row.Favorite {
 					t.Fatal(old, row)

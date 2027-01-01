@@ -257,6 +257,25 @@ func skippedKey(s Row) string {
 	return ""
 }
 
+// byPath 指向展示曲目，借用前先找到这个来源自己的那一份。
+func (x *index) serverRow(path string) *store.TrackRow {
+	i, ok := x.byPath[path]
+	if !ok {
+		return nil
+	}
+	t := &x.rows[i]
+	if t.Path == path {
+		return t
+	}
+	copies := x.twins[t.ID]
+	for j := range copies {
+		if copies[j].Path == path {
+			return &copies[j]
+		}
+	}
+	return nil
+}
+
 // sync mirrors a server's index. Nothing is removed unless every page was read. Songs of the
 // other servers stay in the database, hidden, so switching back needs no full read.
 func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, pending missingByServer, generation uint64, failures *scanFailures) error {
@@ -270,7 +289,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	previous := pending[prefix]
 	delete(pending, prefix) // an interrupted scan breaks the sequence
-	known, err := l.st.ServerTracks(ctx, prefix)
+	known, err := l.st.ServerTracks(ctx, prefix, l.index().serverRow)
 	if err != nil {
 		return err
 	}
@@ -404,7 +423,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				roots[t.Root] = i
 				rep.Roots = append(rep.Roots, RootReport{Name: t.Root, Samples: []string{}})
 			}
-			old := known[t.Path]
+			old := known.Get(t.Path)
 			t.ID = old.ID
 			if t.Cover == "" && strings.HasPrefix(old.Cover, NetCover) {
 				t.Cover = old.Cover // found online; the server has none
@@ -643,7 +662,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		// above. Preserve existing rows until the listing stabilises.
 		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool {
 			t := r.Track
-			return t.Cue == nil || !t.Cue.Source.DTS || known[t.Path].ID != 0
+			return t.Cue == nil || !t.Cue.Source.DTS || known.Get(t.Path).ID != 0
 		})
 		hearts = nil
 	} else if scope != "" {
@@ -687,7 +706,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		if t.Cue != nil || files[t.FilePath].SongPath == t.Path {
 			continue
 		}
-		old := known[t.Path]
+		old := known.Get(t.Path)
 		// An ordinary first row was already counted and saved with its page.
 		if !protected[t.Path] {
 			rep.Roots[roots[t.Root]].Tracks--
@@ -712,7 +731,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			t.Favorite = true
 		}
 		delete(hearts, t.Path)
-		old := known[t.Path]
+		old := known.Get(t.Path)
 		t.ID = old.ID
 		if t.Cue != nil && scope == "" {
 			rep.skip("飞牛音乐暂时未连接", t.Title)
@@ -760,7 +779,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	// Serialize only the final write, never the folder or network scan.
 	l.loadMu.Lock()
 	for i, t := range changed {
-		if t.Cue != nil && t.Cue == known[t.Path].Cue {
+		if t.Cue != nil && t.Cue == known.Get(t.Path).Cue {
 			if cur, ok := l.cueAt(t.Path); ok && l.sameCue(t, cur) {
 				copyMeasurement(&changed[i], cur)
 			}

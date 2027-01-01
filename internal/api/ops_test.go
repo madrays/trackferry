@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +74,50 @@ func TestDiagnosticsSanitizesLogsAndSubsonic(t *testing.T) {
 	for _, leak := range []string{"bob", "tok123", "salt999", "test-admin-token"} {
 		if strings.Contains(body, leak) {
 			t.Fatalf("诊断报告泄露敏感信息 %q", leak)
+		}
+	}
+}
+
+func TestDiagnosticsMemory(t *testing.T) {
+	_, h, _ := newOpsTestServer(t)
+	runtime.GC() // 确保至少有一次标记结果可读。
+	w := doAuthReq(h, http.MethodGet, "/api/diagnostics", nil)
+	var report struct {
+		Runtime map[string]json.RawMessage `json:"runtime"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	read := func(key string) uint64 {
+		t.Helper()
+		var n uint64
+		if raw := report.Runtime[key]; string(raw) == "null" || json.Unmarshal(raw, &n) != nil {
+			t.Fatalf("%s = %s", key, raw)
+		}
+		return n
+	}
+	alloc, inUse, heap := read("heap_alloc_bytes"), read("heap_inuse_bytes"), read("heap_sys_bytes")
+	if read("heap_live_bytes") == 0 || alloc == 0 || alloc > inUse || inUse+read("heap_released_bytes") > heap || heap > read("sys_bytes") {
+		t.Fatal("诊断内存数值不一致")
+	}
+	if _, ok := report.Runtime["rss_bytes"]; ok {
+		if runtime.GOOS != "linux" || read("rss_bytes") == 0 {
+			t.Fatal("无效的常驻内存")
+		}
+	} else if runtime.GOOS == "linux" {
+		if raw, err := os.ReadFile("/proc/self/statm"); err == nil && residentBytes(string(raw)) > 0 {
+			t.Fatal("漏报常驻内存")
+		}
+	}
+}
+
+func TestResidentBytes(t *testing.T) {
+	if got := residentBytes("700000  12345 1 2 3 4 5\n"); got != 12345*uint64(os.Getpagesize()) {
+		t.Fatal(got)
+	}
+	for _, raw := range []string{"", "123", "12 x", "12 -3", "12 18446744073709551615"} {
+		if got := residentBytes(raw); got != 0 {
+			t.Fatalf("%q: %d", raw, got)
 		}
 	}
 }

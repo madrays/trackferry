@@ -378,7 +378,7 @@ func (l *Library) ChangeMusicDir(ctx context.Context, override, dir string, move
 	if changed {
 		next.version = published
 		if l.marks != nil {
-			next.mark(l.marks, l.combinedMarks)
+			next = l.applyMarks(next)
 		}
 		l.randomCache.index = nil
 		l.idx, l.empty, l.forget, l.last, l.seen = next, time.Time{}, false, nil, 0
@@ -437,7 +437,7 @@ func (l *Library) loadSnapshot(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	if l.marks != nil {
-		idx = idx.mark(l.marks, l.combinedMarks)
+		idx = l.applyMarks(idx)
 	}
 	l.randomCache.index = nil
 	if l.idx.version > idx.version {
@@ -788,6 +788,7 @@ func (l *Library) scanAll(ctx context.Context) (bool, error) {
 		l.mvs.mu.Unlock()
 	}()
 	var failures scanFailures
+	before := l.Size()
 	err := l.scan(ctx, &failures)
 	if ctx.Err() == nil {
 		if verr := l.scanMVFolders(ctx); verr != nil && ctx.Err() == nil {
@@ -797,6 +798,11 @@ func (l *Library) scanAll(ctx context.Context) (bool, error) {
 	l.videosChanged()
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return false, err
+	}
+	// 大库整轮结束后可能很久不再分配，包括列表读取失败时。
+	// 新旧索引和比对表不再同时使用，只在这里回收并归还一次。
+	if max(before, l.Size()) >= 100_000 {
+		debug.FreeOSMemory()
 	}
 	if err == nil {
 		return failures.timeout, nil // 部分成功时只为超时提前重扫
