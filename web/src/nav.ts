@@ -46,12 +46,14 @@ export function readPlace(): Place | null {
     try { return { page, kind, id: decodeURIComponent(rest.join('/')) }; } catch { return { page }; }
   }
   if (page === 'library' && (kind === 'missing' || kind === 'favorites' || kind === 'playlists' || kind === 'folders')) return { page, kind };
+  if ((page === 'account' || page === 'speakers') && /^[a-z0-9_-]+$/.test(kind ?? '')) return { page, id: kind };
   if (page === 'tv' && /^[a-f0-9]{32}$/.test(kind ?? '')) return { page: 'home', id: kind };
   if (page === 'flow' && /^r?\d+$/.test(kind ?? '')) return { page, id: kind };
   return { page };
 }
 
 export function href(p: Place) {
+  if ((p.page === 'account' || p.page === 'speakers') && p.id) return `#/${p.page}/${encodeURIComponent(p.id)}`;
   if (p.page === 'flow' && p.id) return `#/flow/${p.id}`;
   if (p.page === 'charts' && p.id) return `#/charts/${p.id}`; // 平台/榜单，都是小写字母
   if (p.page === 'library' && (p.kind === 'artists' || p.kind === 'albums' || p.kind === 'tracks')) {
