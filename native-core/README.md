@@ -16,3 +16,10 @@ C 头文件在 `include/`。共享规则、状态变化和跨端时间轴用例�
 ```sh
 cargo test --workspace --locked
 ```
+
+## 连播测试
+
+`testdata/seam` 是 48 kHz 的连续正弦波，按第 12,137 帧分成两次编码，第二段 9,667 帧。测试直接使用仓库里的短样本，不需要声卡或网络。用本机 ffmpeg 运行 `python3 testdata/seam/generate.py` 可重新生成。
+
+- `tf-audio-desktop` 比对 FLAC、MP3、AAC 解码的总帧数、接缝相位和输出采样。淡化还核对首尾增益、重叠帧数和分块读取。Windows 在后台用 `prepare_next` 验证首包，队列仍有效才用唯一编号交给 `queue_next`。撤销和接管共用 `transitioned`，避免重复推进。
+- `android/` 的 Media3 音频提取器由手机和电视共同编译。手机的 `AudioSeamTest` 以同一批文件核对解包信息，再将补白已知的 PCM 交给 Media3 的裁剪器。传入宿主 JNI 库时还会核对音效前视窗口排空后的每一帧。设备上的 MediaCodec 和实际出声需另行验证。
