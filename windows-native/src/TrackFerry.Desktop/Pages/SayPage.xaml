@@ -47,7 +47,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="小爱同学，" FontSize="14.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
-                        <TextBox x:Name="ExplainInputBox" Grid.Column="1" PlaceholderText="例如：播放林渡舟的夜渡潮声、换一首、今天天气怎么样" KeyDown="OnExplainKeyDown" CornerRadius="12" />
+                        <TextBox x:Name="ExplainInputBox" Grid.Column="1" PlaceholderText="例如：播放林渡舟的夜渡潮声、换一首、今天天气怎么样" KeyDown="OnExplainKeyDown" />
                         <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="2" Content="解析" Click="OnExplainClick" />
                     </Grid>
 

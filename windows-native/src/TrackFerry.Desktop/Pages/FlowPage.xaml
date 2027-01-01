@@ -93,7 +93,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="TryRouteInput" PlaceholderText="试一句，看它怎么走（例如：播放陈奕迅的富士山下）" PlaceholderForeground="{ThemeResource TfInk2Brush}" KeyDown="OnTryKeyDown" CornerRadius="12" />
+                    <TextBox x:Name="TryRouteInput" PlaceholderText="试一句，看它怎么走（例如：播放陈奕迅的富士山下）" PlaceholderForeground="{ThemeResource TfInk2Brush}" KeyDown="OnTryKeyDown" />
                     <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="TryRouteBtn" Grid.Column="1" Content="试走一遍" Click="OnTryRouteClick" />
                 </Grid>
             </Border>

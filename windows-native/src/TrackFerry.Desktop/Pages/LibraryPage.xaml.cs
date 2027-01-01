@@ -827,6 +827,15 @@ public sealed partial class LibraryPage : Page
         }
     }
 
+    private void OnLibraryHeaderSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width < 650;
+        Grid.SetColumnSpan(HeadingGroup, narrow ? 2 : 1);
+        Grid.SetRow(LibraryActions, narrow ? 1 : 0);
+        Grid.SetColumn(LibraryActions, narrow ? 0 : 1);
+        Grid.SetColumnSpan(LibraryActions, narrow ? 2 : 1);
+    }
+
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e) => TrackTable.SetFilter(LocalFilterBox.Text);
 
     private async void OnPlayAllClick(object sender, RoutedEventArgs e)

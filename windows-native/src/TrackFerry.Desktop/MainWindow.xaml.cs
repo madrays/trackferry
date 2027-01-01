@@ -1532,8 +1532,7 @@ public sealed partial class MainWindow : Window
             {
                 var ctrlBtn = new Button
                 {
-                    Style = (Style)Application.Current.Resources["TfIconButtonStyle"],
-                    Padding = new Thickness(8),
+                    Style = (Style)Application.Current.Resources["TfCompactIconStyle"],
                     CornerRadius = new CornerRadius(999),
                     Content = new MorphIcon { Kind = IconKind.Playback, Active = isPlayingNow, ActionSubject = t.Name, Size = 13, Foreground = new SolidColorBrush(palette.Ink2) }
                 };
@@ -1552,7 +1551,7 @@ public sealed partial class MainWindow : Window
                 // 把当前这首接力过去：小号文字钮，石黄字、浅底，不再是整排大色块
                 var handoffBtn = new Button
                 {
-                    Padding = new Thickness(11, 5, 11, 5),
+                    Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
                     CornerRadius = new CornerRadius(999),
                     Background = new SolidColorBrush(WithAlpha(palette.Stone, 0.14)),
                     Foreground = new SolidColorBrush(palette.Stone),
@@ -1808,7 +1807,7 @@ public sealed partial class MainWindow : Window
         if (_queueReorderMode && !isCurrent && _services.PlaybackStore.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
         {
             var store = _services.PlaybackStore;
-            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index - 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index - 1), Style = (Style)Application.Current.Resources["TfCompactIconStyle"] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(up, $"上移《{track.Title}》");
             ToolTipService.SetToolTip(up, "上移");
             up.Click += (_, _) =>
@@ -1816,7 +1815,7 @@ public sealed partial class MainWindow : Window
                 store.MoveUpcoming(index, index - 1);
                 RenderQueueDrawer();
             };
-            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index + 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index + 1), Style = (Style)Application.Current.Resources["TfCompactIconStyle"] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(down, $"下移《{track.Title}》");
             ToolTipService.SetToolTip(down, "下移");
             down.Click += (_, _) =>
@@ -1830,10 +1829,7 @@ public sealed partial class MainWindow : Window
 
         var rm = new Button
         {
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 4, 6, 4),
-            CornerRadius = new CornerRadius(7),
+            Style = (Style)Application.Current.Resources["TfCompactIconStyle"],
             Content = new MorphIcon { Kind = IconKind.Close, Size = 11, Foreground = new SolidColorBrush(palette.Ink3) }
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(rm, $"从队列移出《{track.Title}》");

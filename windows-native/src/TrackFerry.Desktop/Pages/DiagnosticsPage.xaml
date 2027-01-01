@@ -23,25 +23,25 @@
                 <TextBlock x:Name="SummaryText" Text="记录闪退、播放和网络报错，不含账号密码" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnExportClick" Padding="14,7">
+                <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnExportClick">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:MorphIcon Kind="Download" Size="14" />
                         <TextBlock Text="导出文件" FontSize="13" />
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnMarkClick" Padding="14,7" ToolTipService.ToolTip="听到或看到问题的当下点一下，把这一刻的播放状态记进日志">
+                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnMarkClick" ToolTipService.ToolTip="听到或看到问题的当下点一下，把这一刻的播放状态记进日志">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:MorphIcon Kind="Mark" Size="14" />
                         <TextBlock Text="记录此刻" FontSize="13" />
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenFolderClick" Padding="14,7">
+                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnOpenFolderClick">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:MorphIcon Kind="Folder" Size="14" />
                         <TextBlock Text="打开所在文件夹" FontSize="13" />
                     </StackPanel>
                 </Button>
-                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnClearClick" Padding="14,7">
+                <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnClearClick">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:MorphIcon Kind="Delete" Size="14" />
                         <TextBlock Text="清空" FontSize="13" />

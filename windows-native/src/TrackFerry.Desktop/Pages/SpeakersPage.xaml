@@ -20,8 +20,8 @@
             </StackPanel>
 
             <StackPanel x:Name="DeviceHeaderActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="8">
-                <Button x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" Padding="14,6" FontSize="12.5" />
-                <Button Content="刷新" Click="OnRefreshClick" Padding="14,6" FontSize="12.5" />
+                <Button x:Name="SyncXiaomiBtn" Content="从小米同步" Click="OnSyncXiaomiClick" Padding="14,3" FontSize="12.5" />
+                <Button Content="刷新" Click="OnRefreshClick" Padding="14,3" FontSize="12.5" />
             </StackPanel>
 
             <!-- AI 问答分区时：总开关和保存放在页头右侧 -->
@@ -66,8 +66,8 @@
                         <Grid>
                             <TextBlock x:Name="AlarmFormTitleText" Text="新建音乐闹钟" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                                <Button Content="刷新节假日日历" Click="OnRefreshCalendarClick" CornerRadius="10" Padding="12,7" FontSize="12.5" />
-                                <Button x:Name="CancelEditAlarmBtn" Content="取消编辑" Click="OnCancelEditAlarmClick" CornerRadius="10" Padding="12,7" FontSize="12.5" Visibility="Collapsed" />
+                                <Button Content="刷新节假日日历" Click="OnRefreshCalendarClick" Padding="12,3" FontSize="12.5" />
+                                <Button x:Name="CancelEditAlarmBtn" Content="取消编辑" Click="OnCancelEditAlarmClick" Padding="12,3" FontSize="12.5" Visibility="Collapsed" />
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SaveAlarmBtn" IsEnabled="False" Content="创建闹钟" Click="OnCreateAlarmClick" FontSize="13" />
                             </StackPanel>
                         </Grid>
@@ -260,7 +260,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="AiModelBox" Header="模型" PlaceholderText="deepseek-chat" />
-                                <Button Grid.Column="1" Content="获取模型" Click="OnFetchAiModelsClick" VerticalAlignment="Bottom" CornerRadius="8" Padding="14,6" MinHeight="32" />
+                                <Button Grid.Column="1" Content="获取模型" Click="OnFetchAiModelsClick" VerticalAlignment="Bottom" Padding="14,3" />
                             </Grid>
                             <PasswordBox x:Name="AiApiKeyBox" Grid.Row="1" Grid.Column="1" Header="API 密钥" PlaceholderText="留空沿用已保存的密钥" />
 
@@ -274,7 +274,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="AiTestQuestionBox" Header="连接测试" Text="为什么黑胶唱片会有底噪？" PlaceholderText="随便问一句，400 字以内" MaxLength="400" />
-                                <Button Grid.Column="1" Content="发送试问" Click="OnAskAiDemoClick" VerticalAlignment="Bottom" CornerRadius="8" Padding="16,6" MinHeight="32" />
+                                <Button Grid.Column="1" Content="发送试问" Click="OnAskAiDemoClick" VerticalAlignment="Bottom" Padding="16,3" />
                             </Grid>
                             <TextBlock x:Name="AiTestReplyText" Text="" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed" />
                         </StackPanel>
@@ -336,7 +336,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="AiVoiceSampleBox" Header="试听文本" Text="晚上好。想听一张唱片，还是聊一聊今天听到的新歌？" MaxLength="180" />
                             <ComboBox x:Name="AiVoicePreviewTargetCombo" Grid.Column="1" Header="试听位置" HorizontalAlignment="Stretch" />
-                            <Button Grid.Column="2" Content="开始试听" Click="OnPreviewAiVoiceClick" VerticalAlignment="Bottom" CornerRadius="8" Padding="16,6" MinHeight="32" />
+                            <Button Grid.Column="2" Content="开始试听" Click="OnPreviewAiVoiceClick" VerticalAlignment="Bottom" Padding="16,3" />
                         </Grid>
                     </StackPanel>
 
@@ -354,7 +354,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="AiMusicClueBox" Header="试一段线索" Text="帮我找一首歌，孙燕姿唱的，歌名好像有个「见」字。" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="400" />
-                                <Button Grid.Column="1" Content="试找歌曲" Click="OnPreviewAiMusicClick" VerticalAlignment="Bottom" CornerRadius="8" Padding="16,6" MinHeight="32" />
+                                <Button Grid.Column="1" Content="试找歌曲" Click="OnPreviewAiMusicClick" VerticalAlignment="Bottom" Padding="16,3" />
                             </Grid>
                             <TextBlock Text="试找会查曲库和目标设备，不会开始播放。" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" />
                             <TextBlock x:Name="AiMusicPreviewResultText" Text="" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />

@@ -17,12 +17,12 @@ public sealed partial class SettingsPage
             MusicFolderRows.Children.Add(FolderRow(state.Main[(state.Main.LastIndexOf('/') + 1)..], state.Main, "", FolderText("主文件夹", 12, faint: true)));
         foreach (var folder in state.Extras)
         {
-            var remove = new Button { Content = "移除", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 7, 12, 7) };
+            var remove = new Button { Content = "移除", Padding = new Thickness(12, 3, 12, 3) };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, $"移除 {folder.Name}");
             remove.Click += async (_, _) => await RemoveMusicFolderAsync(folder, remove);
             MusicFolderRows.Children.Add(FolderRow(folder.Name, folder.Path, folder.Trouble, remove));
         }
-        var add = new Button { Content = "添加文件夹", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 7, 12, 7) };
+        var add = new Button { Content = "添加文件夹", Padding = new Thickness(12, 3, 12, 3) };
         add.Click += async (_, _) => await ShowFolderPickerAsync(state.Packaged, enabled);
         MusicFolderRows.Children.Add(add);
     }

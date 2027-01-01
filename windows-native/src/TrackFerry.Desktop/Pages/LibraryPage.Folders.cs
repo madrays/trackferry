@@ -426,7 +426,7 @@ public sealed partial class LibraryPage
                     },
                     Padding = new Thickness(0),
                     Width = 22,
-                    Height = 24,
+                    Height = 24, MinHeight = 0,
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                     BorderThickness = new Thickness(0),
                 };
@@ -494,7 +494,7 @@ public sealed partial class LibraryPage
                 Content = contentRow,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(4, 3, 4, 3),
+                MinHeight = 0, Padding = new Thickness(4, 3, 4, 3),
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
             };
@@ -607,7 +607,6 @@ public sealed partial class LibraryPage
                 Content = crumb.Name,
                 IsEnabled = !isLast,
                 Padding = new Thickness(9, 4, 9, 4),
-                CornerRadius = new CornerRadius(14),
                 Background = new SolidColorBrush(isLast ? p.GlassFill : Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
                 Foreground = new SolidColorBrush(isLast ? p.Ink : p.Ink2),
@@ -791,7 +790,9 @@ public sealed partial class LibraryPage
         var width = FoldersView.ActualWidth - (sideBySide ? 312 : 0);
         FolderHeroArtHost.Visibility = width < 400 ? Visibility.Collapsed : Visibility.Visible;
         FolderHeroGrid.ColumnSpacing = width < 400 ? 0 : 20;
-        FolderTrackTools.Orientation = width < 460 ? Orientation.Vertical : Orientation.Horizontal;
+        Grid.SetColumn(FolderTrackSort, width < 400 ? 0 : 1);
+        Grid.SetRow(FolderTrackSort, width < 400 ? 1 : 0);
+        FolderTrackSort.Margin = new Thickness(0, width < 400 ? 8 : 0, 0, 0);
     }
 
     private void CloseCompactTree()
@@ -950,8 +951,8 @@ public sealed partial class LibraryPage
 
     private void UpdateFolderSortButtonStyles(FolderDetailPayload detail)
     {
-        var primary = (Style)Application.Current.Resources["TfPrimaryButtonStyle"];
-        var secondary = (Style)Application.Current.Resources["TfSecondaryButtonStyle"];
+        var primary = (Style)Application.Current.Resources["TfCompactPrimaryStyle"];
+        var secondary = (Style)Application.Current.Resources["TfCompactButtonStyle"];
         FolderChildSortNameBtn.Style = _folderChildSort == "name" ? primary : secondary;
         FolderChildSortAddedBtn.Style = _folderChildSort == "added" ? primary : secondary;
         FolderChildSortTracksBtn.Style = _folderChildSort == "tracks" ? primary : secondary;

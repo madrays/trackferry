@@ -53,8 +53,8 @@ public sealed partial class NowPlayingImmersivePage
                 Text = string.IsNullOrWhiteSpace(track.ArtistName) ? track.Title : $"{track.Title} {track.ArtistName}",
                 PlaceholderText = "输入歌名或歌手重搜歌词…"
             };
-            var searchBtn = new Button { Content = "搜索", CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 6, 14, 6) };
-            var titleOnlyBtn = new Button { Content = "仅搜歌名", CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 6, 12, 6) };
+            var searchBtn = new Button { Content = "搜索", Padding = new Thickness(14, 3, 14, 3) };
+            var titleOnlyBtn = new Button { Content = "仅搜歌名", Padding = new Thickness(12, 3, 12, 3) };
             Grid.SetColumn(searchBtn, 1);
             Grid.SetColumn(titleOnlyBtn, 2);
             searchGrid.Children.Add(queryBox);
@@ -68,9 +68,9 @@ public sealed partial class NowPlayingImmersivePage
             filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var filterTabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var filterAllBtn = new Button { Content = "全部", Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(8), FontSize = 12 };
-            var filterBuiltinBtn = new Button { Content = "内置", Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(8), FontSize = 12 };
-            var filterOnlineBtn = new Button { Content = "网络", Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(8), FontSize = 12 };
+            var filterAllBtn = new Button { Content = "全部", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"], FontSize = 12 };
+            var filterBuiltinBtn = new Button { Content = "内置", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"], FontSize = 12 };
+            var filterOnlineBtn = new Button { Content = "网络", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"], FontSize = 12 };
             filterTabs.Children.Add(filterAllBtn);
             filterTabs.Children.Add(filterBuiltinBtn);
             filterTabs.Children.Add(filterOnlineBtn);
@@ -78,8 +78,7 @@ public sealed partial class NowPlayingImmersivePage
             var resetAutoBtn = new Button
             {
                 Content = "恢复自动匹配",
-                Padding = new Thickness(10, 4, 10, 4),
-                CornerRadius = new CornerRadius(8),
+                Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
                 FontSize = 12,
                 Visibility = Visibility.Collapsed
             };
@@ -287,8 +286,7 @@ public sealed partial class NowPlayingImmersivePage
                     var previewBtn = new Button
                     {
                         Content = expanded ? "收起全文" : "预览全文",
-                        Padding = new Thickness(9, 4, 9, 4),
-                        CornerRadius = new CornerRadius(8),
+                        Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
                         FontSize = 11.5
                     };
                     previewBtn.Click += (_, _) =>
@@ -300,8 +298,7 @@ public sealed partial class NowPlayingImmersivePage
                     var applyBtn = new Button
                     {
                         Content = isSelected ? "已采用" : "采用",
-                        Padding = new Thickness(12, 4, 12, 4),
-                        CornerRadius = new CornerRadius(8),
+                        Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
                         FontSize = 11.5,
                         Background = new SolidColorBrush(isSelected ? palette.Elevated : palette.Stone),
                         Foreground = new SolidColorBrush(isSelected ? palette.Ink2 : palette.Bg)

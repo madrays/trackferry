@@ -1015,6 +1015,13 @@ public sealed partial class NowPlayingImmersivePage : Page
 
     private readonly List<Action<TrackFerryPalette>> _stagePainters = [];
 
+    private void OnStageControlsSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        var narrow = args.NewSize.Width < 900;
+        StageVolumeSlider.Width = narrow ? 48 : 84;
+        StageTransport.Spacing = narrow ? 6 : 16;
+    }
+
     private void SizeStagePanel()
     {
         var top = StageLayout.Padding.Top + 46;

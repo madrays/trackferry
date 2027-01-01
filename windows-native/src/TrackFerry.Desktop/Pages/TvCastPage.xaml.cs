@@ -71,8 +71,8 @@ public sealed partial class TvCastPage : Page
             var manageBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             manageBtns.Visibility = canManage ? Visibility.Visible : Visibility.Collapsed;
             var renameBox = new TextBox { PlaceholderText = "新名称", Text = tv.Name, Width = 140, Visibility = Visibility.Collapsed };
-            var confirmRenameBtn = new Button { Content = "保存", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Visibility = Visibility.Collapsed };
-            var renameBtn = new Button { Content = "改名", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
+            var confirmRenameBtn = new Button { Content = "保存", Padding = new Thickness(10, 3, 10, 3), Visibility = Visibility.Collapsed };
+            var renameBtn = new Button { Content = "改名", Padding = new Thickness(10, 3, 10, 3), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1) };
             renameBtn.Click += (_, _) =>
             {
                 renameBox.Visibility = Visibility.Visible;
@@ -89,7 +89,7 @@ public sealed partial class TvCastPage : Page
                 }
             };
 
-            var revokeBtn = new Button { Content = "撤销配对", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1), Foreground = new SolidColorBrush(palette.Bad) };
+            var revokeBtn = new Button { Content = "撤销配对", Padding = new Thickness(10, 3, 10, 3), Background = new SolidColorBrush(Colors.Transparent), BorderBrush = new SolidColorBrush(palette.Line), BorderThickness = new Thickness(1), Foreground = new SolidColorBrush(palette.Bad) };
             revokeBtn.Click += async (_, _) =>
             {
                 var confirm = new ContentDialog
@@ -119,20 +119,20 @@ public sealed partial class TvCastPage : Page
 
             // 遥控与音量行
             var ctrlRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            var prevBtn = new Button { Content = "上一首", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+            var prevBtn = new Button { Content = "上一首", Padding = new Thickness(10, 3, 10, 3) };
             prevBtn.Click += async (_, _) => TvFeedbackText.Text = (await _services.ApiClient.SendTvCommandAsync(tv.Id, "previous")).Message;
 
-            var toggleBtn = new Button { Content = tv.Phase == "playing" ? "暂停" : "播放", CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 5, 12, 5) };
+            var toggleBtn = new Button { Content = tv.Phase == "playing" ? "暂停" : "播放", Padding = new Thickness(12, 3, 12, 3) };
             toggleBtn.Click += async (_, _) =>
             {
                 TvFeedbackText.Text = (await _services.ApiClient.SendTvCommandAsync(tv.Id, tv.Phase == "playing" ? "pause" : "play")).Message;
                 await RefreshAllAsync(false);
             };
 
-            var nextBtn = new Button { Content = "下一首", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+            var nextBtn = new Button { Content = "下一首", Padding = new Thickness(10, 3, 10, 3) };
             nextBtn.Click += async (_, _) => TvFeedbackText.Text = (await _services.ApiClient.SendTvCommandAsync(tv.Id, "next")).Message;
 
-            var stopBtn = new Button { Content = "停止", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+            var stopBtn = new Button { Content = "停止", Padding = new Thickness(10, 3, 10, 3) };
             stopBtn.Click += async (_, _) =>
             {
                 TvFeedbackText.Text = (await _services.ApiClient.SendTvCommandAsync(tv.Id, "stop")).Message;

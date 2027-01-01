@@ -767,8 +767,7 @@ public sealed partial class DiscoverHomePage : Page
             {
                 Background = B(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(8, 6, 8, 6),
-                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 3, 8, 3),
                 VerticalAlignment = VerticalAlignment.Center,
                 Content = favoriteIcon
             };

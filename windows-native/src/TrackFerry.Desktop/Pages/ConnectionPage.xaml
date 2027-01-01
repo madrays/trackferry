@@ -38,12 +38,12 @@
                             <TextBlock Text="正在局域网里找服务器…" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
 
-                        <TextBox x:Name="LanUrlBox" Header="服务器地址" PlaceholderText="例如 http://192.168.1.10:18561" CornerRadius="10" LostFocus="OnAddressLostFocus" />
-                        <TextBox x:Name="UsernameBox" Header="用户名" PlaceholderText="各自的用户名；只有管理员时可不填" CornerRadius="10" />
-                        <PasswordBox x:Name="AdminPasswordBox" Header="密码" CornerRadius="10" KeyDown="OnPasswordKeyDown" />
+                        <TextBox x:Name="LanUrlBox" Header="服务器地址" PlaceholderText="例如 http://192.168.1.10:18561" LostFocus="OnAddressLostFocus" />
+                        <TextBox x:Name="UsernameBox" Header="用户名" PlaceholderText="各自的用户名；只有管理员时可不填" />
+                        <PasswordBox x:Name="AdminPasswordBox" Header="密码" KeyDown="OnPasswordKeyDown" />
 
                         <HyperlinkButton x:Name="ShowWanBtn" Content="在外面也要用？填公网地址" Click="OnShowWanClick" Padding="0" FontSize="12.5" />
-                        <TextBox x:Name="WanUrlBox" Visibility="Collapsed" Header="公网地址（可选）" PlaceholderText="例如 https://music.example.com" CornerRadius="10" />
+                        <TextBox x:Name="WanUrlBox" Visibility="Collapsed" Header="公网地址（可选）" PlaceholderText="例如 https://music.example.com" />
 
                         <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="LoginBtn" Click="OnConnectServerClick" HorizontalAlignment="Stretch">
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -59,9 +59,9 @@
                             <StackPanel Spacing="12">
                                 <TextBlock Text="这台服务器还没设管理密码" FontSize="14.5" FontWeight="SemiBold" Foreground="{ThemeResource TfStoneBrush}" />
                                 <TextBlock Text="启动码在服务器的启动日志里。设好后这台电脑会直接登录。" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
-                                <TextBox x:Name="SetupCodeBox" Header="启动码" PlaceholderText="例如 ABCD-2345" CornerRadius="10" />
-                                <PasswordBox x:Name="SetupPasswordBox" Header="管理密码（至少 8 位）" CornerRadius="10" />
-                                <PasswordBox x:Name="SetupConfirmPasswordBox" Header="再输一次" CornerRadius="10" />
+                                <TextBox x:Name="SetupCodeBox" Header="启动码" PlaceholderText="例如 ABCD-2345" />
+                                <PasswordBox x:Name="SetupPasswordBox" Header="管理密码（至少 8 位）" />
+                                <PasswordBox x:Name="SetupConfirmPasswordBox" Header="再输一次" />
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="设置密码并登录" Click="OnSetupPasswordClick" HorizontalAlignment="Stretch" />
                             </StackPanel>
                         </Border>

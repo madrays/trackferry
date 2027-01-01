@@ -22,10 +22,9 @@ public static class Segmented
     /// <summary>放在分段槽里的一段。</summary>
     public static void StyleSegment(Button btn, bool active, TrackFerryPalette p, double fontSize = 13.5)
     {
-        btn.Padding = new Thickness(14, 6, 14, 6);
-        btn.MinHeight = 32;
+        btn.Style = (Style)Application.Current.Resources["TfCompactButtonStyle"];
+        btn.Padding = new Thickness(14, 2, 14, 2);
         btn.FontSize = fontSize;
-        btn.CornerRadius = new CornerRadius(6);
         btn.BorderThickness = new Thickness(0);
         btn.Background = active ? new SolidColorBrush(p.Stone) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         btn.Foreground = new SolidColorBrush(active ? OnStone(p) : p.Ink2);
@@ -35,10 +34,8 @@ public static class Segmented
     /// <summary>单独摆放的选项按钮（预设、服务商等）：未选中也带浅底，选中同分段。</summary>
     public static void StyleChip(Button btn, bool active, TrackFerryPalette p)
     {
-        btn.Padding = new Thickness(12, 6, 12, 6);
-        btn.MinHeight = 32;
+        btn.Style = (Style)Application.Current.Resources["TfCompactButtonStyle"];
         btn.FontSize = 12.5;
-        btn.CornerRadius = new CornerRadius(6);
         btn.BorderThickness = new Thickness(0);
         btn.Background = active ? new SolidColorBrush(p.Stone) : WellBrush(p);
         btn.Foreground = new SolidColorBrush(active ? OnStone(p) : p.Ink2);

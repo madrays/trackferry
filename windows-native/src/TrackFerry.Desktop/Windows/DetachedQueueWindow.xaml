@@ -18,8 +18,8 @@
         <Grid>
             <Border HorizontalAlignment="Left" CornerRadius="12" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="3">
                 <StackPanel Orientation="Horizontal" Spacing="2">
-                    <Button x:Name="QueueTabBtn" Content="播放队列" Click="OnSelectQueueTabClick" CornerRadius="9" Padding="14,5" FontSize="12.5" BorderThickness="0" />
-                    <Button x:Name="LyricTabBtn" Content="实时歌词" Click="OnSelectLyricTabClick" CornerRadius="9" Padding="14,5" FontSize="12.5" BorderThickness="0" />
+                    <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="QueueTabBtn" Content="播放队列" Click="OnSelectQueueTabClick" FontSize="12.5" BorderThickness="0" />
+                    <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="LyricTabBtn" Content="实时歌词" Click="OnSelectLyricTabClick" FontSize="12.5" BorderThickness="0" />
                 </StackPanel>
             </Border>
 
@@ -27,8 +27,9 @@
                 x:Name="AlwaysOnTopToggle"
                 HorizontalAlignment="Right"
                 Click="OnAlwaysOnTopClick"
-                CornerRadius="10"
-                Padding="9,6"
+                CornerRadius="{StaticResource TfControlRadius}"
+                MinHeight="{StaticResource TfControlHeight}" VerticalAlignment="Center"
+                Padding="9,3"
                 Background="{ThemeResource TfElevatedBrush}"
                 BorderBrush="{ThemeResource TfLineBrush}"
                 BorderThickness="1"
@@ -83,13 +84,13 @@
             <Grid>
                 <TextBlock x:Name="FooterTimeText" Text="00:00 / 00:00" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" HorizontalAlignment="Left" />
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" ToolTipService.ToolTip="上一首" Padding="7">
+                    <Button Style="{StaticResource TfCompactIconStyle}" Click="OnPrevClick" ToolTipService.ToolTip="上一首">
                         <controls:MorphIcon Kind="Previous" Size="14" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                     <Button Style="{StaticResource TfPlayButtonStyle}" Click="OnPlayPauseClick" Width="36" Height="36">
                         <controls:PlayOrb x:Name="FooterPlayIcon" />
                     </Button>
-                    <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一首" Padding="7">
+                    <Button Style="{StaticResource TfCompactIconStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一首">
                         <controls:MorphIcon Kind="Next" Size="14" Foreground="{ThemeResource TfInkBrush}" />
                     </Button>
                 </StackPanel>

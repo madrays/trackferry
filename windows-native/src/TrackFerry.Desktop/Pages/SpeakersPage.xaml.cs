@@ -567,8 +567,8 @@ public sealed partial class SpeakersPage : Page
         if (spk.UsesMusicApi)
         {
             var coverRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var coverBox = new TextBox { PlaceholderText = "带屏默认封面 audio_id（留空使用默认）", Text = spk.CoverAudioId ?? "", Width = 260 };
-            var saveCoverBtn = new Button { Content = "保存封面 ID", CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5) };
+            var coverBox = new TextBox { PlaceholderText = "带屏封面 ID（可留空）", Text = spk.CoverAudioId ?? "", Width = 260 };
+            var saveCoverBtn = new Button { Content = "保存封面 ID" };
             saveCoverBtn.Click += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.UpdateSpeakerCoverAudioIdAsync(spk.DeviceId, coverBox.Text)).Message;
             coverRow.Children.Add(coverBox);
             coverRow.Children.Add(saveCoverBtn);
@@ -730,8 +730,8 @@ public sealed partial class SpeakersPage : Page
             if (alarm.IsRinging || alarm.IsSnoozed)
                 info.Children.Add(new TextBlock { Text = alarm.IsRinging ? "响铃中" : "延后中", Foreground = new SolidColorBrush(palette.Ink) });
 
-            var snoozeBtn = new Button { Content = "延后 5 分", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
-            var stopBtn = new Button { Content = "停止", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+            var snoozeBtn = new Button { Content = "延后 5 分", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
+            var stopBtn = new Button { Content = "停止", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             async Task ActAsync(bool stop)
             {
                 if (api != _services.ApiClient || !_services.CanUseHomeControl || _alarmActing ||
@@ -755,9 +755,9 @@ public sealed partial class SpeakersPage : Page
 
             if (editable)
             {
-                var editBtn = new Button { Content = "编辑", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+                var editBtn = new Button { Content = "编辑", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
                 editBtn.Click += (_, _) => LoadAlarmIntoForm(alarm);
-                var testBtn = new Button { Content = "试响", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+                var testBtn = new Button { Content = "试响", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
                 testBtn.Click += async (_, _) =>
                 {
                     var result = await _services.ApiClient.TestAlarmAsync(alarm.Id);
@@ -766,7 +766,7 @@ public sealed partial class SpeakersPage : Page
                 };
                 var toggle = new ToggleSwitch { IsOn = alarm.Enabled, OnContent = "开", OffContent = "关", MinWidth = 72 };
                 toggle.Toggled += async (_, _) => SpeakerFeedbackText.Text = (await _services.ApiClient.ToggleAlarmAsync(alarm.Id, toggle.IsOn)).Message;
-                var delBtn = new Button { Content = "删除", CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5) };
+                var delBtn = new Button { Content = "删除", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
                 delBtn.Click += async (_, _) =>
                 {
                     var confirm = new ContentDialog

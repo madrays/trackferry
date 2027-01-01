@@ -34,9 +34,9 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="ModeSystemBtn" Content="跟随系统" Click="OnModeSystemClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12.5" BorderThickness="0" />
-                        <Button x:Name="ModeLightBtn" Grid.Column="1" Content="浅色" Click="OnModeLightClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12.5" BorderThickness="0" />
-                        <Button x:Name="ModeDarkBtn" Grid.Column="2" Content="深色" Click="OnModeDarkClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12.5" BorderThickness="0" />
+                        <Button x:Name="ModeSystemBtn" Content="跟随系统" Click="OnModeSystemClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12.5" BorderThickness="0" />
+                        <Button x:Name="ModeLightBtn" Grid.Column="1" Content="浅色" Click="OnModeLightClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12.5" BorderThickness="0" />
+                        <Button x:Name="ModeDarkBtn" Grid.Column="2" Content="深色" Click="OnModeDarkClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12.5" BorderThickness="0" />
                     </Grid>
                 </Border>
 
@@ -74,9 +74,9 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="BackdropAcrylicBtn" Content="透明磨砂" Click="OnBackdropAcrylicClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12" BorderThickness="0" />
-                            <Button x:Name="BackdropMicaBtn" Grid.Column="1" Content="云母 Mica" Click="OnBackdropMicaClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12" BorderThickness="0" />
-                            <Button x:Name="BackdropSolidBtn" Grid.Column="2" Content="纯净实色" Click="OnBackdropSolidClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="0,6" FontSize="12" BorderThickness="0" />
+                            <Button x:Name="BackdropAcrylicBtn" Content="透明磨砂" Click="OnBackdropAcrylicClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12" BorderThickness="0" />
+                            <Button x:Name="BackdropMicaBtn" Grid.Column="1" Content="云母 Mica" Click="OnBackdropMicaClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12" BorderThickness="0" />
+                            <Button x:Name="BackdropSolidBtn" Grid.Column="2" Content="纯净实色" Click="OnBackdropSolidClick" HorizontalAlignment="Stretch" Padding="0,3" FontSize="12" BorderThickness="0" />
                         </Grid>
                     </Border>
                 </StackPanel>

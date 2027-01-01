@@ -169,8 +169,7 @@ public sealed partial class SettingsPage
                 var remove = new Button
                 {
                     Content = removing ? "正在移除…" : "移除",
-                    CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 7, 12, 7),
+                    Padding = new Thickness(12, 3, 12, 3),
                     VerticalAlignment = VerticalAlignment.Center,
                     IsEnabled = !_mvFoldersBusy && state is not null,
                     Foreground = new SolidColorBrush(palette.Ink),
