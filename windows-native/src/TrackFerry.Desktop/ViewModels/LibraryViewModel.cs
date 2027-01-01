@@ -63,13 +63,24 @@ public sealed partial class LibraryViewModel : ObservableObject
 
     public ObservableCollection<TrackItem> DisplayedTracks => _rows;
 
-    // 搜索结果切换或重排时，虚拟行的内容和下标可能在不同帧更新。
-    internal TrackItem? PlayableSearchRow(int index, object? content) =>
-        index >= 0 && index < _rows.Count && _rows[index].CanPlay && ReferenceEquals(_rows[index], content)
-            ? _rows[index] : null;
+    private bool _albumTrackNumbers;
 
-    public Task LoadExplicitTracks(IReadOnlyList<TrackItem> tracks, string? filter = null)
+    // 换表和重排时，复用行的内容与下标可能在不同帧更新。同一首也能在列表里出现多次。
+    private TrackItem? BoundTrack(int index, object? content) =>
+        index >= 0 && index < _rows.Count && ReferenceEquals(_rows[index], content) ? _rows[index] : null;
+
+    internal TrackItem? PlayableSearchRow(int index, object? content) =>
+        BoundTrack(index, content) is { CanPlay: true } track ? track : null;
+
+    internal string RowNumber(int index, object? content)
     {
+        if (BoundTrack(index, content) is not { } track) return "";
+        return (_albumTrackNumbers ? track.TrackNumber : index + 1).ToString();
+    }
+
+    public Task LoadExplicitTracks(IReadOnlyList<TrackItem> tracks, string? filter = null, bool albumTrackNumbers = false)
+    {
+        _albumTrackNumbers = albumTrackNumbers;
         if (filter != null) FilterText = filter;
         _sourceTracks = tracks.ToList();
         _ordered = [];
@@ -108,6 +119,7 @@ public sealed partial class LibraryViewModel : ObservableObject
     public void Clear(string filter = "")
     {
         _revision++;
+        _albumTrackNumbers = false;
         FilterText = filter ?? string.Empty;
         _sourceTracks = [];
         _ordered = [];
