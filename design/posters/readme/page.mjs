@@ -1,19 +1,29 @@
 // README 的内容清单：每张图画什么、链接到哪里、排在哪一段。
 import { marks } from './marks.mjs'
-import { pal, trio, svg, button, starButton, icon, chevron, box, hair, T, M, W, mid, n } from './kit.mjs'
+import { pal, trio, svg, button, cell, pageWidth, GAP, icon, chevron, box, hair, T, M, W, mid, n } from './kit.mjs'
 import { panels, height, topology } from './panels.mjs'
 import { notice, draw } from './notice.mjs'
 
 const REPO = 'https://github.com/madrays/trackferry'
 const SITE = 'https://trackferry.iuio.de/'
 const DIR = 'docs/images/readme'
+const BADGE_HEIGHT = 36
 
 // ── 首屏 ─────────────────────────────────────────
 const nav = [
-  { id: 'website', name: '官网首页', icon: 'ship', path: '', alt: 'TrackFerry 官网首页', width: 140 },
-  { id: 'download', name: '下载', icon: 'download', path: '#download', alt: '下载：官网正式版与安装包', width: 96 },
-  { id: 'docs', name: '文档', icon: 'docs', path: 'docs/', alt: '文档：官网安装和使用说明', width: 96 },
-  { id: 'companions', name: '同路人', icon: 'heart', path: 'companions/', alt: '同路人：官网感谢名单', width: 110 },
+  ['website', '官网首页', 'ship', SITE, 'TrackFerry 官网首页'],
+  ['download', '下载', 'download', SITE + '#download', '下载：官网正式版与安装包'],
+  ['docs', '文档', 'docs', SITE + 'docs/', '文档：官网安装和使用说明'],
+  ['companions', '同路人', 'heart', SITE + 'companions/', '同路人：官网感谢名单'],
+]
+const actions = [
+  ['start', '快速开始', 'start', '#快速开始', '快速开始'],
+  ['star', '点个星标', 'star', REPO, '点个星标：打开 GitHub 仓库，右上角点 Star'],
+  ['packages', '系统要求与安装包', 'box', '#系统要求与安装包', '系统要求与安装包'],
+]
+const community = [
+  ['qq', 'QQ 交流群', '126231567 一键加群', 'https://qm.qq.com/q/BiVvUNeUiA', '#8fd3d6'],
+  ['claim', '老祖群', '自助入群 / 改名片', 'https://tfapi.iuio.de/claim', '#f4c95d'],
 ]
 const stack = [
   ['go', 'go', 'Go', 'internal/', '服务端', 21], ['sqlite', 'sqlite', 'SQLite', 'docs/architecture.md', '曲库索引与数据'],
@@ -33,10 +43,10 @@ const features = [
     { id: 'say', full: true, title: '语音点歌', desc: '点歌手、专辑、收藏、歌单、文件夹或榜单，也能换版本、纠正听错的字。', href: 'docs/usage.md#能听懂的说法', names: ['&#xfe0f;-开口点歌'],
       shots: [{ from: 'frame-d-say', crop: [214, 326, 1346, 656], at: [0, 0, 816] }], m: whole('frame-d-say', [740, 432, 800, 400]) },
     { id: 'merge', title: '合并曲库', desc: '自定来源顺序，首选连不上就换另一家的同一录音。', href: 'docs/usage.md#曲库从哪来', names: ['-几家曲库一个曲库'], shots: whole('frame-d-library', [150, 280, 800, 400]) },
-    { id: 'online', title: '在线补歌', desc: 'Subsonic、酷我、酷狗、咪咕、网易云分别开关。登录自己的网易云，会员能听的也能放。', href: 'docs/usage.md#在线补歌', names: ['-在线补歌'], shots: inset('frame-m-search', [312, 212, 576, 300], 372, 14) },
+    { id: 'online', title: '在线补歌', desc: 'Subsonic、酷我、酷狗、咪咕、网易云分别开关。登录自己的网易云，会员能听的也能放。', href: 'docs/usage.md#在线补歌', names: ['-在线补歌'], shots: inset('frame-m-search', [312, 214, 576, 290], 372, 7) },
     { id: 'charts', full: true, title: '榜单与网易云歌单', desc: '四家平台各四张榜，可只听曲库已有的歌。网易云歌单每天同步。', href: 'docs/usage.md#榜单和网易云歌单', names: ['-榜单', '&#xfe0f;-网易云歌单'],
-      shots: [{ from: 'frame-d-charts', crop: [254, 226, 1490, 725], at: [0, 0, 816] }], m: whole('frame-m-charts', [303, 672, 588, 294]) },
-    { id: 'fav', title: '收藏和歌单', desc: '合并收藏，指定写入位置，批量加歌、改名、换封面。', href: 'docs/usage.md#收藏和歌单', names: ['&#xfe0f;-收藏和歌单'], shots: whole('frame-t-home', [150, 810, 640, 317]) },
+      h: 368, shots: [{ from: 'frame-d-charts', crop: [254, 226, 1490, 672], at: [0, 0, 816] }], m: whole('frame-m-charts', [303, 672, 588, 294]) },
+    { id: 'fav', title: '收藏和歌单', desc: '合并收藏，指定写入位置，批量加歌、改名、换封面。', href: 'docs/usage.md#收藏和歌单', names: ['&#xfe0f;-收藏和歌单'], shots: inset('frame-t-home', [144, 817, 588, 284], 368, 12) },
     { id: 'move', title: '歌单搬家', desc: '导入前先看匹配结果，自建歌单和收藏可以一起打包。', href: 'docs/usage.md#导入和导出歌单', names: ['-歌单搬家'] },
   ] },
   { id: 'play', cards: [
@@ -45,14 +55,14 @@ const features = [
       shots: [{ from: 'frame-d-speakers', crop: [170, 232, 1660, 660], at: [0, 0, 816] }], m: whole('frame-m-speakers', [303, 676, 594, 297], 'mute') },
     { id: 'tv', title: '电视', desc: '遥控器搜歌看词。', href: 'android-tv/README.md#用法', names: ['-电视端'], shots: whole('frame-t-play', [190, 330, 1140, 570]) },
     { id: 'cast', title: '投放', desc: 'DLNA、Chromecast 交给服务器控制，掉线重连，不抢别的应用。', href: 'docs/configuration.md#投放到-dlna--chromecast', names: ['-投放'] },
-    { id: 'relay', title: '接力', desc: '把歌曲、进度、队列和播放方式带到下一台设备。', href: 'docs/usage.md#切换输出', names: ['-接力', '-从手机继续到电视'], shots: inset('frame-m-output', [316, 958, 568, 400], 372) },
-    { id: 'queue', title: '连续播放', desc: '插到下一首、整单连播、随机接歌。', href: 'docs/usage.md#连续播放', names: ['-连续播放'], shots: inset('frame-m-queue', [316, 620, 568, 300], 372, 0) },
+    { id: 'relay', title: '接力', desc: '把歌曲、进度、队列和播放方式带到下一台设备。', href: 'docs/usage.md#切换输出', names: ['-接力', '-从手机继续到电视'], shots: inset('frame-m-output', [316, 958, 568, 314], 328, 10) },
+    { id: 'queue', title: '连续播放', desc: '插到下一首、整单连播、随机接歌。', href: 'docs/usage.md#连续播放', names: ['-连续播放'], shots: inset('frame-m-queue', [316, 630, 568, 246], 372) },
     { id: 'quality', title: '实际音质', desc: '看格式和码率，原地换版本。', href: 'docs/usage.md#音质和版本', names: ['&#xfe0f;-真实音质'],
       shots: whole('frame-d-now-dark', [774, 212, 606, 303], true), light: whole('frame-d-now-light', [774, 212, 606, 303], true) },
     { id: 'mp3', title: '无损转 MP3', desc: '音箱放不了无损，可转 MP3。', href: 'docs/configuration.md#无损转-mp3', shots: inset('frame-d-speaker', [762, 640, 476, 232], 316, 24), m: inset('frame-d-speaker', [762, 640, 476, 232], 356, 15) },
     { id: 'clients', full: true, title: '安卓和 Windows', desc: '自动发现服务器，后台播放，锁屏和耳机控制。', href: 'docs/usage.md#安装与更新原生客户端', names: ['-原生客户端'],
-      shots: [{ from: 'frame-w-library', crop: [98, 76, 1804, 1050], at: [24, 28, 640], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [560, 64, 232], r: 16 }],
-      m: [{ from: 'frame-w-library', crop: [98, 76, 1100, 620], at: [16, 20, 300], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1100], at: [262, 44, 126], r: 10 }] },
+      shots: [{ from: 'frame-w-library', crop: [98, 76, 1804, 956], at: [24, 28, 640], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1050], at: [560, 48, 232], r: 16 }],
+      m: [{ from: 'frame-w-library', crop: [98, 76, 1500, 804], at: [16, 20, 300], r: 6 }, { from: 'frame-a-now', crop: [226, 92, 748, 1050], at: [272, 26, 116], r: 10 }] },
     { id: 'story', title: '记住进度', desc: '故事按集数记住进度，从昨天那一集接着听。', href: 'docs/usage.md#睡前故事从昨天那一集接着听' },
     { id: 'away', title: '在外面听', desc: '安卓、Windows 和电视自动换地址，在家在外分开选音质。', href: 'docs/usage.md#在外面也想听', names: ['-在家在外都能听'], shots: inset('frame-m-settings', [316, 516, 568, 262], 372, 15, 'mute') },
   ] },
@@ -68,6 +78,8 @@ const features = [
   ] },
 ]
 const all = features.flatMap(g => g.cards)
+const halves = all.filter(c => !c.full)
+const cardCell = c => cell(halves.indexOf(c) % 2, 2, 2, false)
 
 // ── 列表 ─────────────────────────────────────────
 // 装法两张并排，装好以后的五件事一行一条
@@ -128,70 +140,121 @@ const pills = {
   next: ['下一篇 · 部署', 'docs', 'deployment.md', '部署教程'],
 }
 
+// 首页的多列按钮按整行分配空间。图集也用到的三个客户端，保留图集原有的小按钮。
+const pillRow = ids => ids.map(id => {
+  const [name, ic, href, to] = pills[id]
+  return [id, name, ic, href, name + '：' + to]
+})
+const clients = pillRow(['android', 'windows', 'androidtv'])
+const parts = pillRow(['server', 'core', 'tvdesign'])
+const home = pillRow(['ha', 'push'])
+const groups = [nav, actions, clients, parts, home]
+const manual = ['index', 'quick', 'next', 'manual', 'gphone', 'gdesktop', ...clients.map(([id]) => id)]
+
 // ── 出图 ─────────────────────────────────────────
 const PH = 202, FULL = 397
 // 半行的图高：同排两张的说明都只有一行，就少留一行
 const tall = c => {
-  const row = features.find(g => g.cards.includes(c)).cards.filter(x => !x.full), i = row.indexOf(c) & ~1
-  return PH + (row.slice(i, i + 2).some(x => W(x.desc, 15, 400, 396).length > 1) ? 110 : 88)
+  const i = halves.indexOf(c) & ~1
+  return PH + (halves.slice(i, i + 2).some(x => W(x.desc, 15, 400, 396).length > 1) ? 110 : 88)
 }
 // 标题加说明，左对齐。手机上字号按 358 宽排
 const words = (c, x, y, room, p, [a, b] = [18, 15]) => {
   const ls = W(c.desc, b, 400, room), tw = M(c.title, a, 640)
   return [T(c.title, x, y, a, 640, p.ink) + (c.tag ? T(c.tag, x + tw + 8, y, 13, 440, p.sub) : '') + ls.map((l, i) => T(l, x, y + 25 + i * 22, b, 400, p.sub)).join(''), y + 25 + (ls.length - 1) * 22]
 }
-const caption = (c, p, m) => { const w = m ? 358 : 824, [b, end] = words(c, m ? 0 : 4, 32, m ? 350 : 800, p); return [w, end + (m ? 30 : 36), b, m ? 412 : w] }
+const caption = (c, p, m) => {
+  const w = pageWidth(m), [b, end] = words(c, 0, 32, w - 8, p)
+  return [w, end + 30, b]
+}
+
+// 首屏与各段按钮共用网格。单个按钮和导航里的一格同宽，居中显示。
+const buttonCell = (group, i, m) => cell(i, group.length, m && (group === nav || group === actions) ? 2 : group.length, m)
+const single = m => buttonCell(nav, 0, m).w
+const singleWidth = m => single(m) / pageWidth(m) * 100
+function buttons(f) {
+  community.forEach(([id, title, desc, , color], i) => {
+    Object.assign(f, trio('join-' + id, title + ' ' + desc, (p, m) => {
+      const { width, x, w } = cell(i, community.length, 2, m), cx = x + w / 2
+      const label = m ? T(title, cx, mid(13, 14), 14, 600, p.on, 'middle') + T(desc, cx, mid(31, 12), 12, 480, p.on, 'middle')
+        : T(title + '　' + desc, cx, mid(22, 15), 15, 540, p.on, 'middle')
+      return [width, 44, box(x, 0, w, 44, color) + label]
+    }))
+  })
+  for (const group of groups) group.forEach(([id, name, ic, , alt], i) => {
+    Object.assign(f, trio('nav-' + id, alt, (p, m) => {
+      const slot = buttonCell(group, i, m)
+      const colors = id === 'website' ? { ...p, gold: p.siteBlue, on: p.onSiteBlue }
+        : id === 'companions' ? { ...p, fill: p.sitePink, ink: p.onSitePink, sub: p.onSitePink } : p
+      return button(name, ic, { main: id === 'website' || id === 'start', fs: slot.cols === 3 && m ? 14 : 15, slot, p: colors })
+    }))
+  })
+  for (const id of manual) {
+    // 手册和图集的导航按内容宽度自行折行，沿用原来的留白。
+    const [name, ic] = pills[id], w = Math.ceil(24 + M(name, 14, 520) + 30)
+    for (const t of ['dark', 'light']) {
+      const slot = { width: w + GAP, x: GAP / 2, w, gap: GAP }
+      const [width, h, b] = button(name, ic, { h: 38, fs: 14, slot, p: pal[t] })
+      f[`btn-${id}-${t}.svg`] = svg(width, h, name, b)
+    }
+  }
+  const grouped = new Set(groups.flat().map(([id]) => id))
+  for (const [id, [name, ic]] of Object.entries(pills)) {
+    if (manual.includes(id) || grouped.has(id)) continue
+    Object.assign(f, trio('btn-' + id, name, (p, m) => {
+      const w = single(m)
+      return button(name, ic, { fs: m ? 14 : 15, slot: { width: w, x: 0, w, gap: 0 }, p })
+    }))
+  }
+}
 
 export function images() {
   const f = trio('notice', notice.title, draw)
-  for (const { id, name, icon, alt, width } of nav) Object.assign(f, trio('nav-' + id, alt, (p, m) => {
-    const main = id === 'website'
-    const colors = main ? { ...p, gold: p.siteBlue, on: p.onSiteBlue }
-      : id === 'companions' ? { ...p, fill: p.sitePink, ink: p.onSitePink, sub: p.onSitePink } : p
-    return button(name, icon, { main, h: m ? 44 : 40, w: m ? 128 : width, fs: m ? 16 : 15, p: colors })
-  }))
-  Object.assign(f, trio('nav-star', '点个星标：打开 GitHub 仓库，右上角点 Star', p =>
-    starButton('点个星标', { h: 40, w: 132, fs: 14, p })))
-  for (const [id, mk, name, , where, size = 18] of stack) Object.assign(f, trio('stack-' + id, `${name}：${where}`, (p, m) => {
-    const ls = m ? name.split(id === 'ha' ? ' ' : ' · ') : [name], w = m ? 82 : Math.ceil(M(name, 12, 420)) + 30
-    return [w, m ? 62 : 46, `<path transform="translate(${n(w / 2 - size / 2)} ${n(11 - size / 2)}) scale(${n(size / 24)})" fill="${p.mark}" d="${marks[mk]}"/>` + ls.map((l, k) => T(l, w / 2, 38 + k * 14, m ? 11.5 : 12, 420, p.sub, 'middle')).join('')]
-  }))
+  buttons(f)
+  stack.forEach(([id, mk, name, , where, size = 20], i) => Object.assign(f, trio('stack-' + id, `${name}：${where}`, (p, m) => {
+    const ls = name.split(id === 'ha' ? ' ' : ' · '), { width: w, gap } = cell(i, stack.length, m ? 4 : 8, m)
+    return [w, 60 + gap,
+      `<path transform="translate(${n(w / 2 - size / 2)} ${n(12 - size / 2)}) scale(${n(size / 24)})" fill="${p.mark}" d="${marks[mk]}"/>`
+      + ls.map((l, k) => T(l, w / 2, 40 + k * 16, 12, 440, p.sub, 'middle')).join('')]
+  })))
   for (const c of all) {
     const alt = `${c.title}：${c.desc}`
     if (c.shots) {
       if (c.full) Object.assign(f, trio('cap-' + c.id, alt, (p, m) => caption(c, p, m)))
-      else f[`cap-${c.id}-m.svg`] = svg(...(([w, h, b, shown]) => [w, h, alt, b, { auto: true, shown }])(caption(c, pal.auto, true)))
+      else {
+        const [w, h, b] = caption(c, pal.auto, true)
+        f[`cap-${c.id}-m.svg`] = svg(w, h, alt, b, { auto: true })
+      }
       continue
     }
     Object.assign(f, trio('card-' + c.id, alt, (p, m) => {
-      const [dh, mh] = height[c.id] || [PH, 186], w = m ? 358 : c.full ? 816 : 404, h = m ? mh : dh, x = m ? 0 : 4
-      const [b, end] = words(c, x, h + 32, m ? 350 : w - 8, p)
-      return [w + x * 2, m ? end + 30 : c.full ? h + 93 : tall(c), box(x, 0, w, h, p.fill) + `<g transform="translate(${x} 0)">${panels[c.id](w, h, p, m)}</g>` + b, m ? 412 : w + 8]
+      const [dh, mh] = height[c.id] || [PH, 186], h = m ? mh : dh
+      const { width, x, w } = m || c.full ? cell(0, 1, 1, m) : cardCell(c)
+      const [b, end] = words(c, x, h + 32, w - 8, p)
+      return [width, m || c.full ? end + 30 : tall(c), box(x, 0, w, h, p.fill) + `<g transform="translate(${x} 0)">${panels[c.id](w, h, p, m)}</g>` + b]
     }))
   }
-  for (const c of start) Object.assign(f, trio('start-' + c.id, `${c.title}：${c.desc}`, (p, m) => {
-    const w = m ? 358 : 404, x = m ? 0 : 4, h = 144
+  start.forEach((c, i) => Object.assign(f, trio('start-' + c.id, `${c.title}：${c.desc}`, (p, m) => {
+    const { width, w, x, gap } = cell(i, start.length, m ? 1 : 2, m), h = 144
     const [b] = words(c, x + 20, 76, w - 44, p, [20, 15])
-    return [w + x * 2, h + 12, box(x, 0, w, h, p.fill) + icon(c.icon, x + 30, 30, 20, p.sub) + chevron(x + w - 20, 30, p) + b, m ? 412 : 412]
-  }))
-  for (const c of more) Object.assign(f, trio('more-' + c.id, `${c.title}：${c.desc}`, (p, m) => {
-    if (!m) return [824, 64, box(4, 0, 816, 56, p.fill) + icon(c.icon, 34, 28, 18, p.sub) + T(c.title, 60, mid(28, 16), 16, 560, p.ink) + T(c.desc, 784, mid(28, 14), 14, 400, p.sub, 'end') + chevron(804, 28, p)]
+    return [width, h + gap, box(x, 0, w, h, p.fill) + icon(c.icon, x + 30, 30, 20, p.sub) + chevron(x + w - 20, 30, p) + b]
+  })))
+  more.forEach((c, i) => Object.assign(f, trio('more-' + c.id, `${c.title}：${c.desc}`, (p, m) => {
+    const gap = i === more.length - 1 ? 0 : GAP
+    if (!m) return [816, 56 + gap, box(0, 0, 816, 56, p.fill) + icon(c.icon, 30, 28, 18, p.sub) + T(c.title, 56, mid(28, 16), 16, 560, p.ink) + T(c.desc, 780, mid(28, 14), 14, 400, p.sub, 'end') + chevron(800, 28, p)]
     const ls = W(c.desc, 14, 400, 270), h = 60 + ls.length * 20
-    return [358, h + 8, box(0, 0, 358, h, p.fill) + icon(c.icon, 28, 31, 18, p.sub) + T(c.title, 52, 37, 16, 560, p.ink) + ls.map((l, i) => T(l, 52, 60 + i * 20, 14, 400, p.sub)).join('') + chevron(342, h / 2, p), 412]
-  }))
-  for (const [id, ic, title, sub] of use) Object.assign(f, trio('use-' + id, `${title}：${sub}`, (p, m) => {
-    const w = m ? 358 : 404, x = m ? 0 : 4
-    return [w + x * 2, 56, box(x, 0, w, 48, p.fill) + icon(ic, x + 25, 24, 16, p.sub) + T(title, x + 46, mid(24, 15), 15, 540, p.ink) + T(sub, x + w - 32, mid(24, 13), 13, 400, p.sub, 'end') + chevron(x + w - 15, 24, p), 412]
-  }))
-  for (const [id, ic, title] of know) Object.assign(f, trio('know-' + id, title, (p, m) => {
-    const w = m ? 358 : 274, x = m ? 0 : 4
-    return [w, 46, icon(ic, x + 13, 22, 16, p.sub) + T(title, x + 34, mid(22, 15), 15, 480, p.ink) + chevron(w - x - 6, 22, p) + hair(x, 45.5, w - x * 2, p), m ? 412 : w]
-  }))
-  for (const [id, [name, ic]] of Object.entries(pills)) for (const t of ['dark', 'light']) {
-    const [w, h, b] = button(name, ic, { h: 38, pad: 15, fs: 14, gap: 8, p: pal[t] })
-    f[`btn-${id}-${t}.svg`] = svg(w, h, name, b)
-  }
+    return [358, h + gap, box(0, 0, 358, h, p.fill) + icon(c.icon, 28, 31, 18, p.sub) + T(c.title, 52, 37, 16, 560, p.ink) + ls.map((l, i) => T(l, 52, 60 + i * 20, 14, 400, p.sub)).join('') + chevron(342, h / 2, p)]
+  })))
+  use.forEach(([id, ic, title, sub], i) => Object.assign(f, trio('use-' + id, `${title}：${sub}`, (p, m) => {
+    const { width, w, x, gap } = cell(i, use.length, m ? 1 : 2, m)
+    return [width, 48 + gap, box(x, 0, w, 48, p.fill) + icon(ic, x + 25, 24, 16, p.sub) + T(title, x + 46, mid(24, 15), 15, 540, p.ink) + T(sub, x + w - 32, mid(24, 13), 13, 400, p.sub, 'end') + chevron(x + w - 15, 24, p)]
+  })))
+  know.forEach(([id, ic, title], i) => Object.assign(f, trio('know-' + id, title, (p, m) => {
+    const { width, w, x } = cell(i, know.length, m ? 1 : 3, m)
+    return [width, 46, icon(ic, x + 13, 22, 16, p.sub) + T(title, x + 34, mid(22, 15), 15, 480, p.ink) + chevron(x + w - 6, 22, p) + hair(x, 45.5, w, p)]
+  })))
   f['blank.svg'] = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>\n'
+  f['badge-gap.svg'] = svg(GAP, BADGE_HEIGHT + GAP, '', '')
   return f
 }
 
@@ -207,8 +270,9 @@ export function photos() {
     const panel = (x, w, h) => ({ x, w, h, fill: dark })
     if (c.full) f[`card-${c.id}.webp`] = { w: 816, h: c.h || FULL, bg: panel(0, 816, c.h || FULL), parts: c.shots }
     else for (const t of ['dark', 'light']) {
-      const over = svg(412, tall(c), c.title, words(c, 4, PH + 32, 396, pal[t])[0])
-      f[`card-${c.id}-${t}.webp`] = { w: 412, h: tall(c), bg: panel(4, 404, PH), parts: t === 'light' && c.light || c.shots, over }
+      const { width, x, w } = cardCell(c)
+      const over = svg(width, tall(c), c.title, words(c, x, PH + 32, w - 8, pal[t])[0])
+      f[`card-${c.id}-${t}.webp`] = { w: width, h: tall(c), bg: panel(x, w, PH), parts: t === 'light' && c.light || c.shots, over }
     }
     f[`card-${c.id}-m.webp`] = { w: 404, h: PH, bg: panel(0, 404, PH), parts: c.m || c.shots, shown: 358 / 404 }
   }
@@ -220,47 +284,79 @@ export function photos() {
 const link = (href, inner) => `<a href="${href}">${inner}</a>`
 const center = s => `<p align="center">${s}</p>`
 const DARK = 'media="(prefers-color-scheme: dark)"', PHONE = 'media="(max-width: 767px)"'
+// 手机用 source 自己的宽度，宽屏用 img 的宽度。向下取整，避免三等分时挤掉最后一列。
 // 不能把宽度和深浅写进同一个 media：GitHub 固定主题时会让手机图出现在宽屏上。
-const pic = (base, alt, { m = true, ext = 'svg', attr = '', dir = DIR } = {}) =>
-  `<picture>${m ? `<source ${PHONE} srcset="${dir}/${base}-m.${ext}">` : ''}<source ${DARK} srcset="${dir}/${base}-dark.${ext}"><img src="${dir}/${base}-light.${ext}"${attr} align="top" alt="${alt}"></picture>`
-
+const percent = w => ` width="${Math.floor(w * 10000) / 10000}%"`
+const picture = (alt, light, dark, mobile, wide = 100, narrow = wide) => {
+  const phone = mobile ? `<source ${PHONE} srcset="${mobile}"${narrow === wide ? '' : percent(narrow)}>` : ''
+  const night = dark ? `<source ${DARK} srcset="${dark}">` : ''
+  return `<picture>${phone}${night}<img src="${light}"${wide == null ? '' : percent(wide)} align="top" alt="${alt}"></picture>`
+}
+const pic = (base, alt, wide = 100, narrow = 100, ext = 'svg') =>
+  picture(alt, `${DIR}/${base}-light.${ext}`, `${DIR}/${base}-dark.${ext}`, `${DIR}/${base}-m.${ext}`, wide, narrow)
 const card = c => {
   const alt = `${c.title}${c.tag ? `（${c.tag}）` : ''}：${c.desc.replace(/。$/, '')}。点开看说明`
   let img
-  if (!c.shots) img = pic('card-' + c.id, alt)
-  else if (c.full) img = `<picture><source ${PHONE} srcset="${DIR}/card-${c.id}-m.webp"><img src="${DIR}/card-${c.id}.webp" width="816" align="top" alt="${alt}"></picture>` + pic('cap-' + c.id, '')
-  // 占位图在宽屏上占 1 像素，截图就写 411，合起来仍是半行
-  else img = pic('card-' + c.id, alt, { ext: 'webp', attr: ' width="411"' }) + `<picture><source ${PHONE} srcset="${DIR}/cap-${c.id}-m.svg"><img src="${DIR}/blank.svg" align="top" alt=""></picture>`
+  if (!c.shots) img = pic('card-' + c.id, alt, c.full ? 100 : 50)
+  else if (c.full) img = picture(alt, `${DIR}/card-${c.id}.webp`, null, `${DIR}/card-${c.id}-m.webp`) + pic('cap-' + c.id, '')
+  // 宽屏的说明已经在截图里，手机说明图只在手机上占位置。
+  else img = pic('card-' + c.id, alt, 50, 100, 'webp') + picture('', DIR + '/blank.svg', null, `${DIR}/cap-${c.id}-m.svg`, 0, 100)
   return (c.names || []).map(a => `<a name="${a}"></a>`).join('') + link(c.href, img)
 }
-const list = (kind, rows) => center(rows.map(r => link(r.at(-1), pic(`${kind}-${r[0]}`, `${r[2]}：打开文档`))).join(''))
-const strips = (kind, rows) => center(rows.map(c => link(c.href, pic(`${kind}-${c.id}`, `${c.title}：${c.desc.replace(/。$/, '')}。点开看说明`))).join(''))
-// 同一个按钮要换目标时写成 [图名, 目标, 说明]
-const btn = (ids, dir = DIR) => center(ids.map(x => {
+const list = (kind, rows) => center(rows.map(r =>
+  link(r.at(-1), pic(`${kind}-${r[0]}`, `${r[2]}：打开文档`, kind === 'know' ? 100 / 3 : 50))).join(''))
+const strips = (kind, rows) => center(rows.map(c =>
+  link(c.href, pic(`${kind}-${c.id}`, `${c.title}：${c.desc.replace(/。$/, '')}。点开看说明`, kind === 'start' ? 50 : 100))).join(''))
+const row = group => group.map(([id, , , href, alt], i) => {
+  const width = m => 100 / buttonCell(group, i, m).cols
+  return link(href, pic('nav-' + id, alt, width(false), width(true)))
+}).join('')
+const btn = id => {
+  if (Array.isArray(id)) return center(row(id))
+  const [name, , href, to] = pills[id]
+  return center(link(href, pic('btn-' + id, name + '：' + to, singleWidth(false), singleWidth(true))))
+}
+// 图集和手册的小按钮。要换目标时写成 [图名, 目标, 说明]。
+const docButtons = ids => center(ids.map(x => {
   const [id, href2, to2] = [x].flat(), [name, , href1, to1] = pills[id]
-  return link(href2 || href1, pic('btn-' + id, `${name}：${to2 || to1}`, { m: false, dir }))
+  const file = 'images/readme/btn-' + id
+  return link(href2 || href1, picture(`${name}：${to2 || to1}`, file + '-light.svg', file + '-dark.svg', null, null))
 }).join(''))
 
-// 徽章由 shieldcn 实时出数字，它的字体没有中文，所以标签用英文。
+// 海报和实时徽章本身没有透明边。用空白图隔开，手机徽章第一行的间隔图还要撑出行距。
+const space = (mobile = 'blank', wrap = false) =>
+  picture('', DIR + '/blank.svg', null, `${DIR}/${mobile}.svg`, GAP / 816 * 100, wrap ? 0 : GAP / 358 * 100)
+const galleryRow = items => {
+  const width = m => cell(0, items.length, items.length, m).w / pageWidth(m) * 100
+  return center(items.map(([id, alt]) => {
+    const src = 'docs/images/' + id + '.webp'
+    return link(src, picture(alt, src, null, src, width(false), width(true)))
+  }).join(space()))
+}
+
+// shieldcn 实时出数字。按常见位数补齐英文标签的内边距，数字变长时整枚缩放，不改列宽。
 function badges() {
-  const one = (path, label, logo, color, href, alt) => {
-    const url = t => `https://shieldcn.dev/${path}.svg?mode=${t}&amp;height=34&amp;fontSize=14&amp;iconSize=16&amp;padX=12&amp;gap=7&amp;radius=8&amp;label=${label}&amp;logo=${logo}&amp;split=true&amp;variant=secondary&amp;color=${color}&amp;labelColor=${t === 'light' ? '30363d' : '262c33'}&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff`
-    return link(href, `<picture><source ${DARK} srcset="${url('dark')}"><img src="${url('light')}" height="30" alt="${alt}"></picture>`)
+  const one = (path, label, logo, color, href, alt, pad, gap) => {
+    const url = t => `https://shieldcn.dev/${path}.svg?mode=${t}&amp;height=${BADGE_HEIGHT}&amp;fontSize=14&amp;iconSize=16&amp;padX=${pad}&amp;gap=${gap}&amp;radius=6&amp;label=${label}&amp;logo=${logo}&amp;split=true&amp;variant=secondary&amp;color=${color}&amp;labelColor=${t === 'light' ? '30363d' : '262c33'}&amp;valueColor=ffffff&amp;labelTextColor=ffffff&amp;logoColor=ffffff`
+    return link(href, picture(alt, url('light'), url('dark'), url('dark'), singleWidth(false), singleWidth(true)))
   }
   return [
-    one('github/release/madrays/trackferry', 'release', 'lu%3ATag', '2f9e8f', REPO + '/releases', '最新版本，点开看发布页'),
-    one('docker/pulls/madrays/trackferry', 'pulls', 'docker', '2496ed', 'https://hub.docker.com/r/madrays/trackferry', 'Docker 拉取次数，点开看 Docker Hub'),
-    one('github/stars/madrays/trackferry', 'stars', 'lu%3AStar', 'e3a92b', REPO, 'GitHub 星标数，点开看仓库首页'),
-    one('badge/license-MIT-7a6ff0', 'license', 'lu%3AScale', '7a6ff0', 'LICENSE', 'MIT 许可，点开看许可证'),
-  ].join(' ')
+    one('github/release/madrays/trackferry', 'release', 'lu%3ATag', '2f9e8f', REPO + '/releases', '最新版本，点开看发布页', 13, 7),
+    space('badge-gap'),
+    one('docker/pulls/madrays/trackferry', 'pulls', 'docker', '2496ed', 'https://hub.docker.com/r/madrays/trackferry', 'Docker 拉取次数，点开看 Docker Hub', 20, 8),
+    space('blank', true),
+    one('github/stars/madrays/trackferry', 'stars', 'lu%3AStar', 'e3a92b', REPO, 'GitHub 星标数，点开看仓库首页', 23, 7),
+    space(),
+    one('badge/license-MIT-7a6ff0', 'license', 'lu%3AScale', '7a6ff0', 'LICENSE', 'MIT 许可，点开看许可证', 19, 9),
+  ].join('')
 }
 
 const hero = () => [
-  nav.map(({ id, path, alt }) => link(SITE + path, pic('nav-' + id, alt))).join(' '),
-  '<img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="816">',
-  link(REPO, pic('nav-star', '点个星标：打开 GitHub 仓库，右上角点 Star', { m: false })),
+  row(nav),
+  '<img src="docs/images/poster-hero.webp" alt="TrackFerry · 家里的喇叭，都听你的。手机翻曲库，电脑同步显示《Mojito》的歌词" width="100%" align="top">',
+  row(actions),
   badges(),
-  stack.map(([id, , name, href, where]) => link(href, pic('stack-' + id, `${name}：${where}，点开看 ${href}`))).join(''),
+  stack.map(([id, , name, href, where]) => link(href, pic('stack-' + id, `${name}：${where}，点开看 ${href}`, 12.5, 25))).join(''),
   `<b>${TAGLINE}</b>`,
 ].map(center).join('\n\n')
 
@@ -273,7 +369,7 @@ const captions = {
   charts: ['把今天的热歌榜存成歌单，<br>明天换榜也能接着听。<br>想补齐收藏，就导出缺歌清单。', 'missing'],
   themes: ['白天用暖宣纸，熄灯后换玄墨纯黑。<br>给网页挑好日间和夜间主题，<br>它就能跟着系统换。', 'theme'],
   brand: ['进度条上的锦鲤可以换成听歌小猫。<br>也可以上传自家猫的照片，<br>让它陪全家听歌。', 'brand'],
-  home: ['门铃响了，音箱插播一声提醒，再接着唱。<br>用 Home Assistant 编排自动化，<br>或直接推送一段音频。', 'ha', 'push'],
+  home: ['门铃响了，音箱插播一声提醒，再接着唱。<br>用 Home Assistant 编排自动化，<br>或直接推送一段音频。', home],
 }
 
 // 图集：每行 [宽度, [图名, 说明, 图里有什么], …]。张数由这里数出来，海报上的数字要跟着改。
@@ -297,37 +393,47 @@ const shots = {
   tv: [[97.4, ['t-play', '播放', '电视播放页显示当前歌词、进度条、频谱和歌词校准按钮']], [48.4, ['t-home', '首页', '电视首页的随便听听、随机专辑和随机歌手'], ['t-charts', '榜单', '电视热歌榜中选中了第一首《葡萄成熟时》']]],
 }
 const SHOTS = Object.values(shots).flat().reduce((sum, r) => sum + r.length - 1, 0)
+const preview = rows => rows.slice(0, 2).map(([, ...items]) =>
+  galleryRow(items.map(([id, , alt]) => ['frame-' + id, alt]))).join('\n\n')
 const shotRow = ([w, ...list]) => center('\n  ' + list.map(([f, , alt]) => `<img src="images/frame-${f}.webp" alt="${alt}" width="${w}%">`).join('\n  ') + `\n  <br><sub>${list.map(l => l[1]).join('　·　')}</sub>\n`)
 
 const TOPOLOGY = '歌从哪里来：飞牛音乐、Navidrome、Jellyfin、Emby 曲库服务器，可同时挂载的音乐文件夹，四家榜单和网易云歌单，四家在线平台与 Subsonic 服务器。谁来发号施令：对小爱说‘播放潮汐’，手机或电脑（第 2 端）的网页、安卓或 Windows 原生应用，点歌看歌词的电视应用（第 3 端），接入自动化的 Home Assistant 媒体播放器。中间是 NAS 上一个 Docker 容器里的 TrackFerry 服务端（第 1 端），负责听懂口令、层层找歌、压住小爱、断点续播、下一首排队、连播与随机、换版本、接力换设备、多曲库合一、收藏与歌单、缺歌清单、缓存与空间、事件推送、AI 问答和验签自更新。声音落在各放各的小爱音箱、装了 TrackFerry 的电视、DLNA 功放音响或电视盒子、用 Google 投放协议的 Chromecast，也能从手机或电脑本机直出，或经 AirPlay、Cast 播放。'
 
 export function blocks() {
-  const say = ([line, ...ids]) => center(line) + '\n\n' + btn(ids)
+  const say = ([line, target]) => center(line) + '\n\n' + btn(target)
   return {
     'README.md': {
       notice: center(link(notice.to, pic('notice', notice.alt))),
       hero: hero(),
       ...Object.fromEntries(Object.entries(captions).map(([k, v]) => ['cap-' + k, say(v)])),
       ...Object.fromEntries(features.map(g => [g.id, center(g.cards.map(card).join(''))])),
-      phrases: btn(['phrases']),
-      process: btn(['process']),
-      topology: center(pic('topology', TOPOLOGY, { ext: 'webp', attr: ' width="824"' })),
-      clients: btn(['android', 'windows', 'androidtv']),
-      parts: btn(['server', 'core', 'tvdesign']),
-      gallery: center(link('docs/gallery.md', `<picture><source ${PHONE} srcset="docs/images/gallery-phone.webp"><img src="docs/images/gallery-wide.webp" width="816" alt="看全部界面：手机网页、电脑网页、安卓、Windows 和电视，共 ${SHOTS} 张，点开进图集"></picture>`)),
+      phrases: btn('phrases'),
+      process: btn('process'),
+      topology: center(pic('topology', TOPOLOGY, 100, 100, 'webp')),
+      phone: preview(shots.phone),
+      desktop: preview(shots.desktop),
+      clients: btn(clients),
+      posters: galleryRow([
+        ['poster-android', '安卓手机的「此刻」播放《葡萄成熟时》，后面是曲库专辑墙'],
+        ['poster-windows', 'Windows 的沉浸舞台显示《葡萄成熟时》的封面和歌词，后面是曲库窗口'],
+        ['poster-tv', 'Android TV 播放《葡萄成熟时》，左侧是封面和频谱，右侧是同步歌词'],
+      ]),
+      parts: btn(parts),
+      gallery: center(link('docs/gallery.md', `<picture><source ${PHONE} srcset="docs/images/gallery-phone.webp"><img src="docs/images/gallery-wide.webp" width="100%" align="top" alt="看全部界面：手机网页、电脑网页、安卓、Windows 和电视，共 ${SHOTS} 张，点开进图集"></picture>`)),
       start: strips('start', start),
-      fpk: btn(['fpk']),
+      fpk: btn('fpk'),
       more: strips('more', more),
+      community: center(community.map(([id, title, desc, href]) => link(href, pic('join-' + id, title + ' ' + desc, 50, 50))).join('')),
       docs: ['<b>使用</b>', '', '<b>了解与参与</b>', ''].map((t, i) => i % 2 ? list(i > 1 ? 'know' : 'use', i > 1 ? know : use) : center(t)).join('\n\n'),
     },
     'docs/gallery.md': {
-      nav: btn(['index', 'manual', 'quick'], 'images/readme'),
-      jump: btn(['gphone', 'gdesktop', ['android', '#安卓手机', '跳到安卓截图'], ['windows', '#windows', '跳到 Windows 截图'], ['androidtv', '#android-tv', '跳到电视截图']], 'images/readme'),
+      nav: docButtons(['index', 'manual', 'quick']),
+      jump: docButtons(['gphone', 'gdesktop', ['android', '#安卓手机', '跳到安卓截图'], ['windows', '#windows', '跳到 Windows 截图'], ['androidtv', '#android-tv', '跳到电视截图']]),
       ...Object.fromEntries(Object.entries(shots).map(([k, rows]) => ['shots-' + k, rows.map(shotRow).join('\n\n')])),
-      android: btn([['android', '../android-native/README.md']], 'images/readme'),
-      windows: btn([['windows', '../windows-native/README.md']], 'images/readme'),
-      androidtv: btn([['androidtv', '../android-tv/README.md']], 'images/readme'),
+      android: docButtons([['android', '../android-native/README.md']]),
+      windows: docButtons([['windows', '../windows-native/README.md']]),
+      androidtv: docButtons([['androidtv', '../android-tv/README.md']]),
     },
-    'docs/README.md': { nav: btn(['index', 'quick', 'next'], 'images/readme') },
+    'docs/README.md': { nav: docButtons(['index', 'quick', 'next']) },
   }
 }

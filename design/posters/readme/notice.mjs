@@ -35,8 +35,8 @@ const scene = p => `<circle cx="112" cy="104" r="62" fill="${p.gold}"/>` +
   note(192, 84, 1.1, p.ink) + note(212, 46, .9, p.sub) + note(240, 74, .75, p.sub) +
   `<path d="M0 160h280v40H0z" fill="${p.fill}"/>` + wave(8, 163, 264, p.ink, 1) + wave(32, 176, 192, p.sub, .8) + wave(80, 188, 120, p.sub, .5)
 
-const pill = (s, x, y, h, w, p) => box(x, y, w, h, p.gold) + T(s, x + 18, mid(y + h / 2, 15), 15, 600, p.on) +
-  `<path d="M${n(x + w - 26)} ${y + h / 2 - 5}l5 5l-5 5" fill="none" stroke="${p.on}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
+const pill = (s, x, y, h, w, p) => box(x, y, w, h, p.gold, n(6 * h / 44)) + T(s, x + 18, mid(y + h / 2, 15), 15, 600, p.on) +
+  `<path d="M${n(x + w - 26)} ${n(y + h / 2 - 5)}l5 5l-5 5" fill="none" stroke="${p.on}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`
 const ctaW = Math.ceil(M(cta, 15, 600)) + 52
 const at = (x, y, s, body) => `<g transform="translate(${x} ${y}) scale(${s})">${body}</g>`
 
@@ -49,10 +49,10 @@ export function draw(p, m) {
     line(title, 136, 27, 680, p.ink) + rows(pause, 162, 21, 14, 510, p.ink) +
     hair(x, 224, 320 - 2 * x, p) + line(beta, 252, 18, 650, p.ink) +
     rows(details.flat(), 277, 19.5, 14, 400, p.sub) +
-    pill(cta, x, 446, 44, ctaW, p), 358]
-  return [824, 358, box(4, 0, 816, 358, p.fill) + at(518, 70, 1, scene(p)) +
+    pill(cta, x, 448, 44 * 320 / 358, ctaW, p), 358]
+  return [816, 358, box(0, 0, 816, 358, p.fill) + at(518, 70, 1, scene(p)) +
     line(title, 56, 34, 680, p.ink) + line(pause[0], 87, 16, 550, p.ink) +
     line(pause.slice(1).join(''), 112, 14, 510, p.ink) + hair(x, 133, 466, p) +
     line(beta, 162, 20, 650, p.ink) + rows(details.map(ls => ls.join('')), 188, 21.5, 14, 400, p.sub) +
-    pill(cta, x, 300, 40, ctaW, p)]
+    pill(cta, x, 298, 44, ctaW, p)]
 }

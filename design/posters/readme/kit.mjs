@@ -19,7 +19,7 @@ export const mid = (cy, size) => cy + size * .37 // 汉字的视觉中线在基�
 export const box = (x, y, w, h, fill, r = 6) => `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" rx="${r}" fill="${fill}"/>`
 export const hair = (x, y, w, p) => `<path d="M${n(x)} ${n(y)}h${n(w)}" stroke="${p.line}"/>`
 
-// shown：显示宽度。手机图按 358 排版，放到 412 显示，和同宽的截图一起缩放才对得齐。
+// shown 允许把不同画布的图换算到相同的显示宽度。
 export function svg(w, h, title, body, { auto = false, shown = w } = {}) {
   const used = keys.filter(k => body.includes(`var(--${k})`)), vars = p => used.map(k => `--${k}:${p[k]}`).join(';')
   const css = auto ? `<style>:root{${vars(pal.light)}}@media(prefers-color-scheme:dark){:root{${vars(pal.dark)}}}</style>` : ''
@@ -51,24 +51,28 @@ export const icon = (id, cx, cy, size, c, solid) => {
 }
 export const chevron = (x, cy, p) => `<path d="M${n(x - 5)} ${n(cy - 5)}l5 5l-5 5" fill="none" stroke="${p.sub}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
 
-// 按钮：高 h、圆角 6。左右各留 4、上面留 top、下面留 gap 当间距，折行也不会贴在一起，图与图之间不用放空格。
-export const GAP = 4
-export function button(name, ic, { main = false, h = 44, pad = 20, fs = 15, w = 0, gap = 0, top = 0, p }) {
-  const wt = main ? 600 : 520, inner = 16 + 8 + M(name, fs, wt), full = w || Math.ceil(inner + pad * 2 + GAP * 2), x = (full - inner) / 2
-  const c = main ? p.on : p.ink
-  const body = box(GAP, 0, full - GAP * 2, h, main ? p.gold : p.fill) + icon(ic, x + 8, h / 2, 16, main ? c : p.sub, ic === 'start') + T(name, x + 24, mid(h / 2, fs), fs, wt, c)
-  return [full, h + gap + top, top ? `<g transform="translate(0 ${top})">${body}</g>` : body]
+// 网格只在相邻两格之间留白，外侧和整行的海报齐边。换行时只给上一行留底。
+// 最后一行没排满时，把这一行单独等分。
+export const GAP = 8
+export const pageWidth = mobile => mobile ? 358 : 816
+export function cell(i, count, columns, mobile) {
+  const col = i % columns, row = i - col, cols = Math.min(columns, count - row)
+  const width = pageWidth(mobile) / cols
+  return { cols, width, x: GAP * col / cols, w: width - GAP * (1 - 1 / cols), gap: row + cols < count ? GAP : 0 }
 }
 
-// 星标按钮：描边星、文字、细竖线和右上箭头，底、高、圆角、字重和普通按钮一致。
-export function starButton(name, { h = 44, pad = 18, fs = 15, w = 0, gap = 0, top = 0, p }) {
-  const wt = 520, inner = 16 + 8 + M(name, fs, wt) + 10 + 1 + 10 + 11
-  const full = w || Math.ceil(inner + pad * 2 + GAP * 2), x = GAP + pad, cy = h / 2
-  const div = x + 16 + 8 + M(name, fs, wt) + 10, ax = div + 1 + 10 + 5.5
-  const body = box(GAP, 0, full - GAP * 2, h, p.fill)
-    + icon('star', x + 8, cy, 16, '#e3a92b')
-    + T(name, x + 24, mid(cy, fs), fs, wt, p.ink)
-    + `<path d="M${n(div)} ${n(cy - 9)}v18" stroke="${p.line}"/>`
-    + `<path transform="translate(${n(ax)} ${n(cy)})" d="M-4 4L4-4M-1-4H4V1" fill="none" stroke="${p.sub}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`
-  return [full, h + gap + top, top ? `<g transform="translate(0 ${top})">${body}</g>` : body]
+// 星标的分隔线和箭头也算进内容宽度，一起居中。
+export function button(name, ic, { main = false, fs = 15, h = 44, slot, p }) {
+  const wt = main ? 600 : 520, star = ic === 'star'
+  const label = 24 + M(name, fs, wt), inner = label + (star ? 32 : 0)
+  const { width, x, w, gap } = slot
+  const left = x + (w - inner) / 2, cy = h / 2, c = main ? p.on : p.ink
+  if (w - inner < 12) throw new Error(`「${name}」按钮放不下，需要 ${Math.ceil(inner + 12)} 像素`)
+  const body = box(x, 0, w, h, main ? p.gold : p.fill)
+    + icon(ic, left + 8, cy, 16, star ? '#e3a92b' : main ? c : p.sub, ic === 'start')
+    + T(name, left + 24, mid(cy, fs), fs, wt, c)
+  const div = left + label + 10
+  const tail = star ? `<path d="M${n(div)} ${cy - 9}v18" stroke="${p.line}"/>`
+    + `<path transform="translate(${n(div + 16.5)} ${cy})" d="M-4 4L4-4M-1-4H4V1" fill="none" stroke="${p.sub}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>` : ''
+  return [width, h + gap, body + tail]
 }
