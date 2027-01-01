@@ -52,7 +52,7 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
-    public async Task TvTakesTheFolderSessionAndAnUnconfirmedTransferLeavesLocalPlaybackRunning()
+    public async Task TvTakesTheFolderSourceAndAnUnconfirmedTransferLeavesLocalPlaybackRunning()
     {
         using var audio = new SynthFallbackAudioEngine();
         using var store = new PlaybackStore(audio, _repository, _route);
@@ -63,11 +63,6 @@ public sealed partial class WindowsPlaybackRegressionTests
         bool confirm = false;
         _reply = path => path switch
         {
-            "/api/client/v1/ping" => (200, """{"capabilities":{"play_sessions":true}}"""),
-            "/api/client/v1/play-sessions" => (201, """
-                {"id":"large","total":170000,"at":84999,"index":84999,"mode":"order","position_ms":7200,
-                 "window":[{"slot":84999,"index":84999,"id":85000,"title":"歌曲85000","playable":true}]}
-                """),
             "/api/client/v1/outputs/paired/commands" => (200, JsonSerializer.Serialize(new { confirmed = confirm })),
             _ => (200, "{}")
         };
@@ -84,13 +79,95 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(tv, store.ActiveOutputTarget);
         _bodies.Clear();
         await store.PlayLargeFolderAsync(_repository, "demo", true, "title", null, null, false);
-        using var create = JsonDocument.Parse(_bodies.Single(b => b.Contains("folder") && b.Contains("source")));
-        Assert.False(create.RootElement.TryGetProperty("position_ms", out _));
-        Assert.DoesNotContain(_calls, path => path.EndsWith("/window"));
+        Assert.DoesNotContain(_calls, path => path.Contains("play-sessions"));
         using var command = JsonDocument.Parse(_bodies.Single(b => b.Contains("wait_for_confirmation")));
-        Assert.Equal("large", command.RootElement.GetProperty("from").GetProperty("session").GetString());
-        Assert.Equal(7200, command.RootElement.GetProperty("position_ms").GetInt32());
-        Assert.Equal("libfolder:demo:recursive", command.RootElement.GetProperty("playlist_id").GetString());
+        Assert.Equal("folder", command.RootElement.GetProperty("source").GetString());
+        Assert.Equal("demo", command.RootElement.GetProperty("source_id").GetString());
+        Assert.Equal("recursive", command.RootElement.GetProperty("only").GetString());
+        Assert.Equal("title", command.RootElement.GetProperty("order").GetString());
+        Assert.False(command.RootElement.TryGetProperty("position_ms", out _));
+    }
+
+    [Fact]
+    public async Task TvShuffleDrawsFromTheEntireQueueAndPreservesTheSelectedOnlineSong()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var rows = Enumerable.Range(1, 170000).Select(i => song with { Id = $"online:demo:{i}", Title = $"远山{i}" }).ToArray();
+        _reply = path => path.EndsWith("/commands") ? (200, """{"confirmed":true}""") : (500, "{}");
+        Assert.True(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv", rows, 84999, TimeSpan.Zero, "shuffle"));
+        using var command = JsonDocument.Parse(_bodies.Single());
+        var root = command.RootElement;
+        var items = root.GetProperty("items");
+        Assert.Equal(0, root.GetProperty("index").GetInt32());
+        Assert.Equal(20000, items.GetArrayLength());
+        Assert.Equal("远山85000", items[0].GetProperty("title").GetString());
+        var ids = items.EnumerateArray().Select(t => int.Parse(t.GetProperty("online").GetString()!.Split(':')[1])).ToHashSet();
+        Assert.Equal(20000, ids.Count);
+        Assert.True(ids.Min() < 1000 && ids.Max() > 169000);
+    }
+
+    [Theory]
+    [InlineData("next")]
+    [InlineData("pause")]
+    [InlineData("account")]
+    [InlineData("cancel")]
+    [InlineData("failed")]
+    [InlineData("ok")]
+    public async Task LateTvConfirmationOnlyKeepsTheLatestPlayback(string action)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var tv = new OutputTarget("paired", "电视", OutputTargetKind.AndroidTv, "", true, false);
+        var local = store.ActiveOutputTarget;
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var songs = Enumerable.Range(1, 20001).Select(id => song with { Id = id.ToString() }).ToList();
+        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var gate = new ManualResetEventSlim();
+        using var cancel = new CancellationTokenSource();
+        _reply = path =>
+        {
+            if (path.EndsWith("/ping")) return (200, """{"capabilities":{"play_sessions":true}}""");
+            if (path.EndsWith("/play-sessions")) return (201, """{"id":"q","total":20001,"index":0}""");
+            if (!path.EndsWith("/commands")) return (200, "{}");
+            sent.TrySetResult();
+            gate.Wait(TimeSpan.FromSeconds(10));
+            return (200, action == "failed" ? """{"confirmed":false}""" : """{"confirmed":true,"command":{"id":"load1"}}""");
+        };
+        await store.PlayQueueAsync(songs);
+        Task next = Task.CompletedTask;
+        var move = store.HandoffCurrentToTargetAsync(tv, cancel.Token);
+        try
+        {
+            await Task.WhenAny(sent.Task, move).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(sent.Task.IsCompleted);
+            switch (action)
+            {
+                case "next": next = store.NextAsync(); break;
+                case "pause": await store.TogglePlayPauseAsync(); break;
+                case "account":
+                    await store.ResetAccountAsync();
+                    _repository.ConfigureServer(new ServerEndpointConfig("other", "Other", "http://127.0.0.1:1", "", ""));
+                    break;
+                case "cancel": cancel.Cancel(); break;
+            }
+        }
+        finally { gate.Set(); }
+        await next;
+        Assert.Equal(action == "ok", await move);
+        var undo = _bodies.Where(b => b.Contains("load_id")).ToList();
+        if (action is "ok" or "failed") Assert.Empty(undo);
+        else {
+            using var pause = JsonDocument.Parse(Assert.Single(undo));
+            Assert.Equal("load1", pause.RootElement.GetProperty("load_id").GetString());
+            Assert.Equal("pause", pause.RootElement.GetProperty("action").GetString());
+        }
+        if (action == "ok") Assert.Equal(tv, store.ActiveOutputTarget);
+        else if (action != "account")
+        {
+            Assert.Equal(local, store.ActiveOutputTarget);
+            Assert.Equal(action != "pause", store.IsPlaying);
+            Assert.Equal(action == "next" ? "2" : "1", store.CurrentTrack?.Id);
+        }
     }
 
     [Fact]

@@ -93,12 +93,10 @@ public sealed partial class PlaybackStore
             ReferenceEquals(repository, _repository);
         if (target.Kind == OutputTargetKind.AndroidTv)
         {
-            if (!_homeAllowed) return;
-            var tv = await repository.OpenTvFolderAsync(account, folderId, recursive, sort, trackId, resume, restart,
-                MapModeToApi(mode), ct).ConfigureAwait(false);
-            if (!Current() || request != Volatile.Read(ref _queueRequest) || mode != PlaybackMode) return;
-            await PushRemoteAsync(target, tv.Title, tv.Total, tv.Position, token => repository.SendRelayAsync(
-                target.Kind, target.Id, new { session = tv.Session }, tv.Position, tv.Mode, null, tv.Playlist, account, token), ct).ConfigureAwait(false);
+            var resumeMs = !restart && trackId == null && resume?.Recursive == recursive ? resume.PositionMs : 0;
+            await PushRemoteAsync(target, "", 0, TimeSpan.FromMilliseconds(resumeMs), token =>
+                repository.SendTvSourceAsync(target.Id, "folder", sort, MapModeToApi(mode), trackId,
+                    folderId, recursive, restart, resume, token), ct).ConfigureAwait(false);
             return;
         }
         var state = await Task.Run(() => repository.ReadLargeFolderQueueAsync(folderId, recursive, sort, trackId, resume,
@@ -164,6 +162,10 @@ public sealed partial class PlaybackStore
         LibraryPlaybackQueue? queue = null;
         try
         {
+            if (target.Kind == OutputTargetKind.AndroidTv && onlineCatalog && start != null && filter.Length == 0 && sort == null)
+                return await PushRemoteAsync(target, start.Title, 0, TimeSpan.Zero, token =>
+                    repository.SendTvSourceAsync(target.Id, "library", catalogByName ? "name" : "added",
+                        MapModeToApi(PlaybackMode), start.Id, null, false, false, null, token), ct).ConfigureAwait(false);
             if (catalogByName && start != null)
                 queue = await Task.Run(() => repository.OpenByNameAsync(scope, start, onlineCatalog, ct), ct).ConfigureAwait(false);
             else if (filter.Length == 0 && sort is null)

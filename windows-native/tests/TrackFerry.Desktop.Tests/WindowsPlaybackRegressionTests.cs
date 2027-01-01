@@ -118,16 +118,23 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
             "/api/devices/desk/handoff" => (200, """{"confirmed":false}"""),
             _ => (500, "{}")
         };
-        // 电视也可接力，发的是完整会话的编号，只有服务端能按位置取其中两万首。
+        // 电视从本机按位置截取，允许同一首歌出现两次，不创建存档。
+        rows[20000] = rows[10];
         Assert.True(await _repository.HandoffToRemoteAsync(OutputTargetKind.AndroidTv, "tv", rows, 20000, TimeSpan.FromSeconds(7)));
         Assert.Equal("POST /api/client/v1/outputs/tv/commands", _calls.Last());
         using (var tv = System.Text.Json.JsonDocument.Parse(_bodies.Last()))
         {
-            Assert.Equal("full", tv.RootElement.GetProperty("from").GetProperty("session").GetString());
+            Assert.DoesNotContain(_calls, path => path.Contains("play-sessions"));
+            Assert.Equal(19999, tv.RootElement.GetProperty("index").GetInt32());
+            var items = tv.RootElement.GetProperty("items");
+            Assert.Equal(20000, items.GetArrayLength());
+            Assert.Equal(11, items[9].GetProperty("id").GetInt32());
+            Assert.Equal(11, items[19999].GetProperty("id").GetInt32());
             Assert.Equal(7000, tv.RootElement.GetProperty("position_ms").GetInt32());
             Assert.True(tv.RootElement.GetProperty("wait_for_confirmation").GetBoolean());
-            Assert.False(tv.RootElement.TryGetProperty("items", out _));
+            Assert.False(tv.RootElement.TryGetProperty("from", out _));
         }
+        rows[20000] = song with { Id = "20001" };
         Assert.False(await _repository.HandoffToRemoteAsync(OutputTargetKind.XiaoAiSpeaker, "desk", rows, 20000, TimeSpan.Zero));
         Assert.Contains("POST /api/devices/desk/handoff", _calls);
         using var body = System.Text.Json.JsonDocument.Parse(_bodies.Last());

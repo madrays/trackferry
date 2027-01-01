@@ -1691,7 +1691,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var savedAt = _savedLocalQueueIndex;
         var revision = QueueRevision;
         var request = Volatile.Read(ref _queueRequest);
-        bool Current() => !ct.IsCancellationRequested && view == _view && generation == Volatile.Read(ref _playRequestGeneration) &&
+        var wasPlaying = IsPlaying;
+        var repository = _repository as CoreMusicRepository;
+        var account = repository?.AccountGeneration;
+        bool Current() => !ct.IsCancellationRequested && view == _view && account == repository?.AccountGeneration &&
+            (target.Kind != OutputTargetKind.AndroidTv || IsPlaying == wasPlaying) && generation == Volatile.Read(ref _playRequestGeneration) &&
             request == Volatile.Read(ref _queueRequest) && (fromLocal ? saved
                 ? _savedLocalTrack == selected && _savedLibraryIndex == current && _savedLocalQueueIndex == savedAt
                 : revision == QueueRevision : ActiveRemoteSnapshot is { } now &&
@@ -1707,14 +1711,32 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var mode = sourceSnapshot?.Mode ?? MapModeToApi(saved ? _savedMode : PlaybackMode);
         var playlist = saved ? _savedPlaylistId : fromLocal ? ActivePlaylistId : sourceSnapshot?.PlaylistId;
         RunOnUi(() => { if (view == _view) StatusBanner = $"正在等待「{target.Name}」确认播放"; });
+        Func<Task<bool>>? undo = null;
         bool ok;
-        if (sourceSnapshot is { Whole: false } && _repository is CoreMusicRepository core)
-            ok = await core.SendRelayAsync(target.Kind, target.Id, CoreMusicRepository.OutputSource(previous, sourceSnapshot),
-                TimeSpan.FromSeconds(from), mode, null, playlist, core.AccountGeneration, ct).ConfigureAwait(false);
+        if (sourceSnapshot is { Whole: false } && repository != null)
+            ok = await repository.SendRelayAsync(target.Kind, target.Id, CoreMusicRepository.OutputSource(previous, sourceSnapshot),
+                TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback).ConfigureAwait(false);
+        else if (target.Kind == OutputTargetKind.AndroidTv && repository != null)
+            ok = await repository.SendQueueAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
+                mode, null, playlist, ct, rollback => undo = rollback).ConfigureAwait(false);
         else
             ok = await _repository.HandoffToRemoteAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
                 mode, null, playlist, ct).ConfigureAwait(false);
-        if (!Current()) return false;
+        async Task UndoTvAsync()
+        {
+            if (!ok || target.Kind != OutputTargetKind.AndroidTv) return;
+            var paused = undo != null && await undo().ConfigureAwait(false);
+            if (!paused) await RunOnUiAsync(() =>
+            {
+                if (view == _view && account == repository?.AccountGeneration)
+                    StatusBanner = _handoffNotice = "接力已取消，电视未确认暂停";
+            }).ConfigureAwait(false);
+        }
+        if (!Current())
+        {
+            await UndoTvAsync().ConfigureAwait(false);
+            return false;
+        }
         if (!ok)
         {
             _handoffNotice = $"「{target.Name}」未确认完整接力，可能不支持此列表，保留原播放设备";
@@ -1737,12 +1759,14 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 var stopped = await _apiClient.PauseSourceAsync(previous, sourceSnapshot!, ct).ConfigureAwait(false);
                 releaseFailed = !stopped.Ok;
             }
+            if (releaseFailed && target.Kind == OutputTargetKind.AndroidTv) return false;
             await RunOnUiAsync(Apply).ConfigureAwait(false);
             return applied;
         }
         finally
         {
             if (fromLocal) Interlocked.CompareExchange(ref _mvReleasing, -1, generation);
+            if (!applied) await UndoTvAsync().ConfigureAwait(false);
         }
 
         void Apply()
