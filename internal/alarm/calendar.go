@@ -83,6 +83,8 @@ func NewCalendar(dir string) *Calendar {
 	return c
 }
 
+var errEmptyDays = errors.New("数据里没有放假安排")
+
 // parseYear 校验一年的放假安排：年份对得上、日期都在这一年、至少有一天。
 func parseYear(b []byte, want int) (map[string]holidayDay, error) {
 	var yf holidayYearFile
@@ -92,8 +94,11 @@ func parseYear(b []byte, want int) (map[string]holidayDay, error) {
 	if want != 0 && yf.Year != want {
 		return nil, fmt.Errorf("拿到的是 %d 年的数据，不是 %d 年", yf.Year, want)
 	}
-	if yf.Year < 2000 || len(yf.Days) == 0 {
-		return nil, errors.New("数据里没有放假安排")
+	if yf.Year < 2000 || yf.Days == nil {
+		return nil, errors.New("年份或放假安排列表无效")
+	}
+	if len(yf.Days) == 0 {
+		return nil, errEmptyDays
 	}
 	m := make(map[string]holidayDay, len(yf.Days))
 	for _, d := range yf.Days {
@@ -126,13 +131,10 @@ func (c *Calendar) loadDir(dir string) {
 	}
 }
 
-// errNotYet 表示这一年的放假安排还没公布（来源返回 404）。
+// errNotYet 表示各来源都还没公布（404 或明年的空列表）。
 var errNotYet = errors.New("还没公布")
 
-func (c *Calendar) fetch(ctx context.Context, year int) ([]byte, error) {
-	if len(c.Sources) == 0 {
-		return nil, errors.New("没有可用的数据来源")
-	}
+func (c *Calendar) refreshYear(ctx context.Context, year int, next bool) error {
 	var errs []error
 	notYet := 0
 	for _, src := range c.Sources {
@@ -156,13 +158,21 @@ func (c *Calendar) fetch(ctx context.Context, year int) ([]byte, error) {
 		case err != nil:
 			errs = append(errs, err)
 		default:
-			return b, nil
+			m, err := parseYear(b, year)
+			if next && errors.Is(err, errEmptyDays) {
+				notYet++
+				continue // 其他节点可能已经有了，空列表不能覆盖缓存
+			}
+			if err != nil {
+				return err
+			}
+			return c.keep(year, b, m)
 		}
 	}
 	if notYet > 0 && len(errs) == 0 {
-		return nil, errNotYet
+		return errNotYet
 	}
-	return nil, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // Refresh 拉今年和明年的放假安排；有变化才写缓存。明年还没公布不算错。
@@ -176,18 +186,12 @@ func (c *Calendar) Refresh(ctx context.Context) error {
 		if len(c.Sources) == 0 {
 			break
 		}
-		b, err := c.fetch(ctx, y)
+		err := c.refreshYear(ctx, y, y > now.Year())
 		if errors.Is(err, errNotYet) {
 			if y == now.Year() && !c.HasYear(y) {
 				errs = append(errs, fmt.Errorf("%d 年的放假安排在来源里找不到", y))
 			}
 			continue
-		}
-		if err == nil {
-			var m map[string]holidayDay
-			if m, err = parseYear(b, y); err == nil {
-				err = c.keep(y, b, m)
-			}
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%d 年：%w", y, err))
