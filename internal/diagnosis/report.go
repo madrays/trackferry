@@ -46,7 +46,7 @@ func (d *Report) WithCheck(c *Report) *Report {
 }
 
 func Login(evidence string) *Report {
-	return New("X01", "这次小米登录凭据不可用，无法继续控制音箱。", evidence, "在「小米账号」点「重新登录」，用绑定音箱的小米账号扫码。", "xiaomi", "重新登录小米")
+	return New("X01", "这次小米登录凭据不可用，无法继续控制音箱。", evidence, "在「设置 → 小爱音箱 → 小米账号」点「重新登录」，用绑定音箱的小米账号扫码。", "xiaomi", "重新登录小米")
 }
 
 func NoConverter() *Report {

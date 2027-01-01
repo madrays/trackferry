@@ -333,13 +333,14 @@ test('接管和历史流转打开同一份脱敏现场，原曲复测不重选�
   assert.equal(await report.locator('.diag-step').count(), 1);
 });
 
-test('设置搜索恢复原词和位置，旧链接展开对应组和页签，降权后不能再查管理项', async (t) => {
+async function settingsPage(t, path = 'account') {
   const page = await phone(t, 'more');
-  let admin = true, alarms = [];
+  const permissions = { admin: true, alarms: [] };
   const requests = [];
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     requests.push(path);
+    const { admin, alarms } = permissions;
     const json = {
       '/api/session': { authenticated: true, server_id: 'demo', build: { version: 'test' },
         user: { id: 1, name: '示例', role: admin ? 'admin' : 'member' },
@@ -353,7 +354,12 @@ test('设置搜索恢复原词和位置，旧链接展开对应组和页签，�
     // 其他接口不可用时仍要能查找、展开和返回。
     return json ? route.fulfill({ json }) : route.fulfill({ status: 503, json: { message: '暂不可用' } });
   });
-  await page.goto('http://localhost/?admin#/account/speaker-voice');
+  await page.goto('http://localhost/?admin#/' + path);
+  return { page, permissions, requests };
+}
+
+test('设置搜索恢复原词和位置，旧链接展开对应组和页签，降权后不能再查管理项', async (t) => {
+  const { page, permissions, requests } = await settingsPage(t, 'account/speaker-voice');
   const input = page.getByRole('searchbox');
   const results = page.locator('.st-results button');
   await page.locator('#set-speaker-voice.open #set-listen').waitFor();
@@ -382,7 +388,7 @@ test('设置搜索恢复原词和位置，旧链接展开对应组和页签，�
   assert.equal(await page.getByRole('tab', { name: '播放' }).getAttribute('aria-selected'), 'true');
   await input.fill('运行日志');
   await results.first().waitFor();
-  admin = false;
+  permissions.admin = false;
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.locator('#set-logs').waitFor({ state: 'detached' });
   await input.fill('运行日志');
@@ -392,7 +398,7 @@ test('设置搜索恢复原词和位置，旧链接展开对应组和页签，�
   await page.locator('#set-quality').waitFor();
   assert.equal(await page.locator('#set-alarms, #set-online-quality, #set-logs').count(), 0);
   assert.ok(!requests.some((p) => ['/api/storage', '/api/update', '/api/users', '/api/xiaomi', '/api/sources/subsonic'].includes(p)));
-  alarms = ['d1'];
+  permissions.alarms = ['d1'];
   await page.evaluate(() => dispatchEvent(new Event('online')));
   await page.locator('#set-alarms').waitFor();
   await page.locator('#set-alarms').click();
@@ -412,4 +418,25 @@ test('纯听搜索只打开个人面板，旧的管理链接不会请求家庭�
   await page.goBack();
   await page.locator('.st-results button').first().waitFor();
   assert.equal(await input.inputValue(), '弱网');
+});
+
+test('诊断操作直接打开音箱取歌地址和小米重新登录', async (t) => {
+  const { page } = await settingsPage(t);
+  const report = { fields: [], copy: 'sample', reason: 'r', evidence: 'e', advice: 'a' };
+  await page.route('**/api/xiaomi', (route) => route.fulfill({ json: { account: { linked: true, relink_required: true,
+    diagnosis: { ...report, code: 'X01', action: 'xiaomi', button: 'login' } } } }));
+  await page.route('**/api/library', (route) => route.fulfill({ json: {
+    sources: [{ source: 'kuwo', enabled: true, diagnosis: { ...report, code: 'A01', action: 'address', button: 'open' } }],
+    library: { tracks: 1, artists: 1 }, every_minutes: 60,
+  } }));
+  await page.goto('http://localhost/?diagnosis#/account/sources');
+  await page.locator('#set-sources .diag-link').click();
+  await page.locator('dialog.diag .btn-primary').click();
+  await page.locator('#set-address.open input').waitFor();
+  assert.equal(new URL(page.url()).hash, '#/account/address');
+  await page.locator('#set-xiaomi .diag-link').click();
+  await page.locator('dialog.diag .btn-primary').click();
+  await page.locator('#set-xiaomi.open .link-account').waitFor();
+  assert.equal(new URL(page.url()).hash, '#/account/xiaomi');
+  assert.equal(await page.getByRole('tab', { name: '小爱音箱' }).getAttribute('aria-selected'), 'true');
 });

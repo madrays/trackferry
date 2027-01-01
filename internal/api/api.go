@@ -1543,7 +1543,7 @@ func writeError(w http.ResponseWriter, code int, kind, msg string) {
 	case "not_linked":
 		writeProblem(w, code, kind, msg, diagnosis.Login("本次请求没有关联小米账号。"))
 	case "no_public_url":
-		writeProblem(w, code, kind, msg, diagnosis.New("A00", "音箱没有取歌地址，未发出播放指令。", "已配置的取歌地址为 0 个。", "在「取歌地址」选「填入本机局域网地址」，点「保存并试一下」。", "address", "去填取歌地址"))
+		writeProblem(w, code, kind, msg, diagnosis.New("A00", "音箱没有取歌地址，未发出播放指令。", "已配置的取歌地址为 0 个。", "在「设置 → 小爱音箱 → 音箱取歌地址」选「填入本机局域网地址」，点「保存并试一下」。", "address", "去填取歌地址"))
 	case "no_ffmpeg":
 		writeProblem(w, code, kind, msg, diagnosis.NoConverter())
 	default:
