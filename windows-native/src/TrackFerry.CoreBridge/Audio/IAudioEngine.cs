@@ -17,7 +17,7 @@ public interface IAudioEngine : IDisposable
     bool HasCompleteSource => false;
 
     /// <summary>
-    /// 当前是否处于 WASAPI 独占位完美输出状态。
+    /// 当前是否处于 WASAPI 独占输出状态。
     /// </summary>
     bool IsExclusiveModeActive { get; }
 
@@ -27,7 +27,7 @@ public interface IAudioEngine : IDisposable
     WasapiOutputMode OutputMode { get; }
 
     /// <summary>
-    /// 是否启用位完美自动采样率切换。
+    /// 是否启用自动采样率切换。
     /// </summary>
     bool AutoSampleRateSwitch { get; }
 

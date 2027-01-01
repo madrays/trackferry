@@ -1,4 +1,4 @@
-//! Windows WASAPI 共享模式与独占模式（位完美）输出后端。
+//! Windows WASAPI 共享模式与独占模式输出后端。
 //!
 //! 在 Windows 目标平台下通过 `windows` crate 直接调用：
 //! - `IMMDeviceEnumerator` 枚举音频端点设备
@@ -99,11 +99,24 @@ impl AudioBackend for WasapiBackend {
     }
 
     fn output_latency_ms(&self) -> u64 {
+        #[cfg(target_os = "windows")]
+        if let (Some(stream), Some(format)) = (&self.inner, self.active) {
+            let held = stream.partial.len() as u64 / u64::from(format.channels.max(1));
+            return self.latency_ms + (held * 1000).div_ceil(u64::from(format.sample_rate.max(1)));
+        }
         self.latency_ms
     }
 
     fn active_config(&self) -> Option<OutputStreamConfig> {
         self.active
+    }
+
+    fn drain(&mut self) -> AudioResult<()> {
+        #[cfg(target_os = "windows")]
+        if let Some(stream) = self.inner.as_mut() {
+            stream.drain()?;
+        }
+        Ok(())
     }
 
     fn flush(&mut self) -> AudioResult<()> {
@@ -167,6 +180,8 @@ mod win_impl {
         is_float_output: bool,
         bits_per_sample: u16,
         started: bool,
+        exclusive: bool,
+        pub(super) partial: Vec<f32>,
     }
 
     unsafe impl Send for WasapiStream {}
@@ -206,31 +221,75 @@ mod win_impl {
             self.ensure_started()?;
             let ch = self.channels.max(1) as usize;
             let total_frames = interleaved.len() / ch;
+            // 事件独占模式只能按整块写。留到下次写入补齐，可跨曲，不能在接缝补零。
+            if self.exclusive {
+                let mut pending = std::mem::take(&mut self.partial);
+                pending.extend_from_slice(interleaved);
+                let packet = self.buffer_frames as usize * ch;
+                let complete = pending.len() / packet * packet;
+                if complete > 0 {
+                    self.write_packets(&pending[..complete])?;
+                    pending.drain(..complete);
+                }
+                self.partial = pending;
+            } else {
+                self.write_packets(interleaved)?;
+            }
+            Ok(total_frames)
+        }
+
+        pub fn drain(&mut self) -> AudioResult<()> {
+            if !self.partial.is_empty() {
+                let mut pending = std::mem::take(&mut self.partial);
+                pending.resize(self.buffer_frames as usize * self.channels as usize, 0.0);
+                self.write_packets(&pending)?;
+            }
+            // 仅最终停播或换格式时等硬件消耗队尾，设备断开时有界退出。
+            for _ in 0..16 {
+                if !self.exclusive && unsafe { self.client.GetCurrentPadding().unwrap_or(0) } == 0 {
+                    break;
+                }
+                if unsafe { WaitForSingleObject(self.event_handle, 100) } != WAIT_OBJECT_0
+                    || self.exclusive
+                {
+                    break;
+                }
+            }
+            Ok(())
+        }
+
+        fn write_packets(&mut self, interleaved: &[f32]) -> AudioResult<usize> {
+            let ch = self.channels.max(1) as usize;
+            let total_frames = interleaved.len() / ch;
             let mut written = 0usize;
             let mut consecutive_timeouts = 0u32;
 
             while written < total_frames {
-                let wait = unsafe { WaitForSingleObject(self.event_handle, 200) };
-                if wait != WAIT_OBJECT_0 {
-                    consecutive_timeouts += 1;
-                    // W2：最多等待 2 秒（10 × 200ms），避免设备拔出/休眠导致音频线程永久死锁
-                    if consecutive_timeouts >= 10 {
-                        return Err(AudioError::OutputDevice(
-                            "WASAPI 缓冲事件等待超时（输出设备可能已断开或被抢占）".to_string(),
-                        ));
-                    }
-                    continue;
-                }
-                consecutive_timeouts = 0;
-
-                let padding = unsafe {
-                    self.client.GetCurrentPadding().map_err(|e| {
-                        AudioError::OutputDevice(format!("GetCurrentPadding 失败: {}", e))
-                    })?
+                let avail = if self.exclusive {
+                    self.buffer_frames as usize
+                } else {
+                    let padding = unsafe {
+                        self.client.GetCurrentPadding().map_err(|e| {
+                            AudioError::OutputDevice(format!("GetCurrentPadding 失败: {e}"))
+                        })?
+                    };
+                    self.buffer_frames.saturating_sub(padding) as usize
                 };
-                let avail = self.buffer_frames.saturating_sub(padding) as usize;
-                if avail == 0 {
-                    continue;
+                // 共享模式先填剩余空间，不能每个短包都多等一次事件。
+                if self.exclusive || avail == 0 {
+                    if unsafe { WaitForSingleObject(self.event_handle, 200) } != WAIT_OBJECT_0 {
+                        consecutive_timeouts += 1;
+                        if consecutive_timeouts >= 10 {
+                            return Err(AudioError::OutputDevice(
+                                "WASAPI 缓冲事件等待超时（输出设备可能已断开或被抢占）".to_string(),
+                            ));
+                        }
+                        continue;
+                    }
+                    consecutive_timeouts = 0;
+                    if avail == 0 {
+                        continue;
+                    }
                 }
                 let to_write = (total_frames - written).min(avail);
                 let data_ptr = unsafe {
@@ -271,6 +330,7 @@ mod win_impl {
                 let _ = self.client.Stop();
                 let _ = self.client.Reset();
             }
+            self.partial.clear();
             self.started = false;
             Ok(())
         }
@@ -487,6 +547,8 @@ mod win_impl {
                     is_float_output: is_float,
                     bits_per_sample,
                     started: true,
+                    exclusive: requested.share_mode == OutputShareMode::Exclusive,
+                    partial: Vec::new(),
                 },
                 negotiated,
                 latency_ms,

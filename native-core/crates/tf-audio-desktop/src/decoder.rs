@@ -19,6 +19,7 @@ use symphonia::core::units::Time;
 
 use crate::error::{AudioError, AudioResult};
 use crate::range_source::{HttpRangeSource, ReadGeneration};
+use crate::tags::{movie_header, ReplayGain, Tags};
 
 /// 音频流格式元信息。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,20 @@ pub struct AudioFormatInfo {
 pub trait PcmSource: Send {
     /// 获取音频格式元信息。
     fn format_info(&self) -> &AudioFormatInfo;
+
+    fn remaining_frames(&self) -> Option<u64> {
+        let info = self.format_info();
+        (info.duration_ms > 0).then(|| {
+            info.duration_ms
+                .saturating_sub(self.position_ms())
+                .saturating_mul(info.sample_rate.into())
+                / 1000
+        })
+    }
+
+    fn replay_gain(&self) -> ReplayGain {
+        ReplayGain::default()
+    }
 
     fn is_seekable(&self) -> bool {
         true
@@ -52,13 +67,17 @@ pub trait PcmSource: Send {
 
 /// 基于 `symphonia` 的真实音频文件/内存流解码器（FLAC / WAV / MP3 / AAC / ALAC）。
 pub struct SymphoniaDecoder {
-    format: Box<dyn FormatReader>,
+    format: Option<Box<dyn FormatReader>>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
+    seekable: bool,
     info: AudioFormatInfo,
     pending: Vec<f32>,
     pending_offset: usize,
     decoded_frames: u64,
+    total_frames: Option<u64>,
+    gain: ReplayGain,
+    interval: Option<(u64, u64)>,
 }
 
 impl SymphoniaDecoder {
@@ -98,17 +117,27 @@ impl SymphoniaDecoder {
         Self::from_mss(mss, hint)
     }
 
-    fn from_mss(mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
-        let probed = symphonia::default::get_probe()
+    fn from_mss(mut mss: MediaSourceStream, hint: Hint) -> AudioResult<Self> {
+        let seekable = mss.is_seekable();
+        let movie = movie_header(&mut mss);
+        let mut probed = symphonia::default::get_probe()
             .format(
                 &hint,
                 mss,
-                &FormatOptions::default(),
+                &FormatOptions {
+                    enable_gapless: true,
+                    ..Default::default()
+                },
                 &MetadataOptions::default(),
             )
             .map_err(|e| AudioError::Decode(format!("音频格式探测失败: {}", e)))?;
 
-        let format = probed.format;
+        let mut tags = Tags::default();
+        if let Some(meta) = probed.metadata.get() {
+            tags.read(meta.current());
+        }
+        let mut format = probed.format;
+        tags.read(format.metadata().current());
         let track = format
             .tracks()
             .iter()
@@ -120,8 +149,23 @@ impl SymphoniaDecoder {
         let sample_rate = params.sample_rate.unwrap_or(44_100);
         let channels = params.channels.map(|c| c.count() as u16).unwrap_or(2);
         let bit_depth = params.bits_per_sample.unwrap_or(16) as u16;
-        let duration_ms = match (params.n_frames, params.sample_rate) {
-            (Some(frames), Some(sr)) if sr > 0 => (frames * 1000) / sr as u64,
+        let interval = if params.codec == symphonia::core::codecs::CODEC_TYPE_AAC
+            && params
+                .time_base
+                .is_some_and(|t| t.numer == 1 && t.denom == sample_rate)
+        {
+            tags.aac_interval(
+                &movie,
+                track_id as usize,
+                sample_rate,
+                params.n_frames.unwrap_or(0),
+            )
+        } else {
+            None
+        };
+        let frames = interval.map(|(start, end)| end - start).or(params.n_frames);
+        let duration_ms = match (frames, params.sample_rate) {
+            (Some(frames), Some(sr)) if sr > 0 => frames.saturating_mul(1000) / sr as u64,
             _ => 0,
         };
         let codec_name = format!("{:?}", params.codec);
@@ -131,9 +175,10 @@ impl SymphoniaDecoder {
             .map_err(|e| AudioError::Decode(format!("解码器初始化失败: {}", e)))?;
 
         Ok(Self {
-            format,
+            format: Some(format),
             decoder,
             track_id,
+            seekable,
             info: AudioFormatInfo {
                 sample_rate,
                 channels,
@@ -144,12 +189,34 @@ impl SymphoniaDecoder {
             pending: Vec::new(),
             pending_offset: 0,
             decoded_frames: 0,
+            total_frames: frames,
+            gain: tags.gain,
+            interval,
         })
+    }
+
+    fn format(&mut self) -> AudioResult<&mut Box<dyn FormatReader>> {
+        self.format
+            .as_mut()
+            .ok_or_else(|| AudioError::Decode("音源重新打开失败".into()))
+    }
+
+    /// 在准备线程验证首包并保留解码结果，音频线程不在接缝处探测文件。
+    pub(crate) fn prime(&mut self) -> AudioResult<()> {
+        for _ in 0..32 {
+            if !self.decode_next_packet()? {
+                break;
+            }
+            if !self.pending.is_empty() {
+                return Ok(());
+            }
+        }
+        Err(AudioError::Decode("没有可播放的音频帧".into()))
     }
 
     fn decode_next_packet(&mut self) -> AudioResult<bool> {
         loop {
-            let packet = match self.format.next_packet() {
+            let packet = match self.format()?.next_packet() {
                 Ok(p) => p,
                 Err(SymphoniaError::IoError(ref e))
                     if e.kind() == std::io::ErrorKind::UnexpectedEof =>
@@ -177,7 +244,16 @@ impl SymphoniaDecoder {
             let mut sample_buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
             sample_buf.copy_interleaved_ref(decoded);
             self.pending.clear();
-            self.pending.extend_from_slice(sample_buf.samples());
+            let mut samples = sample_buf.samples();
+            if let Some((start, end)) = self.interval {
+                let channels = spec.channels.count();
+                let offset = |ts: u64| {
+                    (ts.saturating_sub(packet.ts()) as usize).min(samples.len() / channels)
+                        * channels
+                };
+                samples = &samples[offset(start)..offset(end)];
+            }
+            self.pending.extend_from_slice(samples);
             self.pending_offset = 0;
             return Ok(true);
         }
@@ -185,6 +261,17 @@ impl SymphoniaDecoder {
 }
 
 impl PcmSource for SymphoniaDecoder {
+    fn remaining_frames(&self) -> Option<u64> {
+        self.total_frames
+            .map(|n| n.saturating_sub(self.decoded_frames))
+    }
+    fn is_seekable(&self) -> bool {
+        self.seekable
+    }
+
+    fn replay_gain(&self) -> ReplayGain {
+        self.gain
+    }
     fn format_info(&self) -> &AudioFormatInfo {
         &self.info
     }
@@ -214,25 +301,47 @@ impl PcmSource for SymphoniaDecoder {
     }
 
     fn seek_ms(&mut self, position_ms: u64) -> AudioResult<u64> {
+        // 0.5 的 FLAC 解析器精确落到第一帧时会留下上一轮的末帧序号，误吞后续包。
+        // 复用文件或 Range 缓存，从文件头重建解析器，避免单曲回卷时漏帧。
+        if position_ms == 0
+            && self.decoder.codec_params().codec == symphonia::core::codecs::CODEC_TYPE_FLAC
+            && self.seekable
+            && self.format.is_some()
+        {
+            use std::io::Seek;
+            let mut stream = self.format.take().unwrap().into_inner();
+            stream.rewind()?;
+            *self = Self::from_mss(stream, Hint::new())?;
+            return Ok(0);
+        }
         let secs = position_ms / 1000;
         let frac = (position_ms % 1000) as f64 / 1000.0;
+        let target = if let Some((head, _)) = self.interval.filter(|_| position_ms != 0) {
+            SeekTo::TimeStamp {
+                ts: head.saturating_add(
+                    position_ms.saturating_mul(self.info.sample_rate.into()) / 1000,
+                ),
+                track_id: self.track_id,
+            }
+        } else {
+            SeekTo::Time {
+                time: Time::new(secs, frac),
+                track_id: Some(self.track_id),
+            }
+        };
         let seeked = self
-            .format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::Time {
-                    time: Time::new(secs, frac),
-                    track_id: Some(self.track_id),
-                },
-            )
+            .format()?
+            .seek(SeekMode::Accurate, target)
             .map_err(|e| AudioError::Decode(format!("Seek 失败: {}", e)))?;
 
         self.decoder.reset();
         self.pending.clear();
         self.pending_offset = 0;
-        self.decoded_frames = seeked.actual_ts;
+        self.decoded_frames = seeked
+            .actual_ts
+            .saturating_sub(self.interval.map_or(0, |v| v.0));
         let actual_ms = if self.info.sample_rate > 0 {
-            (seeked.actual_ts * 1000) / self.info.sample_rate as u64
+            (self.decoded_frames * 1000) / self.info.sample_rate as u64
         } else {
             position_ms
         };
