@@ -2,7 +2,8 @@
 //! The callback owns neither a URL nor credentials, and reads the same cache as Symphonia.
 use crate::decoder::{AudioFormatInfo, PcmSource, SymphoniaDecoder};
 use crate::error::{AudioError, AudioResult};
-use std::ffi::{c_char, c_void};
+use crate::tags::{ReplayGain, Tags};
+use std::ffi::{c_char, c_void, CStr};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -11,7 +12,9 @@ use symphonia::core::io::{MediaSource, MediaSourceStream, SeekBuffered};
 use symphonia::core::probe::Hint;
 
 type ReadAt = unsafe extern "C" fn(*mut MediaSourceStream, i64, *mut u8, i32) -> i32;
+type Tag = unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_char;
 struct Api {
+    tag: Option<Tag>,
     open: unsafe extern "C" fn(ReadAt, *mut MediaSourceStream, i64, i32, *mut i64) -> *mut c_void,
     read: unsafe extern "C" fn(*mut c_void, *mut f32, i32) -> i32,
     seek: unsafe extern "C" fn(*mut c_void, i64) -> i32,
@@ -53,11 +56,13 @@ unsafe fn load() -> Option<Api> {
     let read = symbol(c"tf_read".as_ptr());
     let seek = symbol(c"tf_seek".as_ptr());
     let close = symbol(c"tf_close".as_ptr());
+    let tag = symbol(c"tf_tag".as_ptr());
     if open.is_null() || read.is_null() || seek.is_null() || close.is_null() {
         return None;
     }
     // Signatures and the info layout are shared with native-core/decode/decode.h.
     Some(Api {
+        tag: (!tag.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Tag>(tag) }),
         open: std::mem::transmute(open),
         read: std::mem::transmute(read),
         seek: std::mem::transmute(seek),
@@ -147,6 +152,7 @@ struct LocalDecoder {
     handle: *mut c_void,
     stream: Box<MediaSourceStream>,
     info: AudioFormatInfo,
+    gain: ReplayGain,
     frames: u64,
     position: u64,
 }
@@ -167,10 +173,26 @@ impl LocalDecoder {
         let mut stream = Box::new(stream);
         let size = stream.byte_len().map_or(-1, |n| n as i64);
         let mut meta = [0i64; 4];
-        let handle = unsafe { (api.open)(read_at, &mut *stream, size, 0, meta.as_mut_ptr()) };
+        // An older module has no tf_tag and takes a boolean PCM16 parameter.
+        // Only a local file or a verified Range source can afford the APEv2 footer.
+        let flags = if api.tag.is_some() && stream.is_seekable() && size > 0 {
+            2
+        } else {
+            0
+        };
+        let handle = unsafe { (api.open)(read_at, &mut *stream, size, flags, meta.as_mut_ptr()) };
         if handle.is_null() {
             return Err(failure(meta[0]));
         }
+        let gain = Tags::from_fields(|key| {
+            let value = unsafe { (api.tag?)(handle, key.as_ptr()) };
+            if value.is_null() {
+                return None;
+            }
+            // Copy before any further operation on the decoder invalidates the dictionary.
+            let text = unsafe { CStr::from_ptr(value) }.to_str().ok()?;
+            (text.len() <= 128).then(|| text.to_owned())
+        });
         let [rate, channels, frames, bits] = meta;
         let info = AudioFormatInfo {
             sample_rate: rate as u32,
@@ -188,6 +210,7 @@ impl LocalDecoder {
             handle,
             stream,
             info,
+            gain,
             frames: frames as u64,
             position: 0,
         })
@@ -201,6 +224,9 @@ impl Drop for LocalDecoder {
 }
 
 impl PcmSource for LocalDecoder {
+    fn replay_gain(&self) -> ReplayGain {
+        self.gain
+    }
     fn format_info(&self) -> &AudioFormatInfo {
         &self.info
     }
@@ -246,6 +272,40 @@ mod tests {
         }
         assert_eq!(kind(b"MAC "), Some("APE"));
         assert_eq!(kind(b"OggS........OpusHead"), Some("Opus"));
+    }
+
+    #[test]
+    fn apev2_gain_survives_preparation_and_buffering() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let dir = Path::new(&dir);
+        for ext in ["ape", "wv"] {
+            let source = file(&dir.join(format!("gain.{ext}")), true).unwrap();
+            let gain = source.replay_gain();
+            assert_eq!(gain.track, Some(4.5), "{ext}");
+            assert_eq!(gain.album, Some(-3.25));
+            assert_eq!(gain.track_peak, Some(0.875));
+            assert_eq!(gain.album_peak, Some(0.95));
+            let mut buffered =
+                crate::pcm_buffer::BufferedPcm::start(source, true, Default::default()).unwrap();
+            assert_eq!(buffered.replay_gain().album, gain.album);
+            let mut frames = 0;
+            let mut data = Vec::new();
+            for _ in 0..3000 {
+                match buffered.read_frames(&mut data, 1024) {
+                    Ok(0) => break,
+                    Ok(n) => frames += n,
+                    Err(AudioError::Buffering) => {
+                        std::thread::sleep(std::time::Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("{ext}: {e}"),
+                }
+            }
+            assert_eq!(frames, 176400);
+            let plain = file(&dir.join(format!("tone.{ext}")), false).unwrap();
+            assert!(plain.replay_gain().track.is_none());
+        }
     }
 
     #[test]

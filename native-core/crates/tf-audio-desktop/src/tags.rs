@@ -36,6 +36,28 @@ pub(crate) struct Tags {
 }
 
 impl Tags {
+    /// Demuxers that expose a flat tag dictionary use the same parsing and
+    /// bounds checks as Symphonia. No additional file reads or loudness analysis.
+    pub(crate) fn from_fields(
+        mut get: impl FnMut(&std::ffi::CStr) -> Option<String>,
+    ) -> ReplayGain {
+        use symphonia::core::meta::{MetadataBuilder, Tag, Value};
+        let mut metadata = MetadataBuilder::new();
+        for key in [
+            c"REPLAYGAIN_TRACK_GAIN",
+            c"REPLAYGAIN_ALBUM_GAIN",
+            c"REPLAYGAIN_TRACK_PEAK",
+            c"REPLAYGAIN_ALBUM_PEAK",
+        ] {
+            if let Some(value) = get(key) {
+                metadata.add_tag(Tag::new(None, key.to_str().unwrap(), Value::String(value)));
+            }
+        }
+        let mut tags = Self::default();
+        tags.read(Some(&metadata.metadata()));
+        tags.gain
+    }
+
     pub fn read(&mut self, meta: Option<&MetadataRevision>) {
         for tag in meta.into_iter().flat_map(|m| m.tags()) {
             let key = tag

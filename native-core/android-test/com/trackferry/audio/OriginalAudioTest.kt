@@ -30,7 +30,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class OriginalAudioTest {
-    private class Audio : ForwardingTrackOutput(DiscardingTrackOutput()), ExtractorOutput {
+    private class Audio(val capture: java.io.ByteArrayOutputStream? = null) : ForwardingTrackOutput(DiscardingTrackOutput()), ExtractorOutput {
         lateinit var format: Format
         lateinit var map: SeekMap
         var position = -1L
@@ -39,6 +39,10 @@ class OriginalAudioTest {
         override fun endTracks() = Unit
         override fun seekMap(seekMap: SeekMap) { map = seekMap }
         override fun format(format: Format) { this.format = format }
+        override fun sampleData(data: androidx.media3.common.util.ParsableByteArray, length: Int) {
+            capture?.write(data.data, data.position, length)
+            super.sampleData(data, length)
+        }
         override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
             position = timeUs
             bytes += size
@@ -100,6 +104,48 @@ class OriginalAudioTest {
                 source.close()
                 extractor.release()
             }
+        }
+    }
+
+    @Test fun adjacentApeAndWavPackKeepAllPcmAtTheSeam() {
+        val folder = System.getProperty("trackferry.test.samples")?.let(::File)
+        if (folder == null) {
+            assertEquals("opus", LocalFormats.originals)
+            return
+        }
+        val wave = folder.resolve("tone.wav").readBytes()
+        val chunks = java.nio.ByteBuffer.wrap(wave).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        var header = 12
+        while (chunks.getInt(header) != 0x61746164) { // RIFF data
+            val length = chunks.getInt(header + 4)
+            header += 8 + length + (length and 1)
+        }
+        val start = header + 8
+        val reference = wave.copyOfRange(start, start + 21804 * 4)
+        for (formats in listOf(listOf("ape", "wv"), listOf("wv", "ape"))) {
+            val pcm = java.io.ByteArrayOutputStream()
+            for ((index, ext) in formats.withIndex()) {
+                val file = folder.resolve("$index.$ext")
+                val source = LocalFormats.wrap(ByteArrayDataSource(file.readBytes()))
+                val extractor = MusicExtractors().createExtractors().first()
+                try {
+                    val input = DefaultExtractorInput(source, 0, source.open(DataSpec(Uri.fromFile(file))))
+                    assertTrue(extractor.sniff(input))
+                    input.resetPeekPosition()
+                    val sink = Audio(pcm)
+                    extractor.init(sink)
+                    extractor.seek(0, 0)
+                    while (extractor.read(input, PositionHolder()) != Extractor.RESULT_END_OF_INPUT) Unit
+                    assertEquals(C.ENCODING_PCM_16BIT, sink.format.pcmEncoding)
+                    assertEquals(44100, sink.format.sampleRate)
+                    assertEquals(2, sink.format.channelCount)
+                    assertEquals(if (index == 0) 12137L else 9667L, sink.bytes / 4)
+                } finally {
+                    extractor.release()
+                    source.close()
+                }
+            }
+            assertArrayEquals(reference, pcm.toByteArray())
         }
     }
 

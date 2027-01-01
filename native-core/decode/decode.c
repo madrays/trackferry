@@ -9,7 +9,7 @@ struct Audio {
     ReadAt read_at;
     void *source;
     int64_t size, offset;
-    int io_error, pcm16;
+    int io_error, pcm16, read_tags;
     AVIOContext *io;
     AVFormatContext *format;
     AVCodecContext *codec;
@@ -36,8 +36,9 @@ static int read_packet(void *opaque, uint8_t *buf, int size) {
     }
     if (a->offset < sizeof(a->header) && n > 0)
         memcpy(a->header + a->offset, buf, FFMIN(n, sizeof(a->header) - a->offset));
-    // APE stores its seek table up front. Do not fetch a tail tag just to open a stream.
-    if (a->offset == 0 && n >= 4 && !memcmp(buf, "MAC ", 4)) a->io->seekable = 0;
+    // APE has an index up front. Only seek to optional tail metadata on request.
+    if (!a->read_tags && a->offset == 0 && n >= 4 && !memcmp(buf, "MAC ", 4))
+        a->io->seekable = 0;
     a->offset += n;
     return n ? n : AVERROR_EOF;
 }
@@ -179,10 +180,11 @@ static int start(Audio *a) {
     return 0;
 }
 
-Audio *tf_open(ReadAt read_at, void *source, int64_t length, int pcm16, int64_t info[4]) {
+Audio *tf_open(ReadAt read_at, void *source, int64_t length, int flags, int64_t info[4]) {
     Audio *a = av_mallocz(sizeof(*a));
     if (!a) return NULL;
-    *a = (Audio){ .read_at = read_at, .source = source, .size = length, .pcm16 = pcm16 };
+    *a = (Audio){ .read_at = read_at, .source = source, .size = length,
+                  .pcm16 = flags & TF_PCM16, .read_tags = flags & TF_READ_TAGS };
     if (start(a) < 0) {
         info[0] = a->io_error ? TF_IO : TF_BAD_AUDIO;
         tf_close(a);
@@ -193,6 +195,13 @@ Audio *tf_open(ReadAt read_at, void *source, int64_t length, int pcm16, int64_t 
     info[2] = a->frames;
     info[3] = a->codec->bits_per_raw_sample ?: a->codec->bits_per_coded_sample;
     return a;
+}
+
+const char *tf_tag(Audio *a, const char *name) {
+    if (!a || !a->codec || !name) return NULL;
+    const AVDictionaryEntry *entry = av_dict_get(a->stream->metadata, name, NULL, 0);
+    if (!entry) entry = av_dict_get(a->format->metadata, name, NULL, 0);
+    return entry ? entry->value : NULL;
 }
 
 int tf_read(Audio *a, void *out, int frames) {

@@ -1336,6 +1336,73 @@ mod tests {
         }
     }
 
+    fn render_extended_pair(
+        left: &std::path::Path,
+        right: &std::path::Path,
+        fade: u32,
+        mode: ReplayGainMode,
+    ) -> Vec<f32> {
+        let output = Arc::new(Mutex::new(vec![]));
+        let (tx, rx) = mpsc::channel();
+        let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+            output: output.clone(),
+            config: None,
+            start: Some(rx),
+            fail_at: None,
+            packet_frames: None,
+        }));
+        engine.set_volume(1.0).unwrap();
+        engine.set_replay_gain_mode(mode).unwrap();
+        engine.set_crossfade_ms(fade).unwrap();
+        let first = crate::extended::file(left, false).unwrap();
+        engine.stage(first, None).unwrap();
+        engine.pause_sync().unwrap();
+        assert_eq!(engine.read_frame_sequence(), 0);
+        assert!(!engine.read_clock().2);
+        engine.resume_sync().unwrap();
+        let next = crate::extended::file(right, true).unwrap();
+        assert!(engine.queue_next(1, next));
+        tx.send(()).unwrap();
+        for _ in 0..500 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(engine.transitioned(1, true));
+        assert!(engine.snapshot().last_error.is_none());
+        drop(engine);
+        Arc::try_unwrap(output).unwrap().into_inner().unwrap()
+    }
+
+    #[test]
+    fn preloaded_apev2_gain_replaces_the_previous_track_gain() {
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        let dir = std::path::Path::new(&dir);
+        let mut original = SymphoniaDecoder::open_file(dir.join("tone.wav")).unwrap();
+        let mut reference = Vec::new();
+        assert_eq!(
+            original.read_frames(&mut reference, 176400).unwrap(),
+            176400
+        );
+        for (ext, mode, expected_gain) in [
+            ("ape", ReplayGainMode::Track, 0.98 / 0.875),
+            ("wv", ReplayGainMode::Album, 10f32.powf(-3.25 / 20.0)),
+        ] {
+            let output =
+                render_extended_pair(&dir.join("0.wv"), &dir.join(format!("gain.{ext}")), 0, mode);
+            let (first, second) = output.split_at(12137 * 2);
+            assert_eq!(&first[2048..], &reference[2048..first.len()]);
+            assert_eq!(second.len(), reference.len());
+            assert!(second
+                .iter()
+                .zip(&reference)
+                .all(|(sample, source)| (sample - source * expected_gain).abs() < 0.000001));
+        }
+    }
+
     #[test]
     fn adjacent_extended_files_reproduce_continuous_source_on_one_output() {
         let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
@@ -1345,38 +1412,36 @@ mod tests {
         let mut original = SymphoniaDecoder::open_file(dir.join("tone.wav")).unwrap();
         let mut reference = Vec::new();
         assert_eq!(original.read_frames(&mut reference, 21804).unwrap(), 21804);
-        for (left, right) in [("ape", "wv"), ("wv", "ape")] {
-            let output = Arc::new(Mutex::new(vec![]));
-            let (tx, rx) = mpsc::channel();
-            let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
-                output: output.clone(),
-                config: None,
-                start: Some(rx),
-                fail_at: None,
-                packet_frames: None,
-            }));
-            engine.set_volume(1.0).unwrap();
-            engine.set_replay_gain_mode(ReplayGainMode::Off).unwrap();
-            engine
-                .play_file_sync(dir.join(format!("0.{left}")), None, None, None)
-                .unwrap();
-            let next = crate::extended::file(&dir.join(format!("1.{right}")), true).unwrap();
-            assert!(engine.queue_next(1, next));
-            tx.send(()).unwrap();
-            for _ in 0..500 {
-                if !engine.read_clock().2 {
-                    break;
+        for fade in [0, 50] {
+            for (left, right) in [("ape", "wv"), ("wv", "ape")] {
+                let output = render_extended_pair(
+                    &dir.join(format!("0.{left}")),
+                    &dir.join(format!("1.{right}")),
+                    fade,
+                    ReplayGainMode::Off,
+                );
+                let overlap = (44100 * fade / 1000) as usize;
+                let seam = 12137 - overlap;
+                assert_eq!(output.len(), reference.len() - overlap * 2);
+                // The first 20 ms are intentionally ramped in. Verify every later sample
+                // against the original continuous WAV, including both sides of the mix.
+                for i in 2048..output.len() {
+                    let frame = i / 2;
+                    let expected = if frame < seam {
+                        reference[i]
+                    } else if frame < 12137 {
+                        let t = (frame - seam + 1) as f32 / overlap as f32;
+                        reference[i] * (1.0 - t) + reference[i + overlap * 2] * t
+                    } else {
+                        reference[i + overlap * 2]
+                    };
+                    assert_eq!(
+                        output[i].to_bits(),
+                        expected.to_bits(),
+                        "{left} to {right}, {fade} ms, sample {i}"
+                    );
                 }
-                thread::sleep(Duration::from_millis(2));
             }
-            assert!(engine.transitioned(1, true));
-            drop(engine);
-            let output = output.lock().unwrap();
-            assert_eq!(output.len(), reference.len());
-            assert!(output[2048..]
-                .iter()
-                .zip(&reference[2048..])
-                .all(|(a, b)| a.to_bits() == b.to_bits()));
         }
     }
 
