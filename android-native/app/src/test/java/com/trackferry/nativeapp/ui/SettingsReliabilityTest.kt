@@ -347,6 +347,24 @@ class SettingsReliabilityTest {
     }
 
     @Test
+    fun nonMusicPresetRestoresDoNotConsumeCustomSlotsOrBreakOlderServers() {
+        val data = JSONObject("""{"builtin":["故事","睡前"],"off":["故事","睡前"],"custom":["小鹿"],"max":200}""")
+        val saved = requireNotNull(nonMusicSettings(data))
+        assertEquals(1, saved.activeCount)
+        val added = saved.adding(listOf("故事", "故事", "Peppa", "PEPPA"))
+        assertEquals(listOf("小鹿", "Peppa"), added.custom)
+        assertEquals(listOf("睡前"), added.off)
+        assertEquals(3, added.activeCount)
+        assertEquals("睡前", added.request().getJSONArray("off").getString(0))
+        assertEquals(0, added.copy(off = emptyList()).request().getJSONArray("off").length())
+        data.remove("off")
+        val legacy = requireNotNull(nonMusicSettings(data)).adding(listOf("故事", "米小圈"))
+        assertFalse(legacy.request().has("off"))
+        assertEquals(listOf("小鹿", "米小圈"), legacy.custom)
+        assertNull(nonMusicSettings(JSONObject("""{"off":[]}""")))
+    }
+
+    @Test
     fun nonMusicWordsRequireAnExplicitArray() {
         assertNull(customNonMusicWords(JSONObject()))
         assertNull(customNonMusicWords(JSONObject("""{"custom":{}}""")))

@@ -105,6 +105,31 @@ class SpecParityTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun nonMusicTagsShareTheSameHeightAndAlignTheirText() {
+        val words = listOf("故事", "睡前", "海浪声", "小鹿")
+        var selected = ""
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                Column {
+                    com.trackferry.nativeapp.ui.NonMusicChips(words.take(3), listOf("故事"), true) { selected = it }
+                    com.trackferry.nativeapp.ui.NonMusicChips(words.takeLast(1), emptyList(), true) { selected = it }
+                }
+            }
+        }
+        val first = rule.onNodeWithTag("non-music.故事").fetchSemanticsNode().boundsInRoot
+        for (word in words) {
+            val button = rule.onNodeWithTag("non-music.$word").assertHasClickAction()
+            val bounds = button.fetchSemanticsNode().boundsInRoot
+            val text = rule.onNodeWithText(word, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.height == first.height && abs(text.center.y - bounds.center.y) <= 1f)
+            if (word == words.last()) assertTrue(bounds.left == first.left)
+            button.performClick()
+            rule.runOnIdle { assertTrue(selected == word) }
+        }
+    }
+
     private val spec: JSONObject by lazy {
         val candidates = listOf(
             File("../../design/parity/spec.json"),

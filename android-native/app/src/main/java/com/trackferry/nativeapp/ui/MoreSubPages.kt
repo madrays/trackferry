@@ -1203,10 +1203,10 @@ fun SaySubPage(
     var guideVerbs by remember { mutableStateOf(listOf("播放", "放一首", "我想听", "来一首", "帮我放", "唱一首")) }
     var guidePolite by remember { mutableStateOf(listOf("小爱同学", "请", "帮我", "麻烦")) }
     var guideTails by remember { mutableStateOf(listOf("吧", "呗", "好吗", "好不好", "可以吗", "啊", "呀")) }
-    var guideExamples by remember { mutableStateOf<List<SayExampleItem>>(emptyList()) }
+    var guideExamples by remember(app, sayIsLive) { mutableStateOf<List<SayExampleItem>>(emptyList()) }
     var guideControls by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    var guideNotMusic by remember { mutableStateOf(sayShelves.flatMap { it.words }) }
-    var guideCustom by remember { mutableStateOf<List<String>>(emptyList()) }
+    var guideNotMusic by remember(app, sayIsLive) { mutableStateOf(if (sayIsLive) emptyList() else sayShelves.flatMap { it.words }) }
+    var guideCustom by remember(app, sayIsLive) { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(app, sayIsLive) {
         if (!sayIsLive || app == null) return@LaunchedEffect
@@ -1221,8 +1221,7 @@ fun SaySubPage(
             if (p.isNotEmpty()) guidePolite = p
             val tl = strList("tails")
             if (tl.isNotEmpty()) guideTails = tl
-            val nm = strList("not_music")
-            if (nm.isNotEmpty()) guideNotMusic = nm
+            guideNotMusic = strList("not_music")
             guideCustom = strList("custom_not_music")
             root.optJSONObject("controls")?.let { ctlObj ->
                 val map = linkedMapOf<String, List<String>>()
@@ -1379,7 +1378,9 @@ fun SaySubPage(
                 remoteVerdict = sayVerdict(obj)
             }
     }
-    val talkVerdict = remoteVerdict ?: remember(talkInput, sayIsLive) { evaluateSayVerdict(if (sayIsLive) "" else talkInput) }
+    val talkVerdict = remoteVerdict ?: remember(talkInput, sayIsLive, guideNotMusic, guideCustom) {
+        evaluateSayVerdict(if (sayIsLive) "" else talkInput, guideNotMusic + guideCustom)
+    }
     // 没连服务器时用的，内容同服务端 internal/intent/guide.go
     val defaultExamples = remember {
         listOf(
@@ -1421,10 +1422,6 @@ fun SaySubPage(
             SayExampleItem("周杰伦的晴天", "没有点歌的开头", "no", isNo = true),
             SayExampleItem("晴天怎么唱", "这是在问问题", "no", isNo = true),
             SayExampleItem("这首歌叫什么", "这是在问问题", "no", isNo = true),
-            SayExampleItem("播放新闻", "新闻归小爱", "no", isNo = true),
-            SayExampleItem("播放郭德纲的相声", "相声归小爱", "no", isNo = true),
-            SayExampleItem("我想听故事", "故事归小爱", "no", isNo = true),
-            SayExampleItem("放一下雨声", "白噪音归小爱", "no", isNo = true),
             SayExampleItem("今天天气怎么样", "闲聊归小爱", "no", isNo = true),
             SayExampleItem("打开客厅的灯", "家电归小爱", "no", isNo = true),
         )
@@ -1432,14 +1429,14 @@ fun SaySubPage(
     val talkExamples = if (guideExamples.isNotEmpty()) guideExamples else defaultExamples
 
     // Over 状态
-    val cutScenarios = remember {
-        listOf(
+    val cutScenarios = remember(guideNotMusic) {
+        listOfNotNull(
             SayCutScenario("chat", "今天天气怎么样", "小爱回答", "same", "从断开的地方接着放"),
             SayCutScenario("fav", "收藏这首歌", "报一声结果", "same", "压住小爱的回答，报完结果歌接着放"),
             SayCutScenario("ver", "换个版本", "找另一位歌手", "next", "同一首歌，换人唱。也可以说“放某某的”"),
             SayCutScenario("song", "再点一首", "去找新歌", "next", "换成新的这首"),
             SayCutScenario("stop", "停止", "小爱停下", "stop", "安静下来，连播也结束。只想停一会儿就说“暂停”，用“继续播放”回来"),
-            SayCutScenario("news", "播放新闻", "让给小爱", "out", "音箱归小爱"),
+            guideNotMusic.firstOrNull()?.let { SayCutScenario("pass", "播放$it", "让给小爱", "out", "音箱归小爱") },
         )
     }
     var selectedCutKey by remember { mutableStateOf("chat") }
@@ -2202,6 +2199,9 @@ fun SaySubPage(
                     SourceBadgeIcon("xiaomi", size = DesignTokens.Layout.nowBarCoverSizeDp - DesignTokens.Layout.dockCapsulePaddingDp, cornerRadius = DesignTokens.Layout.trackCoverRadiusDp)
                     Text("这些还是小爱来", color = palette.inkBright, fontSize = DesignTokens.TypeSize.titleHero, fontWeight = FontWeight.SemiBold)
                 }
+                if (keptShelves.isEmpty() && guideCustom.isEmpty()) {
+                    Text("当前没有生效的放行词。", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                }
                 val keptRows = keptShelves.chunked(2)
                 Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.dockBottomMarginDp)) {
                     keptRows.forEach { rowItems ->
@@ -2493,18 +2493,15 @@ private fun OverWaveCanvas(
     }
 }
 
-private fun evaluateSayVerdict(input: String): Pair<Boolean, String> {
+private fun evaluateSayVerdict(input: String, words: List<String> = sayShelves.flatMap { it.words }): Pair<Boolean, String> {
     val raw = input.trim()
     if (raw.isEmpty()) return false to "算不算点歌，当场告诉你"
     val q = raw
         .removePrefix("小爱同学")
         .trimStart('，', ',', ' ')
         .trimEnd('吧', '呀', '啊', '呢', '。', '！', '？')
+    val match = words.firstOrNull { q.contains(it, ignoreCase = true) }
     return when {
-        listOf("天气", "闹钟", "新闻", "故事", "相声", "雨声", "古诗", "电影").any { q.contains(it) } -> {
-            val word = listOf("天气", "闹钟", "新闻", "故事", "相声", "雨声", "古诗", "电影").first { q.contains(it) }
-            false to "不是点歌：有“$word”，交给小爱"
-        }
         q == "暂停" || q == "暂停播放" -> false to "播放控制：暂停，小爱自己做"
         q == "继续" || q == "继续播放" -> false to "播放控制：继续，小爱自己做"
         q in listOf("停止", "停止播放", "别放了", "关机", "闭嘴", "安静", "别唱了", "不听了", "晚安") -> false to "播放控制：停止，小爱自己做"
@@ -2519,6 +2516,8 @@ private fun evaluateSayVerdict(input: String): Pair<Boolean, String> {
             val singer = q.removePrefix("放").removeSuffix("的")
             true to "接着上一首：换成${singer}唱的；没点过歌就放${singer}的任意一首"
         }
+        q.contains("文件夹") || q.contains("专辑") -> true to "从曲库找对应列表"
+        match != null -> false to "含有「$match」，交给小爱"
         q.contains("随便") -> true to "点歌：随机一首"
         q.endsWith("的歌") && q.length > 4 -> {
             val singer = q.replace(Regex("^(播放|放一首|我想听|来一首|帮我放|唱一首|放)"), "").removeSuffix("的歌")
@@ -3562,7 +3561,7 @@ private class SettingsExtraUiState(val session: com.trackferry.nativeapp.data.Ne
     var listsBusy by mutableStateOf("") // "" | "home" | "copy"
     var voiceFormat by mutableStateOf<JSONObject?>(null)
     var voiceFormatError by mutableStateOf("")
-    var nonMusicWords by mutableStateOf<Int?>(null)
+    var nonMusicWords by mutableStateOf<NonMusicSettings?>(null)
     var acquireStatus by mutableStateOf<JSONObject?>(null)
     var packing by mutableStateOf(false)
     var hookData by mutableStateOf<JSONObject?>(null)
@@ -5251,7 +5250,7 @@ internal fun SettingsSubPage(
     }
 
     suspend fun readNonMusicWords() {
-        AdminApiHelper.requestJson(app, "GET", "/api/intent/non-music").onSuccess { extraUi.nonMusicWords = customNonMusicWords(it)?.size }
+        AdminApiHelper.requestJson(app, "GET", "/api/intent/non-music").onSuccess { extraUi.nonMusicWords = nonMusicSettings(it) }
     }
 
     suspend fun readSubsonic() {
@@ -7387,9 +7386,9 @@ FolderSettingCard(
                 val listenUnread = liveMode && extraUi.listeningWrites.confirmed == null
                 val listenLight = if (listenOn || listenUnread) null else SettingLight.Warn
                 val listenState = if (listenUnread) null else if (listenOn) "开" else "关"
-                val wordCount = extraUi.nonMusicWords
-                val wordsReport = if (wordCount == null) SettingReport()
-                    else SettingReport(if (wordCount > 0) "已添 $wordCount 个" else "仅内置词", if (wordCount > 0) SettingLight.Ok else SettingLight.Off)
+                val wordsReport = extraUi.nonMusicWords?.let {
+                    SettingReport("生效 ${it.activeCount} 个", if (it.changed) SettingLight.Ok else SettingLight.Off)
+                } ?: SettingReport()
             SettingsTabs(directory, detail, listOfNotNull(
                         SettingDeckTabSpec("listen", listenLight) {
             SettingAccordionCard(
@@ -7531,14 +7530,14 @@ FolderSettingCard(
                         SettingDeckTabSpec("non-music", wordsReport.light) {
                             SettingAccordionCard(
                                 title = "非音乐放行词",
-                                says = "命中关键词的普通点播直接交给小爱原生处理（明确说“歌单/专辑/文件夹”时仍优先匹配曲库列表）",
+                                says = "点歌时，只要含有一个生效的词，就交给小爱。点掉后由 TrackFerry 找歌，曲库没有就查已开启的线上音源。都没找到就交回小爱，这时小爱可能已说完。明确说歌单、文件夹或专辑时，优先找对应列表。",
                                 icon = { SvgPathIcon("M4 6h16M7 12h10M10 18h4", tint = palette.ink2, size = DesignTokens.Layout.chipRadiusDp) },
                                 expanded = true,
                                 onToggle = {},
                                 light = wordsReport.light,
                                 stateLabel = wordsReport.state,
                             ) {
-                                NonMusicWordsSettingsTab(app = app, onCount = { extraUi.nonMusicWords = it })
+                                NonMusicWordsSettingsTab(app = app, onLoaded = { extraUi.nonMusicWords = it })
                             }
                         },
             ), openCard)
