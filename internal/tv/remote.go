@@ -41,6 +41,7 @@ type Command struct {
 	ID         string `json:"id"`
 	Action     string `json:"action"`
 	Items      []Ref  `json:"items,omitempty"`
+	Total      int    `json:"total,omitempty"` // 超过电视容量时，裁剪前的可播首数
 	Index      int    `json:"index,omitempty"`
 	Position   int64  `json:"position_ms,omitempty"`
 	Mode       string `json:"mode,omitempty"`

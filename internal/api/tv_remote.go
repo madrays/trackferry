@@ -205,6 +205,7 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := req.Command
+	c.Total = 0
 	if len(c.Items) > tv.MaxQueue || !validTVRefs(c.Items) || c.Position < 0 || c.Position > (7*24*time.Hour).Milliseconds() ||
 		len(c.Revision) > 80 || len(c.Entry) > 150 || len(c.List) > 300 || len(c.PlaylistID) > 512 || !slices.Contains([]string{"", "loop", "shuffle", "one", "order"}, c.Mode) ||
 		!slices.Contains([]string{"play", "pause", "stop", "next", "previous", "seek", "jump", "mode", "remove", "load", "insert", "volume"}, c.Action) ||
@@ -228,13 +229,8 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !kept && len(items) > tv.MaxQueue {
-			if req.From.Session == "" {
-				writeError(w, 400, "large_queue", "队列超过电视支持的长度")
-				return
-			}
-			// 电视自己存列表，装不下整份：从正在放的那首起能带多少带多少，快到末尾时往前补
-			at := min(index, len(items)-tv.MaxQueue)
-			items, index = items[at:at+tv.MaxQueue], index-at
+			c.Total = len(items)
+			items, index = tvWindow(items, index, c.Mode == "shuffle")
 		}
 		c.Items, c.Index = refsOf(items), index
 	}
@@ -243,7 +239,7 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "bad_command", "每次只发送一个队列")
 			return
 		}
-		list, songs, ok := s.collectSongs(w, r, req.Source, req.SourceID, req.Name, req.Picks, req.Only, req.Order, kept)
+		list, songs, _, total, ok := s.tvList(w, r, req.Source, req.SourceID, req.Name, req.Picks, req.Only, req.Order, !kept, kept)
 		if !ok {
 			return
 		}
@@ -269,11 +265,15 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		case c.Position == 0 && c.Index == 0:
 			if idx, savedPos, ok := resumeStart(songs, s.resumeOf(r.Context(), key, rules, songs)); ok {
 				c.Index, c.Position = idx, savedPos
+				at = idx
 			}
 		}
-		if !kept && len(songs) > tv.MaxQueue {
-			writeError(w, 400, "large_queue", "队列超过电视支持的长度")
-			return
+		if !kept && total > tv.MaxQueue && c.Index >= 0 && c.Index < len(songs) {
+			c.Total = total
+			if at < 0 && c.Index == 0 && c.Position == 0 && c.Mode == "shuffle" {
+				c.Index = -1
+			}
+			songs, c.Index = tvWindow(songs, c.Index, c.Mode == "shuffle")
 		}
 		c.Items = make([]tv.Ref, 0, len(songs))
 		for _, x := range songs {
@@ -288,6 +288,14 @@ func (s *Server) tvCommand(w http.ResponseWriter, r *http.Request) {
 		if *c.Drift && len(c.Items) == 1 && c.Index == 0 {
 			for _, id := range s.withRandom(c.Items[0].ID)[1:] {
 				c.Items = append(c.Items, tv.Ref{ID: id})
+			}
+		}
+	}
+	// 电视会把同一批引用再发给 resolve。曲库歌只需编号，避免长标题撑破请求上限。
+	if c.Total > 0 {
+		for i, x := range c.Items {
+			if x.ID > 0 {
+				c.Items[i] = tv.Ref{ID: x.ID}
 			}
 		}
 	}
