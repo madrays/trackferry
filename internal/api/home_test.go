@@ -219,6 +219,7 @@ func TestSpeakerStopAndNativePause(t *testing.T) {
 			acct := linkAccount(t, s, paused)
 			s.Home = home.New(home.Source{Hub: s.Dispatcher.Live, Devices: s.Store.Devices, Pending: s.Store.PendingVolumes, Status: s.Xiaomi.PlayStatus}, s.Log, home.DefaultCadence)
 			s.Dispatcher.OnStop = s.Home.Stopped
+			s.Engine.Playback = s.Home
 			s.Dispatcher.Allowed = func(string) bool { return true }
 			h := s.Handler()
 			check := func(want string) {
@@ -262,5 +263,47 @@ func TestSpeakerStopAndNativePause(t *testing.T) {
 			acct.list.Store(paused)
 			check(home.Paused)
 		})
+	}
+}
+
+func TestSpeakerStopThenAnnounce(t *testing.T) {
+	t.Parallel()
+	s, sp, h, admin, key := haServer(t)
+	const paused = `{"info":"{\"status\":2,\"volume\":30,\"play_song_detail\":{\"duration\":268667,\"position\":0}}"}`
+	account := linkAccount(t, s, paused)
+	s.Engine.Playback = s.Home
+	const path = "/api/devices/d1/control"
+	if rec := call(h, "POST", path, admin, `{"action":"stop"}`); rec.Code != 204 {
+		t.Fatal(rec.Code, rec.Body)
+	}
+	check := func(want string) {
+		t.Helper()
+		if rec, body := do(t, h, path, admin); rec.Code != 200 || body["state"] != want || body["queue"] != nil {
+			t.Fatalf("want %s without queue, got HTTP %d %v", want, rec.Code, body)
+		}
+	}
+	check(home.Idle)
+	code, job := ask(t, h, "POST", "/api/announce?device=d1&chime=0", admin, speech(time.Second, 0.2))
+	if code != http.StatusAccepted {
+		t.Fatal(code, job)
+	}
+	// Read the speaker while it is playing the message, with HA disconnected.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if p, _ := sp.PlayStatus(t.Context(), "d1"); p.Playing() {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("announcement did not start")
+		}
+	}
+	account.list.Store(`{"info":"{\"status\":1,\"volume\":30}"}`)
+	check(home.Playing)
+	if x := finished(t, h, "/api/announce/"+job["id"].(string), admin)[0].(map[string]any); x["state"] != announceDone || x["resumed"] == true {
+		t.Fatal(x)
+	}
+	account.list.Store(paused)
+	check(home.Idle)
+	if x := speakerOf(t, h, key, "d1"); x.State != home.Idle || x.Queue != nil || x.PlayID != nil || x.PositionMS != nil {
+		t.Fatalf("HA after reconnect: %+v", x)
 	}
 }

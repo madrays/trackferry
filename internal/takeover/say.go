@@ -56,12 +56,18 @@ func (e *Engine) say(ctx context.Context, deviceID string, work func() string, t
 	said := <-text
 	restore()
 	err := ctx.Err()
+	sent := e.now()
 	if err == nil && said != "" {
 		err = e.speak(ctx, deviceID, said, timeout)
 	}
 	n := 0
 	if err == nil {
 		n = utf8.RuneCountInString(said)
+	}
+	if n > 0 && !ours && e.Playback != nil && e.current(deviceID, gen) {
+		// A receipt precedes the speech. Use the same speech interval as
+		// the watch, without waiting for it or issuing a player stop.
+		e.Playback.Spoken(deviceID, sent, e.now().Add(e.timing.Pause+time.Duration(n)*e.timing.Speak))
 	}
 	e.Hear(deviceID, Heard{Answer: n})
 	return err

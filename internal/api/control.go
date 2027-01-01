@@ -140,9 +140,6 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "not_done", takeover.Describe(err))
 		return
 	}
-	if req.Action == takeover.ControlStop {
-		s.Home.Stopped(d.DeviceID, time.Now())
-	}
 	s.Home.Look(d.DeviceID)
 	w.WriteHeader(http.StatusNoContent)
 }

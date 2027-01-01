@@ -50,10 +50,7 @@ func setupAlarms(
 		return p.Volume, nil
 	}
 	svc.SetVolume = xm.SetVolume
-	svc.StopDevice = func(ctx context.Context, deviceID string) {
-		engine.Release(deviceID)
-		_ = xm.PlayerOp(ctx, deviceID, "stop")
-	}
+	svc.StopDevice = engine.StopAlarm
 	svc.Play = func(ctx context.Context, a store.Alarm, d store.Device, round int, maxDur time.Duration, onEnd func(takeover.End)) (string, error) {
 		rt, err := resolveAlarmRoute(ctx, a, round, router, lib, shelf)
 		var track takeover.Track

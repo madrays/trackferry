@@ -422,3 +422,27 @@ func TestNativePauseAfterPlayingCoverSong(t *testing.T) {
 		return true
 	})
 }
+
+func TestNativeSpeechCanStartBeforeItsReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, want string
+	}{
+		{"speech", "", Idle},
+		{"song", "station", Paused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := New(Source{}, slog.New(slog.DiscardHandler), DefaultCadence)
+			d := store.Device{DeviceID: "d1"}
+			at := time.Now()
+			tr.Stopped(d.DeviceID, at)
+			playing := xiaomi.PlayStatus{Status: xiaomi.PlayPlaying, AudioID: tc.id}
+			tr.Report(d.DeviceID, playing, at.Add(2*time.Second))
+			tr.Report(d.DeviceID, playing, at.Add(3*time.Second))
+			tr.Spoken(d.DeviceID, at.Add(time.Second), at.Add(6*time.Second))
+			p := xiaomi.PlayStatus{Status: xiaomi.PlayPaused}
+			if got := tr.PlayerState(d, p, false, at.Add(7*time.Second)); got != tc.want {
+				t.Fatalf("after the delayed receipt: got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

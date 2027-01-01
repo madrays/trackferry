@@ -83,7 +83,7 @@ type Track struct {
 type Request struct {
 	DeviceID   string
 	Hardware   string
-	Kind       string // test | command
+	Kind       string // test | alarm | command | push
 	CommandID  int64
 	UpstreamMS int64 // Xiaomi's recognition time of the command
 	Track      Track
@@ -107,7 +107,10 @@ type Request struct {
 
 	holdSleep <-chan sleepHold
 	clips     <-chan interjection // announcements for the speaker while this song is on; set by Start
+	gen       int                 // the run that can still report a stop
 }
+
+func musicRun(kind string) bool { return kind == "command" || kind == "push" }
 
 type PlaybackEvent string
 
@@ -186,7 +189,8 @@ type Engine struct {
 	Floor func(deviceID string) int
 	// Playback tells home automation about observations made while we own the speaker.
 	Playback interface {
-		Playing(id string, at time.Time)
+		Report(id string, p xiaomi.PlayStatus, at time.Time)
+		Spoken(id string, at, until time.Time)
 		Stopped(id string, at time.Time)
 	}
 	// BeforeStart cancels pending announcements when music claims the speaker.
@@ -205,7 +209,7 @@ type device struct {
 	cutoffMS     atomic.Int64 // also read by the observer without waiting for device control
 	pausedRun    int64        // a successful handoff pause still eligible for automatic return, under control
 	sleepWriteMS int64        // last successful operation, including cancellation; protected by control
-	music        bool
+	kind         string
 	audioID      string
 	holdSleep    chan sleepHold
 	runDone      chan struct{}
@@ -268,7 +272,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	d.gen++
 	d.runID = run.ID
-	d.music = req.Kind == "command" || req.Kind == "push"
+	d.kind = req.Kind
 	d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
 	done := make(chan struct{})
 	d.runDone = done
@@ -276,6 +280,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	req.holdSleep = d.holdSleep
 	d.hold++ // a newer run owns the volume from here on, though the older one is still leaving
 	gen := d.gen
+	req.gen = gen
 	d.cancel = cancel
 	released := make(chan struct{})
 	d.released = released
@@ -295,11 +300,7 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 	own := run // the goroutine's copy; the caller gets the snapshot below
 	go func() {
 		how := EndOther
-		superseded := func() bool {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			return d.gen != gen
-		}
+		superseded := func() bool { return !e.current(req.DeviceID, gen) }
 		if req.Ended != nil || e.Playback != nil {
 			defer func() {
 				defer logx.Recover(e.log, "连播")
@@ -307,9 +308,9 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 				if req.Ended != nil {
 					req.Ended(how)
 				}
-				// Only a played-through song with no successor ends playback.
-				if how == EndPlayed && e.Playback != nil && !superseded() {
-					e.Playback.Stopped(req.DeviceID, at)
+				// Ended may already have started the next song.
+				if how == EndPlayed || how == EndUnplayed && (req.Kind == "test" || req.Kind == "alarm") {
+					e.stopped(req.DeviceID, gen, at)
 				}
 			}()
 		}
@@ -344,13 +345,24 @@ func (e *Engine) Start(ctx context.Context, req Request) (store.TakeoverRun, err
 			d.audioID = xiaomi.EffectiveAudioID(req.AudioID)
 		}
 		e.mu.Unlock()
-		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, func() bool {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			return d.gen != gen
-		}, letGo)
+		how = e.execute(runCtx, req, &own, released, heard, hands, seeks, superseded, letGo)
 	}()
 	return run, nil
+}
+
+func (e *Engine) current(dev string, gen int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	d := e.devs[dev]
+	return d == nil && gen == 0 || d != nil && d.gen == gen
+}
+
+// stopped records a terminal stop, never the silence before a push or a resume.
+// Keep the time of the stop even if a callback takes a while to finish.
+func (e *Engine) stopped(dev string, gen int, at time.Time) {
+	if e.Playback != nil && e.current(dev, gen) {
+		e.Playback.Stopped(dev, at)
+	}
 }
 
 // Release ends the guard of a run in progress, if any. The run still puts the volume back
@@ -756,7 +768,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	}
 
 	// 3. Push our stream. Clips and test tones do not replace a song.
-	if req.Kind == "command" || req.Kind == "push" {
+	if musicRun(req.Kind) {
 		r.playback = &e.device(dev).playback
 		r.bindStream(req.Track)
 	}

@@ -207,14 +207,36 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 		return e.pause(ctx, dev, d, gen, on)
 	}
 	// Stop. A song that is only being started cannot be paused, so that stops it too.
+	return e.stop(ctx, dev, d)
+}
+
+// StopAlarm ends the watch as well as the sound. A delayed dismissal or
+// snooze must leave a song that has already replaced the alarm alone.
+func (e *Engine) StopAlarm(ctx context.Context, dev string) {
+	d := e.device(dev)
+	d.control.Lock()
+	defer d.control.Unlock()
+	e.mu.Lock()
+	ringing := d.cancel != nil && d.kind == "alarm"
+	e.mu.Unlock()
+	if ringing {
+		_ = e.stop(ctx, dev, d)
+	}
+}
+
+func (e *Engine) stop(ctx context.Context, dev string, d *device) error {
 	e.mu.Lock()
 	if d.cancel != nil {
 		d.cancel(errStopped)
 	}
+	gen := d.gen
 	e.mu.Unlock()
-	err = e.halt(ctx, dev)
+	err := e.halt(ctx, dev)
 	if err != nil && ctx.Err() == nil {
 		err = e.halt(ctx, dev)
+	}
+	if err == nil {
+		e.stopped(dev, gen, e.now())
 	}
 	// A push may have been on its way, and some models need to be told again.
 	go func() {
@@ -222,10 +244,7 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 		bg := context.WithoutCancel(ctx)
 		for i, quiet := 0, 0; i < 6 && quiet < 2; i++ {
 			e.sleep(bg, pressed)
-			e.mu.Lock()
-			newer := d.gen != gen
-			e.mu.Unlock()
-			if newer {
+			if !e.current(dev, gen) {
 				return
 			}
 			if p, err := e.sp.PlayStatus(bg, dev); err == nil && !p.Playing() {
@@ -233,6 +252,9 @@ func (e *Engine) Press(ctx context.Context, dev, action string) error {
 				continue
 			}
 			quiet = 0
+			if !e.current(dev, gen) { // a new push may have passed the status read
+				return
+			}
 			e.halt(bg, dev)
 		}
 	}()
