@@ -69,6 +69,7 @@ class LocalHandoffTest {
     private val writes = ConcurrentLinkedQueue<JSONObject>()
     private val handoffs = ConcurrentLinkedQueue<JSONObject>()
     private val speakerPauses = ConcurrentLinkedQueue<Long>()
+    @Volatile private var failure: ((JSONObject) -> Pair<Int, String>?)? = null
     @Volatile private var receipt = """{"confirmed":true,"run_id":77,"command":{"id":"load1"}}"""
     @Volatile private var tvPhase = "playing"
     /** 关着时 missing 一直取不到流，打开才报错。 */
@@ -97,6 +98,11 @@ class LocalHandoffTest {
                 status = sourcePauseStatus()
                 """{"confirmed":true}"""
             }
+            "play-sessions" -> {
+                val body = JSONObject(Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8())
+                val count = body.getJSONObject("source").getJSONArray("songs").length()
+                """{"id":"q","index":${body.getInt("start")},"total":$count,"at":0}"""
+            }
             "snapshot" -> """{"playback":{"count":2,"index":0,"position_ms":81000,"phase":"$tvPhase",
                 "mode":"loop","playlist_id":"tv-list","revision":"r"},
                 "items":[{"id":99,"duration_ms":180000},{"id":98,"duration_ms":180000}]}"""
@@ -105,10 +111,11 @@ class LocalHandoffTest {
                     "items":[{"id":99},{"id":98}],"tracks":[{"id":99,"duration_ms":180000},{"id":98,"duration_ms":180000}]}"""
                 else {
                     val buffer = Buffer().also { chain.request().body!!.writeTo(it) }
-                    handoffs.add(JSONObject(buffer.readUtf8()))
+                    val sent = JSONObject(buffer.readUtf8())
+                    handoffs.add(sent)
                     handoffSent.countDown()
                     handoffGate.await()
-                    receipt
+                    failure?.invoke(sent)?.let { status = it.first; it.second } ?: receipt
                 }
             }
             else -> """{"confirmed":true}"""
@@ -650,6 +657,40 @@ class LocalHandoffTest {
         } finally {
             handoffGate.countDown()
             phone.release()
+        }
+    }
+
+    @Test fun legacyQueueStartRetriesOnlyRejectedItemsAndNeverRecreatesTheSession() = runBlocking {
+        repository.refreshOutputs().getOrThrow()
+        val short = listOf("11", "12").map { FakeMvHost.track(it) }
+        val long = (1..20001).map { FakeMvHost.track("$it") }
+        val old = 400 to """{"error":"bad_queue","message":"队列或进度无效"}"""
+        for (id in listOf("speaker", "cast")) {
+            val target = repository.outputTargets.value.first { it.id == id }
+            // 1.34 先从会话读实际下标，只有直接交队列才拒绝负下标。
+            failure = { if (!it.has("from") && it.optInt("index") < 0) old else null }
+            handoffs.clear()
+            var undo: (suspend () -> Boolean)? = null
+            repository.handoffToRemote(target, short, -1, 0, onUndo = { undo = it }).getOrThrow()
+            assertEquals(listOf(-1, 0), handoffs.map { it.getInt("index") })
+            assertEquals(handoffs.first().put("index", 0).toString(), handoffs.last().toString())
+            assertTrue(checkNotNull(undo).invoke())
+            handoffs.clear()
+            writes.clear()
+            repository.handoffToRemote(target, long, -1, 0).getOrThrow()
+            val relay = (if (id == "speaker") handoffs else writes).single()
+            assertEquals("q", relay.getJSONObject("from").getString("session"))
+            assertEquals(-1, relay.getInt("index"))
+
+            for ((index, error) in listOf(-1 to old, 0 to old, -1 to (400 to """{"error":"other"}"""),
+                -1 to (409 to """{"error":"cannot_push","message":"不能转码"}"""))) {
+                handoffs.clear()
+                failure = { error }
+                val rejected = repository.handoffToRemote(target, short, index, 0)
+                assertTrue(rejected.isFailure)
+                assertEquals(if (index == -1 && error == old) 2 else 1, handoffs.size)
+                if (error.first == 409) assertEquals("不能转码", rejected.exceptionOrNull()?.message)
+            }
         }
     }
 

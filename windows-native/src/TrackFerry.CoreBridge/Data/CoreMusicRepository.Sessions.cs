@@ -343,10 +343,24 @@ public sealed partial class CoreMusicRepository
             {
                 using var response = await _mediaHttp.SendAsync(message, timeout.Token).ConfigureAwait(false);
                 CheckTokenRejection(response, token);
-                if (speaker && message != request && response.StatusCode == System.Net.HttpStatusCode.NoContent)
+                if (speaker && payload != body && response.StatusCode == System.Net.HttpStatusCode.NoContent)
                     return (true, null, 0);
                 var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-                return HandoffReply(response.StatusCode == System.Net.HttpStatusCode.OK, text, message == request ? notice : null);
+                // 1.34 对 items 在播放前拒绝 -1。from 取会话自身的位置，不能重建会话。
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest && message == request &&
+                    body.ContainsKey("items") && body.GetValueOrDefault("index") is -1 && !ct.IsCancellationRequested &&
+                    account == AccountGeneration && HomeControlAllowed)
+                {
+                    using var error = JsonDocument.Parse(text);
+                    if (error.RootElement.ValueKind == JsonValueKind.Object && GetStr(error.RootElement, "error") == "bad_queue")
+                    {
+                        body["index"] = 0;
+                        using var retry = new HttpRequestMessage(HttpMethod.Post, url);
+                        retry.Headers.Authorization = request.Headers.Authorization;
+                        return await ConfirmAsync(retry, body, timeout.Token).ConfigureAwait(false);
+                    }
+                }
+                return HandoffReply(response.StatusCode == System.Net.HttpStatusCode.OK, text, payload == body ? notice : null);
             }
             catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or ObjectDisposedException)
             { return default; }

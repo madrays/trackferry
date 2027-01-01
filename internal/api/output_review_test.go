@@ -132,7 +132,7 @@ func TestOutputQueueSelectionAndFiltering(t *testing.T) {
 		req := fmt.Sprintf(`{"target_type":%q,"target_id":%q,%s}`, kind, id, items)
 		explicit := httptest.NewRecorder()
 		s.clientHandoff(explicit, httptest.NewRequestWithContext(withPrincipal(t.Context(), Principal{Kind: PrincipalSystem}), http.MethodPost, "/", strings.NewReader(req)))
-		if explicit.Code != 409 || !strings.Contains(explicit.Body.String(), "cannot_push") {
+		if explicit.Code != 409 || !strings.Contains(explicit.Body.String(), "cannot_push") || !strings.Contains(explicit.Body.String(), "ffmpeg") {
 			t.Error("picked", target, explicit.Code, explicit.Body)
 		}
 		w := httptest.NewRecorder()
@@ -209,7 +209,7 @@ func TestOutputQueueSelectionAndFiltering(t *testing.T) {
 		if strings.Contains(p, "outputs") {
 			body = `{"action":"load",` + items + "}"
 		}
-		if refused := call(h, "POST", p, token, body); refused.Code != 409 || !strings.Contains(refused.Body.String(), "cannot_push") {
+		if refused := call(h, "POST", p, token, body); refused.Code != 409 || !strings.Contains(refused.Body.String(), "cannot_push") || !strings.Contains(refused.Body.String(), "ffmpeg") {
 			t.Error(p, refused.Code, refused.Body)
 		}
 		body = strings.Replace(body, items, whole, 1)
