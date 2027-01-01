@@ -1481,6 +1481,7 @@ class ClientApiService(
         token: String,
         deviceId: String,
         payload: HandoffPayload,
+        onSkipped: (Int) -> Unit = {},
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
             val json = buildHandoffBodyJson(payload, includeTarget = false)
@@ -1495,13 +1496,15 @@ class ClientApiService(
             handoffClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) error(extractErrorMessage(body, "音箱接力失败：HTTP ${resp.code}"))
-                check(resp.code == 200 && JSONObject(body).optBoolean("confirmed")) { "音箱未确认接力，原设备继续播放" }
+                val reply = JSONObject(body)
+                check(resp.code == 200 && reply.optBoolean("confirmed")) { "音箱未确认接力，原设备继续播放" }
+                reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
                 true
             }
         }
     }
 
-    suspend fun handoff(baseUrl: String, token: String, payload: HandoffPayload, confirmed: (String) -> Unit = {}): Result<Boolean> =
+    suspend fun handoff(baseUrl: String, token: String, payload: HandoffPayload, onSkipped: (Int) -> Unit = {}, confirmed: (String) -> Unit = {}): Result<Boolean> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val json = buildHandoffBodyJson(payload, includeTarget = true)
@@ -1516,9 +1519,8 @@ class ClientApiService(
                     val body = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
                     val reply = JSONObject(body)
-                    if (resp.code != 200 || !reply.optBoolean("confirmed")) {
-                        error("目标未确认接力，原设备继续播放")
-                    }
+                    check(resp.code == 200 && reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
+                    reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
                     confirmed(reply.optJSONObject("command")?.optString("id").orEmpty())
                     true
                 }

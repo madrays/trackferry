@@ -740,6 +740,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             else
             {
                 ExpectRemoteTitle(track.Title);
+                string? note = null;
                 var pushed = await _repository.HandoffToRemoteAsync(
                     target.Kind,
                     target.Id,
@@ -749,10 +750,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     MapModeToApi(PlaybackMode),
                     null,
                     ActivePlaylistId,
-                    ct).ConfigureAwait(false);
+                    ct, message => note = message).ConfigureAwait(false);
                 if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
                 if (pushed) RunOnUi(() => ConfirmSearch(track, myGen));
                 AfterRemotePush(target, pushed, track.Title, startPosition?.TotalSeconds ?? 0);
+                if (note != null) RunOnUi(() => { if (view == _view && myGen == Volatile.Read(ref _playRequestGeneration)) StatusBanner = note; });
             }
         }
         catch (Exception ex)
@@ -1713,15 +1715,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         RunOnUi(() => { if (view == _view) StatusBanner = $"正在等待「{target.Name}」确认播放"; });
         Func<Task<bool>>? undo = null;
         bool ok;
+        string? note = null;
         if (sourceSnapshot is { Whole: false } && repository != null)
             ok = await repository.SendRelayAsync(target.Kind, target.Id, CoreMusicRepository.OutputSource(previous, sourceSnapshot),
-                TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback).ConfigureAwait(false);
+                TimeSpan.FromSeconds(from), mode, null, playlist, repository.AccountGeneration, ct, rollback => undo = rollback, message => note = message).ConfigureAwait(false);
         else if (target.Kind == OutputTargetKind.AndroidTv && repository != null)
             ok = await repository.SendQueueAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
                 mode, null, playlist, ct, rollback => undo = rollback).ConfigureAwait(false);
         else
             ok = await _repository.HandoffToRemoteAsync(target.Kind, target.Id, queue, idx, TimeSpan.FromSeconds(from),
-                mode, null, playlist, ct).ConfigureAwait(false);
+                mode, null, playlist, ct, message => note = message).ConfigureAwait(false);
         async Task UndoTvAsync()
         {
             if (!ok || target.Kind != OutputTargetKind.AndroidTv) return;
@@ -1739,7 +1742,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         if (!ok)
         {
-            _handoffNotice = $"「{target.Name}」未确认完整接力，可能不支持此列表，保留原播放设备";
+            _handoffNotice = note ?? $"「{target.Name}」未确认完整接力，可能不支持此列表，保留原播放设备";
             RunOnUi(() => StatusBanner = _handoffNotice);
             return false;
         }
@@ -1781,6 +1784,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ActivePlaylistId = null;
             ExpectRemoteTitle(title);
             AfterRemotePush(target, true, title, from);
+            if (note != null) StatusBanner = _handoffNotice = note;
             if (releaseFailed) StatusBanner = _handoffNotice = "目标已接力，原设备暂停失败";
             else if (target.Kind == OutputTargetKind.AndroidTv && (sourceSnapshot is { Whole: false } || queue.Count > ListRules.MaxQueue))
                 StatusBanner = _handoffNotice = TvQueueNotice(sourceSnapshot?.Total ?? queue.Count);
@@ -1811,13 +1815,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         var pos = startPosition is { TotalMilliseconds: > 0 } p ? p : TimeSpan.Zero;
         var index = Math.Clamp(startIndex, 0, tracks.Count - 1);
-        return await PushRemoteAsync(target, tracks[index].Title, tracks.Count, pos, token =>
+        return await PushRemoteAsync(target, tracks[index].Title, tracks.Count, pos, (token, notice) =>
             _repository.HandoffToRemoteAsync(target.Kind, target.Id, tracks, index, pos,
-                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token), ct).ConfigureAwait(false);
+                MapModeToApi(ordered ? PlaybackMode.Sequential : PlaybackMode), listName, playlistId, token, notice), ct).ConfigureAwait(false);
     }
 
     private async Task<bool> PushRemoteAsync(OutputTarget target, string title, int count, TimeSpan pos,
-        Func<CancellationToken, Task<bool>> send, CancellationToken ct)
+        Func<CancellationToken, Action<string>, Task<bool>> send, CancellationToken ct)
     {
         if (!_homeAllowed) return false;
         DiscardPrediction();
@@ -1826,8 +1830,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var view = _view;
         if (ActiveOutputTarget.Id == target.Id && ActiveOutputTarget.Kind == target.Kind) ExpectRemoteTitle(title);
         bool ok;
+        string? note = null;
         Interlocked.Increment(ref _handingOff);
-        try { ok = await send(ct).ConfigureAwait(false); }
+        try { ok = await send(ct, message => note = message).ConfigureAwait(false); }
         finally { Interlocked.Decrement(ref _handingOff); }
         if (ct.IsCancellationRequested) return false;
         await RunOnUiAsync(() =>
@@ -1841,7 +1846,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             }
             else
                 StatusBanner = ok ? $"已推送到「{target.Name}」" : $"推送到「{target.Name}」失败";
-            if (count > ListRules.MaxQueue && target.Kind == OutputTargetKind.AndroidTv)
+            if (note != null) StatusBanner = note;
+            else if (count > ListRules.MaxQueue && target.Kind == OutputTargetKind.AndroidTv)
                 StatusBanner = ok ? TvQueueNotice(count) : "电视未确认播放，请检查设备和服务端版本";
             else if (!ok && count > ListRules.MaxQueue)
                 StatusBanner = "未确认完整列表，需支持播放会话的服务端和可接收超长队列的设备";

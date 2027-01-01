@@ -28,7 +28,15 @@ internal fun sourceReport(root: JSONObject?, kind: String): JSONObject? {
     val lib = root?.optJSONObject("library") ?: return null
     val raw = (if (lib.optBoolean("running")) lib.optJSONObject("progress") else null) ?: lib.optJSONObject("last") ?: return null
     if (raw.optString("source") == kind || raw.optString("source").isBlank()) return raw
-    if (raw.optString("source") == "many" && kind == "files") return JSONObject().put("roots", raw.optJSONArray("roots"))
+    if (raw.optString("source") == "many" && kind == "files") {
+        val counts = JSONObject(raw.optJSONObject("skipped_by")?.toString() ?: "{}")
+        val parts = raw.optJSONArray("parts")
+        for (i in 0 until (parts?.length() ?: 0)) {
+            val other = parts?.optJSONObject(i)?.optJSONObject("skipped_by") ?: continue
+            for (reason in other.keys()) counts.put(reason, (counts.optInt(reason) - other.optInt(reason)).coerceAtLeast(0))
+        }
+        return JSONObject().put("roots", raw.optJSONArray("roots")).put("skipped_by", counts)
+    }
     val parts = raw.optJSONArray("parts") ?: return null
     return (0 until parts.length()).firstNotNullOfOrNull { i -> parts.optJSONObject(i)?.takeIf { it.optString("source") == kind } }
 }
@@ -55,8 +63,6 @@ internal fun LibraryScanInfo(root: JSONObject?, kind: String) {
         lib.optInt("artists").takeIf { lib.has("artists") }?.let { "$it 位歌手" },
         whenMs.takeIf { !running && it > 0 }?.let { "${com.trackferry.nativeapp.core.agoText(it)}同步" },
         row?.optInt("added")?.takeIf { !running && it > 0 }?.let { "新读到 $it 首" },
-        row?.optInt("cue_pending")?.takeIf { kind == "feiniu" && !running && it > 0 }?.let { "正在核对 $it 首需要转码的歌，通过后会自动加入曲库" },
-        row?.optInt("skipped")?.takeIf { !running && it > 0 }?.let { if (kind == "files") "跳过 $it 个不支持文件" else "$it 首音箱放不了" }
     ).joinToString(" · "), color = p.ink2, fontSize = T.caption)
     if (roots != null && kind in listOf("feiniu", "files")) for (i in 0 until roots.length()) {
         val r = roots.optJSONObject(i) ?: continue
@@ -66,14 +72,21 @@ internal fun LibraryScanInfo(root: JSONObject?, kind: String) {
         SettingKeyValueRow(r.optString("name").ifBlank { "根目录" }, details.joinToString(" · "))
     }
     row?.optString("error")?.takeIf(String::isNotBlank)?.let { Text(it, color = p.bad) }
+    if (running) return
     val skipped = row?.optJSONObject("skipped_by") ?: return
-    for (why in skipped.keys()) {
+    val reasons = skipped.keys().asSequence().filter { skipped.optInt(it) > 0 }.toList()
+    if (reasons.isEmpty()) return
+    var expanded by remember(kind, whenMs) { mutableStateOf(false) }
+    val count = reasons.sumOf { skipped.optInt(it) }
+    PwaButton(if (expanded) "收起未收录原因" else "查看未收录的 $count 首", small = true, onClick = { expanded = !expanded })
+    if (!expanded) return
+    for (why in reasons) {
         val examples = row.optJSONObject("skipped_some")?.optJSONArray(why)
         val reason = when (why) {
-            "cue" -> if (kind == "feiniu") "上次同步跳过了 CUE 分轨。再同步一次，飞牛能提供完整单曲的歌会自动加入曲库" else "CUE 分轨，拆成一首一个文件后再同步"
-            "format" -> "暂不支持的音频格式"
-            "dts" -> if (kind == "feiniu") "上次同步跳过了 DTS 歌曲。再同步一次，飞牛能转成完整 MP3 的歌会自动加入曲库" else "DTS 编码，音箱放不出声"
-            "broken" -> "缺少文件和歌名，请在来源重新扫描后再同步"
+            "cue" -> "上次同步时未收录的分轨"
+            "format" -> "暂时无法识别这种音频格式"
+            "dts" -> "上次同步时未收录的 DTS 歌曲"
+            "broken" -> "来源缺少曲目信息"
             else -> why
         }
         Text("${skipped.optInt(why)} 首 · $reason" + if (examples == null) "" else "，例如 " + (0 until examples.length()).joinToString("、") { examples.optString(it) }, color = p.ink2, fontSize = T.caption)

@@ -118,6 +118,8 @@ class PlaybackController(
         it.playbackState == Player.STATE_READY && it.currentMediaItem?.mediaId == store.state.value.currentTrack?.id
     }?.isCurrentMediaItemSeekable
     internal val tvNow: NetworkRepository.TvSnapshot? get() = tvSnapshot
+    private fun skippedNotice(n: Int) = if (n > 0) "，已跳过 ${n} 首音箱放不了的歌" else ""
+    private var unavailableSongs = 0
     private var activeTrackId: String? = null
     private var activeQualityKey: String = QualityTier.Original.key
     /** 放到一半线路断了：记下请求序号、位置和音质，选好新线路后从这里接着放。 */
@@ -262,6 +264,7 @@ class PlaybackController(
             when (playbackState) {
                 Player.STATE_BUFFERING -> store.setBuffering(true)
                 Player.STATE_READY -> {
+                    unavailableSongs = 0
                     if (player?.isPlaying == true || player?.playWhenReady == false ||
                         player?.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                         store.setBuffering(false)
@@ -292,6 +295,22 @@ class PlaybackController(
                 error,
             )
             if (store.state.value.outputTargetId != "local") return
+            val response = generateSequence(error.cause) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+            val reason = response?.takeIf { it.responseCode == 502 }?.let {
+                runCatching { JSONObject(it.responseBody.decodeToString()) }.getOrNull()
+                    ?.takeIf { body -> body.optString("error") == "no_audio" }?.optString("message")
+            }
+            if (!reason.isNullOrBlank() && current != null && current.id == activeTrackId) {
+                if (unavailableSongs == 0) store.setErrorMessage(reason)
+                if (s.isPlaying && s.playMode != PlayMode.RepeatOne && ++unavailableSongs < minOf(3, s.queue.size)) {
+                    nextTrack()
+                    return
+                }
+                store.setBuffering(false)
+                store.reconcileClock(currentScaledPositionMs(), isPlaying = false)
+                return
+            }
             rememberInterruption(error)
             store.setBuffering(interrupted != null)
             store.reconcileClock(currentScaledPositionMs(), isPlaying = false)
@@ -1430,12 +1449,13 @@ class PlaybackController(
                 if (!current()) return@launch
                 if (view != null && target != null && target.kind in listOf(OutputKind.XiaoAi, OutputKind.Cast)) {
                     val from = JSONObject().put("session", view.getString("id"))
+                    var skipped = 0
                     network.handoffToRemote(target, listOf(track ?: api.initialTrack(view)), 0,
                         if (folder == null) 0L else view.getLong("position_ms"), view.getString("mode"),
                         playlistId = folder?.let { view.optString("playlist_id").ifBlank { it.playbackId } },
                         sessionMs = if (folder == null) 0L else System.currentTimeMillis(),
-                        listName = view.optString("list"), drift = false, from = from).getOrThrow()
-                    if (current()) store.showSuccess("已送往 ${target.name}")
+                        listName = view.optString("list"), drift = false, from = from, onSkipped = { skipped = it }).getOrThrow()
+                    if (current()) store.showSuccess("已送往 ${target.name}" + skippedNotice(skipped))
                     return@launch
                 }
                 val session = try { view?.let { api.read(it) } } catch (e: java.io.IOException) {
@@ -2004,7 +2024,9 @@ class PlaybackController(
             store.setBuffering(true)
             try {
                 var undo: (suspend () -> Boolean)? = null
+                var skipped = 0
                 val res = netRepo.handoffToRemote(
+                    onSkipped = { skipped = it },
                     target = target, queue = sourceTracks, index = sourceIndex, positionMs = sourcePosition,
                     mode = sourceMode, playlistId = sourcePlaylist,
                     listName = sourceSnap?.listName ?: sourceTv?.list,
@@ -2058,7 +2080,7 @@ class PlaybackController(
                     store.setErrorMessage(null)
                 }
                 pushWidgetState(force = true)
-                Result.success(target.name)
+                Result.success(target.name + skippedNotice(skipped))
             } finally {
                 if (request == playRequest && revision == handoffRevision) store.setBuffering(false)
             }

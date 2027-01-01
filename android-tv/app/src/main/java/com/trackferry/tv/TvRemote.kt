@@ -458,10 +458,27 @@ internal class TvRemote(
         if (++failures >= 3 && reconnect?.isActive != true) reconnect = scope.launch { rediscover(nas) }
     }
 
+    private var skippedSongs = 0
+    private var skippedError: PlaybackException? = null
     private fun recoverPlayback() {
-        if (player.isPlaying) retries = 0
+        if (player.isPlaying) { retries = 0; skippedSongs = 0; skippedError = null }
         val error = player.playerError ?: return
         if (pending != null || !player.playWhenReady || retries >= 2 || SystemClock.elapsedRealtime() < retryAt) return
+        // Only a per-song refusal may advance the queue. An unconfirmed
+        // handoff must fail without starting a different song.
+        if (error !== skippedError && player.repeatMode != Player.REPEAT_MODE_ONE && player.hasNextMediaItem()) {
+            val bad = generateSequence(error.cause) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+            if (bad?.responseCode == 502 && runCatching { org.json.JSONObject(bad.responseBody.decodeToString()).optString("error") }.getOrNull() == "no_audio") {
+                skippedError = error
+                skippedSongs++
+                if (skippedSongs < minOf(3, player.mediaItemCount)) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                }
+                return
+            }
+        }
         if (error.networkFailure()) {
             retries++
             retryAt = SystemClock.elapsedRealtime() + 2_000L * retries

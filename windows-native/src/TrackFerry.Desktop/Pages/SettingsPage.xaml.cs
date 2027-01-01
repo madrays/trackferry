@@ -740,10 +740,9 @@ public sealed partial class SettingsPage : Page
             {
                 folderNotes.Add($"警告：自 {snap.FolderEmptySince} 起目录读不到歌曲，连续 24 小时为空将自动清理，确认不再需要可点下方「清空文件夹记录」。");
             }
-            if (snap.LibrarySkippedCount > 0)
-            {
-                folderNotes.Add($"最近扫描跳过或损坏文件：{snap.LibrarySkippedCount} 个（请检查文件权限或音频完整性）。");
-            }
+            LibrarySkipDetails.Visibility = snap.LibrarySkippedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LibrarySkipDetails.Header = $"未收录的歌曲 · {snap.LibrarySkippedCount} 首";
+            LibrarySkipReasons.Text = string.IsNullOrEmpty(snap.LibrarySkipDetails) ? "来源暂时读不到这些歌曲" : snap.LibrarySkipDetails;
             RenderMusicFolders(snap.MusicFolders, snap.FolderEnabled);
             FolderStatusNoteText.Text = string.Join("\n", folderNotes);
             FolderStatusNoteText.Visibility = folderNotes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -2906,6 +2906,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         var folderEmpty = false;
         string? folderEmptySince = null;
         var librarySkippedCount = 0;
+        var libraryReasons = new List<string>();
         MusicFolderState? musicFolders = null;
         var feiniuEnabled = false;
 
@@ -2941,11 +2942,28 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     if (lstat.TryGetProperty("last", out var lastObj) && lastObj.ValueKind == JsonValueKind.Object)
                     {
                         librarySkippedCount = GetInt(lastObj, "skipped") + GetInt(lastObj, "damaged") + GetInt(lastObj, "unreadable");
+                        if (lastObj.TryGetProperty("skipped_by", out var skipped) && skipped.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var reason in skipped.EnumerateObject())
+                            {
+                                var label = reason.Name switch
+                                {
+                                    "format" => "暂时无法识别音频格式",
+                                    "broken" => "来源缺少曲目信息",
+                                    "cue" or "dts" => "上次同步时未收录",
+                                    _ => reason.Name
+                                };
+                                if (reason.Value.ValueKind == JsonValueKind.Number && reason.Value.TryGetInt32(out var count) && count > 0)
+                                    libraryReasons.Add($"{label} · {count} 首");
+                            }
+                        }
                         if (lastObj.TryGetProperty("roots", out var rootsArr) && rootsArr.ValueKind == JsonValueKind.Array)
                         {
                             foreach (var rt in rootsArr.EnumerateArray())
                             {
-                                librarySkippedCount += GetInt(rt, "unreadable") + GetInt(rt, "damaged");
+                                var unlisted = GetInt(rt, "unreadable") + GetInt(rt, "damaged");
+                                librarySkippedCount += unlisted;
+                                if (unlisted > 0) libraryReasons.Add($"{GetString(rt, "name")} 暂时读不到 · {unlisted} 个");
                             }
                         }
                     }
@@ -3577,6 +3595,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             FolderEmpty: folderEmpty,
             FolderEmptySince: folderEmptySince,
             LibrarySkippedCount: librarySkippedCount,
+            LibrarySkipDetails: string.Join("\n", libraryReasons),
             WebhookAllResults: webhookAllResults,
             WebhookAvailableEvents: webhookAvailableEvents,
             PublicUrlFrom: publicUrlFrom,

@@ -2208,6 +2208,7 @@ class NetworkRepository(
         explicitItems: List<HandoffRefItem>? = null,
         from: JSONObject? = null,
         onUndo: ((suspend () -> Boolean) -> Unit)? = null,
+        onSkipped: (Int) -> Unit = {},
     ): Result<Boolean> {
         if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
         if (index !in queue.indices || explicitItems != null && explicitItems.size != queue.size) {
@@ -2253,7 +2254,9 @@ class NetworkRepository(
                     body.put("action", "load").put("wait_for_confirmation", true)
                     "/api/client/v1/outputs/$id/commands"
                 }
-                check(owner.request("POST", path, body).optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
+                val reply = owner.request("POST", path, body)
+                check(reply.optBoolean("confirmed")) { "设备未确认完整接力，原设备继续播放" }
+                reply.optInt("skipped").takeIf { it > 0 }?.let(onSkipped)
                 true
             }
         }
@@ -2291,9 +2294,9 @@ class NetworkRepository(
         )
         // 小爱音箱优先走 /api/devices/{id}/handoff，等待音箱真正确认响起来才返回成功（1:1 对齐网页 SwitchOutput）
         return if (target.kind == OutputKind.XiaoAi) {
-            apiService.speakerHandoffReceive(baseUrl, token, target.id, payload)
+            apiService.speakerHandoffReceive(baseUrl, token, target.id, payload, onSkipped)
         } else {
-            apiService.handoff(baseUrl, token, payload) { load ->
+            apiService.handoff(baseUrl, token, payload, onSkipped) { load ->
                 if (target.kind == OutputKind.Tv) onUndo?.invoke(undoTvLoad(baseUrl, token, target.id, load))
             }
         }

@@ -11456,7 +11456,7 @@ private fun FolderSettingCard(
         if (infoExpanded) {
             Spacer(Modifier.height(6.dp))
             SettingKeyValueRow("读取内容", "曲目标签、内嵌封面、同目录的封面图片和 .lrc 歌词")
-            SettingKeyValueRow("支持格式", "MP3、FLAC、M4A、AAC、OGG、WAV")
+            SettingKeyValueRow("支持格式", "常见音频、STRM 网盘直链和 M3U8。设备不能直接播放时，部分格式需要服务器安装 ffmpeg。")
             SettingKeyValueRow("专辑分组", "按专辑名分。同名专辑看专辑艺术家，没写就看是否在同一文件夹。")
             SettingKeyValueRow("自动扫描", "只读新增或改过的文件。目录读不了时，会保留该目录已收录的歌曲。")
         }

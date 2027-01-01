@@ -10,6 +10,18 @@ namespace TrackFerry.Desktop.Tests;
 public sealed class TrackFerryApiClientTests
 {
     [Fact]
+    public void PushConfirmationDistinguishesSkippedTracksAndUnavailableFormats()
+    {
+        string? hint = null;
+        Assert.True(CoreMusicRepository.HandoffReply(true, """{"confirmed":true,"skipped":3}""", x => hint = x));
+        Assert.Contains("3", hint);
+        Assert.False(CoreMusicRepository.HandoffReply(false, """{"error":"cannot_push","message":"需要转码"}""", x => hint = x));
+        Assert.Equal("需要转码", hint);
+        Assert.False(CoreMusicRepository.HandoffReply(true, """{"skipped":2}""", x => hint = x));
+        Assert.Equal("需要转码", hint);
+    }
+
+    [Fact]
     public async Task BatchPlaylist_PreservesOrderAndShowsPartialFailureInListeningMode()
     {
         using var probe = new TcpListener(IPAddress.Loopback, 0);

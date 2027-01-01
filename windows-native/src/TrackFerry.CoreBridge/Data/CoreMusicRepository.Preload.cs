@@ -34,7 +34,7 @@ public sealed partial class CoreMusicRepository
             foreach (var part in new Uri(uri).Query.TrimStart('?').Split('&'))
             {
                 if (part is "quality=320" or "quality=192" or "quality=128") query += "&kbps=" + part[8..];
-                else if (part is "codec=aac" or "codec=mp3") query += "&" + part;
+                else if (part is "codec=aac" or "codec=mp3" or "originals=alac") query += "&" + part;
                 else if (track.IsLibraryWma() && part is "wma=original" or "wma=mp3")
                 {
                     wmaExtension = part == "wma=original" ? ".wma" : ".mp3";

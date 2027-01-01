@@ -17,6 +17,8 @@ internal data class LibraryAudio(val quality: String, val codec: String = "", va
         setQueryParameter("quality", quality)
         if (codec.isNotEmpty()) setQueryParameter("codec", codec)
         if (wmaMp3) setQueryParameter("wma", "mp3")
+        // Media3 has an Ogg Opus extractor. Offline and preload use this same URL.
+        if (quality == "original" && !wmaMp3) setQueryParameter("originals", "opus")
     }.build()
 
     companion object {

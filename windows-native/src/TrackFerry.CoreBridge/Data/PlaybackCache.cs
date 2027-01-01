@@ -185,6 +185,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         string.Join('&', new Uri(streamUri).Query.TrimStart('?').Split('&')
             .Where(option => option.StartsWith("quality=", StringComparison.OrdinalIgnoreCase) ||
                              option.StartsWith("wma=", StringComparison.OrdinalIgnoreCase) ||
+                             option.StartsWith("originals=", StringComparison.OrdinalIgnoreCase) ||
                              option.StartsWith("codec=", StringComparison.OrdinalIgnoreCase))
             .Select(option => option.ToLowerInvariant())
             .OrderBy(option => option, StringComparer.Ordinal));
