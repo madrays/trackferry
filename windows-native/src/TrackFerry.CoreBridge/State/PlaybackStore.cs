@@ -620,7 +620,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         return true;
     }
 
-    public async Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null)
+    public Task PlayQueueIndexAsync(int index, TimeSpan? startPosition = null, CancellationToken ct = default, Action<TrackItem>? onConfirmed = null) =>
+        SelectQueueIndexAsync(index, startPosition, ct, onConfirmed, endedGeneration: null);
+
+    private async Task SelectQueueIndexAsync(int index, TimeSpan? startPosition, CancellationToken ct,
+        Action<TrackItem>? onConfirmed, long? endedGeneration)
     {
         if (!KeepQueuePosition()) return;
         if (_libraryQueue is not null)
@@ -665,37 +669,42 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             return;
         }
         var request = Volatile.Read(ref _queueRequest);
-        var view = _view;
-        TrackItem? track = null;
-        IReadOnlyList<TrackItem>? queueSnapshot = null;
-        await RunOnUiAsync(() =>
+        await PlaySelectionAsync(() =>
         {
-            if (_disposed || request != Volatile.Read(ref _queueRequest) || view != _view) return;
+            if (request != Volatile.Read(ref _queueRequest)) return null;
             var selected = _clientQueue?.Select(index) ?? QueueRules.Select(_queue.Count, index);
-            if (selected < 0) return;
-            track = _queue[selected];
-            if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop) queueSnapshot = _queue.ToList();
+            if (selected < 0) return null;
             CurrentQueueIndex = selected;
             NotifyQueueChanged(keepPrediction: true);
-        }).ConfigureAwait(false);
-        if (track is not null && view == _view && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(track, queueSnapshot, index, startPosition, ct, onConfirmed).ConfigureAwait(false);
+            return _queue[selected];
+        }, index, startPosition, ct, onConfirmed, endedGeneration).ConfigureAwait(false);
     }
 
-    private async Task PlayResolvedTrackAsync(
-        TrackItem track, IReadOnlyList<TrackItem>? queueSnapshot, int index,
-        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null)
+    private Task PlayResolvedTrackAsync(TrackItem track, TimeSpan? position, CancellationToken ct) =>
+        PlaySelectionAsync(() => track, null, position, ct);
+
+    // 选位置和发布歌曲只经过一次 UI 调度。曲终读页或排队期间的暂停优先于自动推进。
+    private async Task PlaySelectionAsync(Func<TrackItem?> select, int? queueIndex,
+        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null, long? endedGeneration = null)
     {
-        var myGen = Interlocked.Increment(ref _playRequestGeneration);
-        _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
-        var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
         var view = _view;
         var target = ActiveOutputTarget;
-        if (ViewingLocal && PauseAtEnd && !_reloadingSameTrack) CancelSleep();
-        _mvHolds = false;
+        TrackItem? track = null;
+        IReadOnlyList<TrackItem>? queueSnapshot = null;
+        long myGen = 0;
+        int lyricsGen = 0;
         await RunOnUiAsync(() =>
         {
-            if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
+            if (_disposed || view != _view || endedGeneration is { } ended &&
+                (!LocalPlaying || ended != Volatile.Read(ref _playRequestGeneration))) return;
+            track = select();
+            if (track == null) return;
+            if (queueIndex != null && !ViewingLocal) queueSnapshot = _queue.ToList();
+            myGen = Interlocked.Increment(ref _playRequestGeneration);
+            _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
+            lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
+            if (ViewingLocal && PauseAtEnd && !_reloadingSameTrack) CancelSleep();
+            _mvHolds = false;
             CancelSeek();
             if (ShowingOfflineHint) StatusBanner = "";
             // 乐观更新界面状态（全部在 UI 线程安全执行）
@@ -715,7 +724,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             CurrentTrackChanged?.Invoke(this, track);
             PlaybackStateChanged?.Invoke(this, true);
         }).ConfigureAwait(false);
-        if (view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
+        if (track == null || view != _view || myGen != Volatile.Read(ref _playRequestGeneration)) return;
 
         // 并发拉取流地址与逐字歌词
         var quality = _routeManager.ResolveEffectiveQuality();
@@ -758,7 +767,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     target.Kind,
                     target.Id,
                     queueSnapshot ?? new[] { track },
-                    queueSnapshot is null ? 0 : index,
+                    queueIndex ?? 0,
                     startPosition ?? TimeSpan.Zero,
                     MapModeToApi(PlaybackMode),
                     null,
@@ -968,7 +977,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             : PlayLibraryIndexAsync(Math.Clamp(_libraryIndex, 0, _libraryCount - 1), position, ct);
     }
 
-    public async Task NextAsync(CancellationToken ct = default, bool isManual = true)
+    public Task NextAsync(CancellationToken ct = default, bool isManual = true) =>
+        AdvanceAsync(ct, isManual, endedGeneration: null);
+
+    // isManual 决定是否遵循单曲循环。只有来自曲终的请求才会因原播放已暂停或被替换而失效。
+    private async Task AdvanceAsync(CancellationToken ct, bool isManual, long? endedGeneration)
     {
         YieldPreload();
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop && _apiClient is not null)
@@ -1005,8 +1018,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         else if (_libraryQueue is not null)
             await PlayLibraryIndexAsync(nextIndex, null, ct, 1,
-                PlaybackMode is PlaybackMode.RepeatAll or PlaybackMode.Shuffle).ConfigureAwait(false);
-        else await PlayQueueIndexAsync(nextIndex, null, ct).ConfigureAwait(false);
+                PlaybackMode is PlaybackMode.RepeatAll or PlaybackMode.Shuffle, endedGeneration: endedGeneration).ConfigureAwait(false);
+        else await SelectQueueIndexAsync(nextIndex, null, ct, null, endedGeneration).ConfigureAwait(false);
     }
 
     public async Task PreviousAsync(CancellationToken ct = default)
@@ -2237,7 +2250,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     CancelSleep();
                     advance = PauseLocalForSleepAsync(true);
                 }
-                else advance = ViewingLocal ? NextAsync(isManual: false) : AdvanceBackgroundLocalTrackAsync(CancellationToken.None);
+                else advance = ViewingLocal
+                    ? AdvanceAsync(CancellationToken.None, isManual: false, endedGeneration: current)
+                    : AdvanceBackgroundLocalTrackAsync(CancellationToken.None);
             }).ConfigureAwait(false);
             if (advance != null) await advance.ConfigureAwait(false);
         }

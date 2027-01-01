@@ -67,12 +67,12 @@ public sealed partial class PlaybackStore
             return new(true, "已换版本，播放时从原进度继续");
         }
         var wasEnding = PauseAtEnd;
-        await PlayResolvedTrackAsync(replacement, null, 0, position, ct);
+        await PlayResolvedTrackAsync(replacement, position, ct);
         if (!Current() || CurrentTrack?.Id != replacement.Id) return new(false, "当前播放已变化");
         if (_engineStopped)
         {
             Replace(original);
-            await PlayResolvedTrackAsync(original, null, 0, position, CancellationToken.None);
+            await PlayResolvedTrackAsync(original, position, CancellationToken.None);
             if (wasEnding && Current()) PauseAfterCurrent();
             return new(false, "这个版本暂不可用，已还原原版本");
         }

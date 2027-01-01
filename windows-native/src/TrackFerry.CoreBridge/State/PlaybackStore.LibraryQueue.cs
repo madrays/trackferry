@@ -278,7 +278,8 @@ public sealed partial class PlaybackStore
     }
 
     private async Task PlayLibraryIndexAsync(
-        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null)
+        int index, TimeSpan? position, CancellationToken ct, int step = 0, bool wrap = false, ulong? shuffleSeed = null,
+        long? endedGeneration = null)
     {
         YieldPreload();
         var request = Interlocked.Increment(ref _queueRequest);
@@ -297,16 +298,14 @@ public sealed partial class PlaybackStore
                     await StopAsync(ct).ConfigureAwait(false);
                 return;
             }
-            var accepted = false;
-            await RunOnUiAsync(() =>
+            await PlaySelectionAsync(() =>
             {
-                if (request != Volatile.Read(ref _queueRequest) || !ReferenceEquals(library, _libraryQueue)) return;
+                if (!ViewingLocal || request != Volatile.Read(ref _queueRequest) ||
+                    !ReferenceEquals(library, _libraryQueue)) return null;
                 _libraryIndex = selection.Index;
                 ApplyLibraryPage(selection.Page, keepPrediction: true);
-                accepted = true;
-            }).ConfigureAwait(false);
-            if (accepted)
-                await PlayLibrarySelectionAsync(library, selection, request, position, ct).ConfigureAwait(false);
+                return selection.Track;
+            }, null, position, ct, endedGeneration: endedGeneration).ConfigureAwait(false);
         }
         catch (ObjectDisposedException) { }
         catch (Exception e) when (e is IOException or InvalidDataException)
@@ -321,7 +320,7 @@ public sealed partial class PlaybackStore
         LibraryPlaybackQueue library, LibraryPlaybackQueue.Selection selection, long request, TimeSpan? position, CancellationToken ct)
     {
         if (ViewingLocal && ReferenceEquals(library, _libraryQueue) && request == Volatile.Read(ref _queueRequest))
-            await PlayResolvedTrackAsync(selection.Track, null, 0, position, ct).ConfigureAwait(false);
+            await PlayResolvedTrackAsync(selection.Track, position, ct).ConfigureAwait(false);
     }
 
     private void EditLibraryQueue(Func<LibraryPlaybackQueue, int> edit, int current)

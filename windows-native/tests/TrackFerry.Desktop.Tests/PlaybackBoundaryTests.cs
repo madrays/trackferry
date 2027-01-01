@@ -79,6 +79,32 @@ public sealed partial class PlaybackPreloadTests
         public override void OperationCompleted() => Done.TrySetResult();
     }
 
+    private static async Task StartPair(Scene s, bool library)
+    {
+        if (library)
+        {
+            var tracks = Enumerable.Range(0, ListRules.Page + 1).Select(i => First with { Id = $"{101+i}" }).ToArray();
+            await s.Store.RestoreAfterUpdateAsync(new PlaybackUpdateState(tracks, 0, "album", false, First.Id, true, 0,
+                PlaybackMode.Sequential, 0));
+        }
+        else await s.Store.PlayQueueAsync([First, Next]);
+    }
+
+    // 等待异步事件处理真正结束，避免依靠延时断言“没有重播”。
+    private static Task RaiseEnd(Scene s)
+    {
+        var completion = new EndCompletion();
+        var before = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(completion);
+            s.Audio.Running = false;
+            s.Audio.End();
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(before); }
+        return completion.Done.Task;
+    }
+
     [Theory]
     [InlineData("sleep")]
     [InlineData("mv")]
@@ -93,19 +119,8 @@ public sealed partial class PlaybackPreloadTests
             await s.Store.SelectOutputTargetAsync(new("fixture", "电视", OutputTargetKind.AndroidTv, "", true, false));
         Action? delayed = null;
         s.Store.SetUiDispatcher(action => delayed = action);
-        var completion = new EndCompletion();
-        var before = SynchronizationContext.Current;
-        try
-        {
-            SynchronizationContext.SetSynchronizationContext(completion);
-            s.Audio.Running = false;
-            s.Audio.End();
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(before);
-            s.Store.SetUiDispatcher(null);
-        }
+        var completed = RaiseEnd(s);
+        s.Store.SetUiDispatcher(null);
         Assert.NotNull(delayed);
         if (pause == "mv") s.Store.Mv.Pause();
         else if (pause == "manual") await s.Store.TogglePlayPauseAsync();
@@ -117,10 +132,63 @@ public sealed partial class PlaybackPreloadTests
         }
         Assert.False(s.Audio.Running);
         delayed();
-        await completion.Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await completed.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.False(s.Audio.Running);
         Assert.Single(s.Audio.Opened);
         Assert.Equal(First.Id, s.Store.CaptureSessionSnapshot()!.TrackId);
+    }
+
+    [Theory]
+    [InlineData(false, "sleep")]
+    [InlineData(false, "mv")]
+    [InlineData(false, "replace")]
+    [InlineData(true, "sleep")]
+    [InlineData(true, "mv")]
+    public async Task PausingWhileTheEndedSongSelectsItsSuccessorWins(bool library, string pause)
+    {
+        using var s = new Scene();
+        await StartPair(s, library);
+        var posted = new TaskCompletionSource<Action>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatches = 0;
+        s.Store.SetUiDispatcher(action =>
+        {
+            if (Interlocked.Increment(ref dispatches) == 2) posted.TrySetResult(action);
+            else action();
+        });
+        var completed = RaiseEnd(s);
+        var install = await posted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        s.Store.SetUiDispatcher(null);
+        if (pause == "replace") await s.Store.PlayQueueIndexAsync(0);
+        else if (pause == "mv") s.Store.Mv.Pause();
+        else
+        {
+            s.Store.ScheduleSleep(s.Store.ActiveOutputTarget, s.Now);
+            await s.Store.CheckSleepAsync();
+        }
+        install();
+        await completed.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(pause == "replace", s.Audio.Running);
+        Assert.Equal(pause == "replace" ? 2 : 1, s.Audio.Opened.Count);
+        Assert.Equal(First.Id, s.Store.CaptureSessionSnapshot()!.TrackId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EndPublishesTheNewPositionAndSongInOneUiTurn(bool library)
+    {
+        using var s = new Scene();
+        await StartPair(s, library);
+        var split = false;
+        s.Store.SetUiDispatcher(action =>
+        {
+            action();
+            if (s.Store.Queue[s.Store.CurrentQueueIndex].Id != s.Store.CurrentTrack?.Id) split = true;
+        });
+        var completed = RaiseEnd(s);
+        await completed.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, s.Store.CurrentQueueIndex);
+        Assert.False(split);
     }
 
     [Fact]
