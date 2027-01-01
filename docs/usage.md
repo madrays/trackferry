@@ -400,7 +400,7 @@ MV 单独放在别处时，管理员可以在网页、安卓手机或 Windows �
 
 #### 音乐文件夹能认哪些文件
 
-- 音频支持 mp3、flac、m4a、aac、ogg、wav 和 [wma](configuration.md#普通-wma-歌曲)。
+- 支持常见音频和 [APE、WavPack、DSD 等格式](configuration.md#更多音频格式)。[普通 WMA](configuration.md#普通-wma-歌曲) 仍可单独设置音箱转码。
 - `.strm`：文件里写网盘直链或本地路径，当一首歌收录。扫描只读这一行字，不联网。`晴天.flac.strm` 这样的名字能认出原格式。
 - `.m3u8`、`.m3u` 歌单：自动出现在歌单里，按路径对上曲库的歌，只读。
 - HLS 音频流（分片的 `.m3u8`）：当一首歌收录，播放要用带 ffmpeg 的镜像。不支持直播流。

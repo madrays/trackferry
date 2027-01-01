@@ -520,9 +520,12 @@ components:
         size:
           type: integer
           format: int64
+        can_push:
+          type: boolean
+          description: 当前是否可推送至音箱或投屏。省略表示未知，本机播放不受限制。
         media_version:
           type: string
-          description: 音频内容版本。本地 CUE 分轨按单曲区间和音频版本生成。普通 WMA 对应原件 ETag，飞牛 CUE 分轨和独立 DTS 对应已核验单曲的 ETag，均去掉引号。
+          description: 音频内容版本。飞牛分轨和独立 DTS 未准备完时省略且 size 为零。本地 CUE 分轨按单曲区间和音频版本生成。普通 WMA 对应原件 ETag，飞牛 CUE 分轨和独立 DTS 对应已核验单曲的 ETag，均去掉引号。
         cover:
           type: string
         favorite:
@@ -1389,6 +1392,12 @@ paths:
           schema:
             type: string
             enum: [mp3, aac]
+        - name: originals
+          in: query
+          description: 本机能直接解码的扩展格式名，以逗号分隔。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
+          schema:
+            type: string
+            example: opus,ape,wv
         - name: wma
           in: query
           description: 仅用于音乐文件夹和飞牛音乐的普通 WMA。仅当 wma=original 且 quality 为原音质时返回 WMA 原件。省略 wma、指定 mp3 或选择压缩码率时均返回 MP3 320k，忽略 codec 偏好。
@@ -1444,7 +1453,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '502':
-          description: 无法生成 WMA 兼容 MP3 或取得已核验的飞牛单曲
+          description: 无法生成兼容 MP3 或取得已核验的飞牛单曲
 
   /api/client/v1/download/{ref}:
     get:
@@ -1470,6 +1479,12 @@ paths:
           schema:
             type: string
             enum: [mp3, aac]
+        - name: originals
+          in: query
+          description: 本机能直接解码的扩展格式名，以逗号分隔。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
+          schema:
+            type: string
+            example: opus,ape,wv
         - name: wma
           in: query
           description: 仅用于音乐文件夹和飞牛音乐的普通 WMA。原音质默认下载 .wma 原件，指定 wma=mp3 则下载 MP3 320k。指定数字 quality 时按该码率下载 MP3，忽略 wma 和 codec 偏好。
@@ -1505,7 +1520,7 @@ paths:
         '304':
           description: ETag 未变更
         '502':
-          description: 无法生成 WMA 兼容 MP3 或取得已核验的飞牛单曲
+          description: 无法生成兼容 MP3 或取得已核验的飞牛单曲
 
   /api/client/v1/cover/{id}:
     get:
@@ -2916,6 +2931,7 @@ paths:
   /api/client/v1/handoff:
     post:
       summary: 将当前播放队列与进度接力至小爱音箱或电视
+      description: 音箱和投屏不能接收当前曲目时返回 409 cannot_push，原播放继续。列表保留全部条目。
       tags: [Outputs]
       security:
         - DeviceBearer: []
@@ -2934,6 +2950,9 @@ paths:
                 type: object
                 required: [confirmed]
                 properties:
+                  skipped:
+                    type: integer
+                    description: 音箱或投屏遍历时跳过的首数
                   confirmed:
                     type: boolean
                     enum: [true]
