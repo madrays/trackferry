@@ -699,14 +699,6 @@ public sealed class PlaybackStoreTests
         }
     }
 
-    private static Task AdvanceBackgroundAsync(PlaybackStore store)
-    {
-        var advance = typeof(PlaybackStore).GetMethod("AdvanceBackgroundLocalTrackAsync",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        Assert.NotNull(advance);
-        return (Task)advance.Invoke(store, [CancellationToken.None])!;
-    }
-
     [Theory]
     [InlineData("pause", false, 0)]
     [InlineData("seek", true, 75)]
@@ -727,7 +719,7 @@ public sealed class PlaybackStoreTests
         await audio.SeekAsync(first.Duration);
         var stream = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         ((PlaybackStub)repo).Stream = stream;
-        var advance = AdvanceBackgroundAsync(store);
+        var advance = store.HandleLocalEndAsync();
         Assert.False(advance.IsCompleted);
         if (action == "mv") store.Mv.Pause();
         else if (action != "background")
@@ -784,7 +776,7 @@ public sealed class PlaybackStoreTests
         Assert.True(dispatchCount > 0);
 
         // S2：远端视角下触发后台本机曲终推进，切回本机后应已静默推进至第二首且未向远端发 next
-        await AdvanceBackgroundAsync(store);
+        await store.HandleLocalEndAsync();
 
         var local = new OutputTarget("local-desktop", "本机桌面 (WASAPI)", OutputTargetKind.LocalDesktop, "WASAPI", true, true);
         await store.SelectOutputTargetAsync(local);

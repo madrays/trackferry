@@ -138,7 +138,9 @@ public sealed partial class PlaybackStore
         public void Next() => _ = AfterOutputAsync(() =>
         {
             store._mvHolds = false;
-            return store.ViewingLocal ? store.NextAsync() : store.AdvanceBackgroundAsync(isManual: true, CancellationToken.None);
+            if (store.ViewingLocal) return store.NextAsync();
+            store._savedLocalPlaying = true;
+            return store.AdvanceLocalAsync(CancellationToken.None, true, store._playRequestGeneration);
         });
 
         /// <summary>独占输出还回来以后再出声；这之前也算在放，免得又被别处当成停着。</summary>

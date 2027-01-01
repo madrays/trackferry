@@ -282,28 +282,44 @@ public sealed partial class PlaybackStore
         long? endedGeneration = null)
     {
         YieldPreload();
-        var request = Interlocked.Increment(ref _queueRequest);
-        var library = _libraryQueue;
+        var view = _view;
+        var request = ViewingLocal ? Interlocked.Increment(ref _queueRequest) : Volatile.Read(ref _queueRequest);
+        var library = LocalLibrary;
         if (library is null) return;
+        bool Current() => ReferenceEquals(library, LocalLibrary) &&
+            (request == Volatile.Read(ref _queueRequest) || endedGeneration != null && view != _view);
         Volatile.Write(ref _choosingLibrary, request);
         try
         {
             var selection = await Task.Run(() => library.Select(index, QueuePageSize, step, wrap, shuffleSeed), ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || request != Volatile.Read(ref _queueRequest)) return;
+            if (ct.IsCancellationRequested) return;
             if (selection is null)
             {
-                if (step == 0 && shuffleSeed is null)
-                    await RunOnUiAsync(() => StatusBanner = "这首歌已移出曲库。").ConfigureAwait(false);
-                else
-                    await StopAsync(ct).ConfigureAwait(false);
+                Task? stop = null;
+                await RunOnUiAsync(() =>
+                {
+                    if (!Current() || !CanPublish(view, endedGeneration)) return;
+                    if (step == 0 && shuffleSeed is null) StatusBanner = "这首歌已移出曲库。";
+                    else stop = FinishLocalQueueAsync(ct, isManual: endedGeneration == null);
+                }).ConfigureAwait(false);
+                if (stop != null) await stop.ConfigureAwait(false);
                 return;
             }
             await PlaySelectionAsync(() =>
             {
-                if (!ViewingLocal || request != Volatile.Read(ref _queueRequest) ||
-                    !ReferenceEquals(library, _libraryQueue)) return null;
-                _libraryIndex = selection.Index;
-                ApplyLibraryPage(selection.Page, keepPrediction: true);
+                if (!Current()) return null;
+                if (ViewingLocal)
+                {
+                    _libraryIndex = selection.Index;
+                    ApplyLibraryPage(selection.Page, keepPrediction: true);
+                }
+                else
+                {
+                    _savedLocalQueue = selection.Page.Rows.Select(row => row ?? UnavailableTrack).ToList();
+                    _savedLibraryOffset = selection.Page.Offset;
+                    _savedLibraryIndex = selection.Index;
+                    _savedLocalQueueIndex = selection.Index - selection.Page.Offset;
+                }
                 return selection.Track;
             }, null, position, ct, endedGeneration: endedGeneration).ConfigureAwait(false);
         }

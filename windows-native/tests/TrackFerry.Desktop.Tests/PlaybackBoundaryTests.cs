@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.State;
 using Xunit;
@@ -243,5 +244,49 @@ public sealed partial class PlaybackPreloadTests
         s.Tick(1);
         Assert.Equal([First.Id, Next.Id], s.History);
         Assert.Single(player.Opened);
+    }
+
+    [Theory]
+    [InlineData("sleep")]
+    [InlineData("return")]
+    [InlineData("return-sleep")]
+    public async Task RemoteViewAtEndUsesLocalIntentAfterPageRead(string action)
+    {
+        using var s = new Scene();
+        await StartPair(s, library: true);
+        var local = s.Store.ActiveOutputTarget;
+        var remote = new OutputTarget("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false);
+        await s.Store.SelectOutputTargetAsync(remote);
+        // 用带读屏障的同内容队列替换存档里的队列，精确停在曲终选择下一页期间。
+        var field = typeof(PlaybackStore).GetField("_savedLibraryQueue",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var library = (LibraryPlaybackQueue)field.GetValue(s.Store)!;
+        var rows = library.Complete(default);
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        field.SetValue(s.Store, new SelectionPlaybackQueue(rows, () =>
+        {
+            if (reading.TrySetResult()) return release.Wait(TimeSpan.FromSeconds(10));
+            return true;
+        }));
+        library.Dispose();
+        var done = RaiseEnd(s);
+        try
+        {
+            await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (action.StartsWith("return")) await s.Store.SelectOutputTargetAsync(local);
+            if (action.EndsWith("sleep"))
+            {
+                s.Store.ScheduleSleep(local, s.Now);
+                await s.Store.CheckSleepAsync();
+            }
+        }
+        finally { release.Set(); }
+        await done.WaitAsync(TimeSpan.FromSeconds(5));
+        var advance = action == "return";
+        Assert.Equal(advance, s.Audio.Running);
+        Assert.Equal(advance ? 2 : 1, s.Audio.Opened.Count);
+        Assert.Equal(advance ? 1 : 0, s.Store.CaptureSessionSnapshot()!.Index);
+        Assert.Equal(action == "sleep" ? remote : local, s.Store.ActiveOutputTarget);
     }
 }
