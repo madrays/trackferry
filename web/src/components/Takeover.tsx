@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type Device, type TakeoverRun } from '../api';
 import { deviceTitle } from '../copy';
 import { Notice } from './Notice';
+import { Segments } from './Segments';
 import { RunRow } from './Run';
 
 /** Interrupts Xiao AI on one speaker through the same loop a real takeover uses. */
@@ -60,9 +61,9 @@ export function Takeover({ devices, one }: { devices: Device[]; /** Inside one s
           {!one && <div className="segmented" role="group" aria-label="音箱">
             {devices.map((d) => <button key={d.device_id} type="button" className={`seg ${d.device_id === target?.device_id ? 'on' : ''}`} aria-pressed={d.device_id === target?.device_id} onClick={() => setDevice(d.device_id)}>{deviceTitle(d)}</button>)}
           </div>}
-          <div className="segmented" role="group" aria-label="测试音频">
-            {([['tone', '提示音'], ['library', '曲库随机一首']] as const).map(([v, l]) => <button key={v} type="button" className={`seg ${source === v ? 'on' : ''}`} aria-pressed={source === v} onClick={() => setSource(v)}>{l}</button>)}
-          </div>
+          <Segments label="测试音频" value={source} onChange={setSource} items={[
+            { value: 'tone', label: '提示音' }, { value: 'library', label: '曲库随机一首' },
+          ]} />
           <button className="btn" onClick={start} disabled={busy || !ready || running}>
             {busy || running ? <><span className="spinner spinner-tiny" />正在接管…</> : '开始测试'}
           </button>

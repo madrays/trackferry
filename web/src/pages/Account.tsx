@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { scrollBehavior } from '../nav';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Account as AccountT, type Device, type LinkResult, type UpdateStatus } from '../api';
@@ -61,12 +62,13 @@ type LibKey = LibSource | 'order';
 const LIBS_SEEN = 'tf-settings-libs';
 const seenLibs = (): Partial<Record<LibKey, Light>> => { try { return JSON.parse(localStorage.getItem(LIBS_SEEN) || '{}') ?? {}; } catch { return {}; } };
 
-export function Account({ account, devices = [], build, startScanning, onChanged, onLogout, modeActions }: {
+export function Account({ account, devices = [], build, startScanning, openAt, onChanged, onLogout, modeActions }: {
   modeActions: ModeActions;
   account: AccountT;
   devices?: Device[];
   build: { version: string; commit: string };
   startScanning: boolean;
+  openAt?: string;
   onChanged: () => Promise<void>;
   onLogout: () => void;
 }) {
@@ -229,6 +231,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
     }, 340);
   };
 
+  useEffect(() => { if (openAt === 'address' || openAt === 'xiaomi') go(openAt); }, [openAt]);
   const explanation = linkedNow?.sync ? explainSync(linkedNow.sync) : null;
 
   return (
@@ -351,6 +354,7 @@ export function Account({ account, devices = [], build, startScanning, onChanged
                 <Setting id="xiaomi" force={scanning} icon={<SourceIcon name="xiaomi" />} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
                   says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '用来读取音箱听到的话和控制播放'}
                   actions={scanning ? undefined : <><button className={`btn ${account.linked && !account.relink_required ? '' : 'btn-primary'}`} onClick={() => setScanning(true)}>{account.linked ? '重新登录' : '关联小米账号'}</button>{account.linked && !confirmUnlink && <button className="btn btn-quiet" onClick={() => setConfirmUnlink(true)}>解除关联</button>}</>}>
+                    {account.relink_required && <DiagnosisLink report={account.diagnosis} />}
                     {account.linked && <dl className="kv">
                       {account.user_id && <div><dt>小米 ID</dt><dd className="mono">{account.user_id}</dd></div>}
                       {account.linked_at && <div><dt>关联</dt><dd>{timeAgo(account.linked_at)}</dd></div>}

@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type CacheStatus, type FillStatus, type Quality, type SourceHealth } from '../api';
 import { clock } from '../copy';
@@ -39,7 +40,7 @@ export function Sources({ onLight }: { onLight: (l: Light) => void }) {
             <li key={s.source} className={s.enabled ? '' : 'off'}>
               <span className="source-no num">{i + 1}</span>
               <SourceIcon name={s.source} />
-              <span className="source-state"><b>{stopLabel[s.source]}</b>{s.source === 'netease' && s.enabled && !down(s) && !s.last_error ? <Netease /> : <small>{!s.enabled ? '已关闭' : down(s) ? <span className="bad">连续失败，{clock(s.open_until_ms!).slice(0, 5)} 后再试</span> : s.last_at_ms ? `上次 ${clock(s.last_at_ms).slice(0, 5)}` : '启动后还没用过'}{s.last_error && s.enabled ? `，${s.last_error}` : ''}</small>}</span>
+              <span className="source-state"><b>{stopLabel[s.source]}</b>{s.source === 'netease' && s.enabled && !down(s) && !s.last_error ? <Netease /> : <small>{!s.enabled ? '已关闭' : down(s) ? <span className="bad">连续失败，{clock(s.open_until_ms!).slice(0, 5)} 后再试</span> : s.last_at_ms ? `上次 ${clock(s.last_at_ms).slice(0, 5)}` : '启动后还没用过'}{s.last_error && s.enabled ? `，${s.last_error}` : ''}</small>}{s.enabled && <DiagnosisLink report={s.diagnosis} />}</span>
               <span className="source-time num">{s.enabled && s.last_at_ms ? ms(s.last_ms) : ''}</span>
               <span className="source-rate">{all > 0 && <><i><i style={{ width: `${s.ok / all * 100}%` }} /></i><small className="num">{s.ok} / {all}</small></>}</span>
               <label className="switch"><input type="checkbox" role="switch" checked={s.enabled} onChange={(e) => set(s, e.target.checked)} aria-label={`使用${stopLabel[s.source]}`} /><span /></label>

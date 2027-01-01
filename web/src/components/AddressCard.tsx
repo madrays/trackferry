@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type PublicURL, type PublicURLCheck } from '../api';
 import { LinkIcon, Setting, type Light } from './Setting';
@@ -140,6 +141,7 @@ export function AddressCard({ onLight }: { onLight?: (l: Light) => void }) {
           </div>
         )}
 
+        <DiagnosisLink report={check?.diagnosis} />
         {(showHerePill || lanOptions.length > 0 || showConfigPill) ? (
           <div className="addr-quick">
             {showHerePill && (

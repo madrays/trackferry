@@ -1,3 +1,4 @@
+import { DiagnosisLink } from '../components/Diagnosis';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, sourceScan, type FeiniuDiscovery, type FeiniuInfo, type LibraryStatus } from '../api';
 import { Notice } from './Notice';
@@ -181,7 +182,8 @@ export function FeiniuCard({ onLight }: { onLight: (l: Light) => void }) {
             <div className="kept"><div><b>自动同步</b><small>飞牛里新加的歌、收藏和歌单隔多久读一次，没变化时几乎不费资源</small></div>
               <Pick label="自动同步" value={lib.every_minutes ?? 360} choices={[5, 15, 30, 60, 180, 360, 720, 1440].map((m) => ({ value: m, label: m < 60 ? `每 ${m} 分钟` : `每 ${m / 60} 小时` })).concat({ value: 0, label: '关' })} onPick={every} /></div>
             {!running && report?.skipped_by && <Skipped by={report.skipped_by} some={report.skipped_some} />}
-            {report?.error && <p className="field-error">{report.error}</p>}
+            {!running && <DiagnosisLink report={report?.diagnosis} />}
+          {report?.error && <p className="field-error">{report.error}</p>}
             <dl className="kv">
               <div><dt>地址</dt><dd className="mono">{f.base}</dd></div>
               {f.version && <div><dt>版本</dt><dd className="num">{f.version}</dd></div>}
