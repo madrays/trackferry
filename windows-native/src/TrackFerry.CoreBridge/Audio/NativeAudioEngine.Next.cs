@@ -10,7 +10,7 @@ internal interface IGaplessEngine
 internal interface IPreparedNext : IDisposable
 {
     bool Arm();
-    bool Started(bool cancel);
+    bool Selected(bool cancel);
 }
 
 public sealed partial class NativeAudioEngine : IGaplessEngine
@@ -42,7 +42,7 @@ public sealed partial class NativeAudioEngine : IGaplessEngine
             return TfAudioNative.tf_audio_desktop_queue_next(owner._nativeHandle!, source, token) != 0;
         }
 
-        public bool Started(bool cancel)
+        public bool Selected(bool cancel)
         {
             if (!owner.IsNativeActiveForCurrentTrack ||
                 TfAudioNative.tf_audio_desktop_transitioned(owner._nativeHandle!, token, cancel ? (byte)1 : (byte)0) == 0)

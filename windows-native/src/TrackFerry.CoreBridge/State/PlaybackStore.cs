@@ -222,11 +222,6 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         choice.Record(song);
     }
 
-    private void Heard(TrackItem song)
-    {
-        ConfirmSearch(song, Volatile.Read(ref _playRequestGeneration));
-        LocalPlaybackStarted?.Invoke(song);
-    }
     public event EventHandler<bool>? PlaybackStateChanged;
 
     public PlaybackStore(
@@ -2146,9 +2141,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (_disposed || (ViewingLocal ? _engineStopped : !_homeAllowed)) return;
         if (ActiveOutputTarget.Kind != OutputTargetKind.LocalDesktop)
         {
-            if (_savedLocalPlaying && _savedLocalTrack is { } background && _audioEngine.ReadClockSnapshot().IsPlaying != 0 &&
-                Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
-                Heard(background);
+            if (_savedLocalPlaying && _savedLocalTrack is { } background)
+                ObserveLocalStart(background, _audioEngine.ReadClockSnapshot());
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
             if (IsPlaying && !_isUserScrubbing && !_hasPendingSeek && elapsed >= 0 && elapsed < 3600)
             {
@@ -2170,9 +2164,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (PendingBackgroundLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
         if (AcceptTransition()) return;
-        if (snap.IsPlaying != 0 && !_engineStopped && CurrentTrack is { } heard &&
-            Interlocked.Exchange(ref _pendingHistory, -1) == Volatile.Read(ref _playRequestGeneration))
-            Heard(heard);
+        if (CurrentTrack is { } local) ObserveLocalStart(local, snap);
         ConsiderPreload(snap);
         BufferedSeconds = snap.BufferedSeconds;
         if (snap.DurationSeconds > 0.5)

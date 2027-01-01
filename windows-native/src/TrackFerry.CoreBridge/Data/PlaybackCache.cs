@@ -108,12 +108,12 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
     private void CheckTransition(bool cancel)
     {
         if (_queued is not { } queued) return;
-        var started = queued.Audio.Started(cancel);
-        if (!started && !cancel) return;
+        var selected = queued.Audio.Selected(cancel);
+        if (!selected && !cancel) return;
         _queued = null;
         queued.Audio.Dispose();
         _tries = 0;
-        if (!started) return;
+        if (!selected) return;
         _version++;
         _committed = queued.Commit;
         var previous = _playing;

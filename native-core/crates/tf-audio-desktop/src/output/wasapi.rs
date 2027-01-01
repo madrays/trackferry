@@ -99,6 +99,11 @@ impl AudioBackend for WasapiBackend {
     }
 
     fn output_latency_ms(&self) -> u64 {
+        #[cfg(target_os = "windows")]
+        if let (Some(stream), Some(format)) = (&self.inner, self.active) {
+            let held = stream.partial.len() as u64 / u64::from(format.channels.max(1));
+            return self.latency_ms + (held * 1000).div_ceil(u64::from(format.sample_rate.max(1)));
+        }
         self.latency_ms
     }
 
@@ -176,7 +181,7 @@ mod win_impl {
         bits_per_sample: u16,
         started: bool,
         exclusive: bool,
-        partial: Vec<f32>,
+        pub(super) partial: Vec<f32>,
     }
 
     unsafe impl Send for WasapiStream {}

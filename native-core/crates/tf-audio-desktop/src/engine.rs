@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -116,7 +116,6 @@ struct SharedAtomics {
     volume_bits: AtomicU32,
     exclusive: AtomicBool,
     next: Mutex<NextSlot>,
-    first_write_done: Condvar,
     seek_generation: AtomicU64,
     seekable: AtomicBool,
     frame_sequence: AtomicU64,
@@ -173,7 +172,6 @@ impl DesktopAudioEngine {
             volume_bits: AtomicU32::new(0.85f32.to_bits()),
             exclusive: AtomicBool::new(false),
             next: Mutex::default(),
-            first_write_done: Condvar::new(),
             seek_generation: AtomicU64::new(0),
             seekable: AtomicBool::new(true),
             frame_sequence: AtomicU64::new(0),
@@ -335,7 +333,6 @@ impl DesktopAudioEngine {
         let mut slot = self.shared.next.lock().unwrap();
         if token == 0
             || slot.pending.is_some()
-            || slot.writing.is_some()
             || !self.shared.is_playing.load(Ordering::Acquire)
             || source.format_info().sample_rate != self.shared.sample_rate.load(Ordering::Relaxed)
         {
@@ -347,16 +344,10 @@ impl DesktopAudioEngine {
 
     pub(crate) fn transitioned(&self, token: u64, cancel: bool) -> bool {
         let mut slot = self.shared.next.lock().unwrap();
-        if cancel {
-            if slot.pending.as_ref().is_some_and(|p| p.0 == token) {
-                slot.pending = None;
-            }
-            // 已送往输出后无法撤销。只有同步撤销需要等这一次写入的结果，普通时钟轮询不等待。
-            while slot.writing == Some(token) {
-                slot = self.shared.first_write_done.wait(slot).unwrap();
-            }
+        if cancel && slot.pending.as_ref().is_some_and(|p| p.0 == token) {
+            slot.pending = None;
         }
-        token != 0 && token == slot.started
+        token != 0 && token == slot.selected
     }
 
     pub fn pause(&self) -> AudioResult<()> {
@@ -511,53 +502,6 @@ impl Drop for DesktopAudioEngine {
         let _ = self.tx.send(EngineCommand::Shutdown);
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
-        }
-    }
-}
-
-struct FirstBlock {
-    source: Box<dyn PcmSource>,
-    samples: Vec<f32>,
-    frames: usize,
-}
-
-impl SharedAtomics {
-    // 先取到旧曲的最后一段或 EOF，再认领下一项。等待旧曲缓冲时仍可以撤销。
-    fn begin_first_write(&self, current: &dyn PcmSource, limit: usize) -> Option<FirstBlock> {
-        let mut source = {
-            let mut slot = self.next.lock().unwrap();
-            if !slot.ready(current) {
-                return None;
-            }
-            let (token, source) = slot.pending.take()?;
-            slot.writing = Some(token);
-            source
-        };
-        let mut samples = Vec::with_capacity(2048);
-        if let Ok(frames) = source.read_frames(&mut samples, limit) {
-            if frames > 0 {
-                return Some(FirstBlock {
-                    source,
-                    samples,
-                    frames,
-                });
-            }
-        }
-        // 未备好时保留旧曲全部采样，实际曲终交给原路径重试。
-        self.finish_first_write(None);
-        None
-    }
-
-    fn finish_first_write(&self, accepted: Option<&dyn PcmSource>) {
-        let mut slot = self.next.lock().unwrap();
-        if let Some(token) = slot.writing.take() {
-            if let Some(source) = accepted {
-                self.duration_ms
-                    .store(source.format_info().duration_ms, Ordering::Relaxed);
-                self.seekable.store(source.is_seekable(), Ordering::Relaxed);
-                slot.started = token;
-            }
-            self.first_write_done.notify_all();
         }
     }
 }
@@ -928,7 +872,6 @@ fn run_audio_worker(
             continue;
         };
 
-        let mut first_write = false;
         let block = if let Some(old) = &mut overlap {
             old.read(src.as_mut(), &mut pcm_buf, 1024)
         } else {
@@ -942,44 +885,51 @@ fn run_audio_worker(
                 Some((before, _)) => (before.min(1024) as usize, 0),
                 None => (1024, 0),
             };
-            src.read_frames(&mut pcm_buf, count).map(|frames| {
-                if frames > 0 && fade_frames == 0 {
-                    return frames;
+            let read = src.read_frames(&mut pcm_buf, count);
+            if matches!(read, Ok(n) if n == 0 || fade_frames > 0) {
+                // 只有这里交换音源，同时交接编号和时钟。声卡失败后恢复的也是这个音源。
+                let mut slot = shared.next.lock().unwrap();
+                if slot.ready(src.as_ref()) {
+                    let (token, next) = slot.pending.take().unwrap();
+                    let previous = std::mem::replace(src, next);
+                    slot.selected = token;
+                    shared.position_ms.store(0, Ordering::Relaxed);
+                    shared
+                        .duration_ms
+                        .store(src.format_info().duration_ms, Ordering::Relaxed);
+                    shared.seekable.store(src.is_seekable(), Ordering::Relaxed);
+                    drop(slot);
+                    if !pcm_buf.is_empty() && fade_frames > 0 {
+                        overlap = Some(Overlap {
+                            source: previous,
+                            tags: gain,
+                            total: fade_frames,
+                            done: 0,
+                            tail: std::mem::take(&mut pcm_buf),
+                        });
+                    }
+                    gain = src.replay_gain();
+                    rg = gain.limiter(rg.mode);
+                    continue;
                 }
-                let limit = if frames == 0 { 1024 } else { frames };
-                let Some(head) = shared.begin_first_write(src.as_ref(), limit) else {
-                    return frames;
-                };
-                let previous = std::mem::replace(src, head.source);
-                let tail = std::mem::replace(&mut pcm_buf, head.samples);
-                if frames > 0 {
-                    overlap = Some(Overlap {
-                        source: previous,
-                        tags: gain,
-                        total: fade_frames,
-                        done: 0,
-                        tail,
-                    });
-                }
-                gain = src.replay_gain();
-                rg = gain.limiter(rg.mode);
-                first_write = true;
-                head.frames
-            })
+            }
+            read
         };
 
         match block {
             Ok(0) => {
                 // 未准备好或格式不匹配，按实际结束位置交给上层正常切歌。
-                let mut slot = shared.next.lock().unwrap();
-                slot.pending = None;
-                let position = src.position_ms();
-                shared.position_ms.store(position, Ordering::Relaxed);
-                shared.duration_ms.store(position, Ordering::Relaxed);
+                match backend.drain() {
+                    Ok(()) => {
+                        let position = src.position_ms();
+                        shared.position_ms.store(position, Ordering::Relaxed);
+                        shared.duration_ms.store(position, Ordering::Relaxed);
+                    }
+                    Err(error) => *shared.last_error.lock().unwrap() = Some(error.to_string()),
+                }
                 is_playing = false;
                 shared.is_playing.store(false, Ordering::Release);
-                drop(slot);
-                let _ = backend.drain();
+                shared.next.lock().unwrap().pending = None;
             }
             Ok(frames) => {
                 let mixed = overlap.is_some();
@@ -1017,21 +967,17 @@ fn run_audio_worker(
                         Ok(())
                     }
                 }) {
-                    if first_write {
-                        shared.finish_first_write(None);
-                    }
                     *shared.last_error.lock().unwrap() = Some(e.to_string());
                     is_playing = false;
                     shared.is_playing.store(false, Ordering::Relaxed);
                     continue;
                 }
 
-                // 按输出延迟推算真实出声时刻
-                let pos = src.position_ms().saturating_sub(latency_ms);
+                // 写入后才知道还有多少采样留在独占输出的未满整包中。
+                let pos = src
+                    .position_ms()
+                    .saturating_sub(backend.output_latency_ms());
                 shared.position_ms.store(pos, Ordering::Relaxed);
-                if first_write {
-                    shared.finish_first_write(Some(src.as_ref()));
-                }
                 // 无声卡测试后端按轻微节流推进，避免空转吃满单核同时保证测试高速完成
                 if shared.backend_name == "null" {
                     thread::sleep(Duration::from_millis(2));
@@ -1058,6 +1004,7 @@ mod tests {
         config: Option<OutputStreamConfig>,
         start: Option<mpsc::Receiver<()>>,
         fail_at: Option<usize>,
+        packet_frames: Option<usize>,
     }
     impl AudioBackend for Recorder {
         fn backend_name(&self) -> &'static str {
@@ -1084,13 +1031,24 @@ mod tests {
             }
             let mut output = self.output.lock().unwrap();
             if self.fail_at == Some(output.len() / 2) {
+                self.fail_at = None;
                 return Err(AudioError::OutputDevice("测试设备写入失败".into()));
             }
             output.extend_from_slice(buf);
             Ok(buf.len() / 2)
         }
         fn output_latency_ms(&self) -> u64 {
-            0
+            // 模拟独占整包输出，最后一段还在软件队列里，下一次写入才可能提交。
+            self.packet_frames.map_or(0, |packet| {
+                let held = self.output.lock().unwrap().len() / 2 % packet;
+                (held as u64 * 1000).div_ceil(48_000)
+            })
+        }
+        fn drain(&mut self) -> AudioResult<()> {
+            if self.output_latency_ms() > 0 {
+                return Err(AudioError::OutputDevice("未提交的末包".into()));
+            }
+            Ok(())
         }
         fn flush(&mut self) -> AudioResult<()> {
             Ok(())
@@ -1149,6 +1107,7 @@ mod tests {
             config: None,
             start: Some(rx),
             fail_at: None,
+            packet_frames: None,
         }));
         engine.set_volume(1.0).unwrap();
         engine.set_crossfade_ms(ms).unwrap();
@@ -1214,8 +1173,84 @@ mod tests {
         assert_eq!(&broken[12137 * 2..], &direct[12137 * 2..]);
     }
 
+    fn output_failure_at_seam(partial: bool) -> DesktopAudioEngine {
+        let (tx, rx) = mpsc::channel();
+        let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+            output: Arc::default(),
+            config: None,
+            start: Some(rx),
+            fail_at: Some(if partial { 12_137 + 1024 } else { 144_000 }),
+            packet_frames: partial.then_some(12_137),
+        }));
+        if partial {
+            engine.set_exclusive(true).unwrap();
+            engine
+                .play_file_sync("../../testdata/seam/0.flac", None, None, None)
+                .unwrap();
+        } else {
+            engine.set_crossfade_ms(3000).unwrap();
+            let wav = crate::decoder::encode_test_wav_bytes(48_000, 6000, 440.0);
+            let old = SymphoniaDecoder::open_bytes(wav, Some("wav")).unwrap();
+            engine.load_prepared(Box::new(old), None, false).unwrap();
+        }
+        assert!(engine.queue_next(7, Box::new(SynthAudioSource::new("test", 48000, 8000))));
+        tx.send(()).unwrap();
+        for _ in 0..2000 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(engine.snapshot().last_error.is_some());
+        engine
+    }
+
     #[test]
-    fn failed_first_write_never_publishes_the_incoming_song() {
+    fn resume_after_failed_three_second_fade_keeps_the_selected_source() {
+        let engine = output_failure_at_seam(false);
+        let selected = engine.transitioned(7, false);
+        let failed = engine.read_clock();
+        engine.pause_sync().unwrap();
+        engine.resume_sync().unwrap();
+        for _ in 0..1000 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(engine.read_clock().1, 8000);
+        assert_eq!((selected, failed), (true, (0, 8000, false)));
+    }
+
+    #[test]
+    fn partial_packet_without_device_output_keeps_new_clock_at_zero() {
+        let engine = output_failure_at_seam(true);
+        assert!(engine.transitioned(7, true));
+        assert_eq!(engine.read_clock(), (0, 8000, false));
+    }
+
+    #[test]
+    fn unsubmitted_last_packet_cannot_advance_the_bookmark_on_eof() {
+        let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+            output: Arc::default(),
+            config: None,
+            start: None,
+            fail_at: None,
+            packet_frames: Some(4096),
+        }));
+        engine.play_synth_sync("short", 48_000, 50).unwrap();
+        for _ in 0..500 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(engine.read_clock(), (0, 50, false));
+        assert!(engine.snapshot().last_error.is_some());
+    }
+
+    #[test]
+    fn first_write_error_keeps_new_identity_but_no_progress() {
         for fade in [0, 50] {
             let (tx, rx) = mpsc::channel();
             let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
@@ -1223,6 +1258,7 @@ mod tests {
                 config: None,
                 start: Some(rx),
                 fail_at: Some(12137 - fade * 48),
+                packet_frames: None,
             }));
             engine.set_crossfade_ms(fade as u32).unwrap();
             engine
@@ -1238,8 +1274,9 @@ mod tests {
                 thread::sleep(Duration::from_millis(2));
             }
             assert!(engine.snapshot().last_error.is_some());
-            assert!(!engine.transitioned(6, false), "fade={fade}");
-            assert_eq!(engine.read_clock().1, 252);
+            // 换源后不能撤回身份。失败的第一块不计进度。
+            assert!(engine.transitioned(6, false), "fade={fade}");
+            assert_eq!(engine.read_clock(), (0, 201, false));
         }
     }
 
@@ -1250,6 +1287,7 @@ mod tests {
             config: None,
             start: None,
             fail_at: None,
+            packet_frames: None,
         };
         sink.write_interleaved_f32(&[0.1, -0.2, 0.3, -0.4]).unwrap();
         assert_eq!(*sink.output.lock().unwrap(), [0.1, -0.2, 0.3, -0.4]);

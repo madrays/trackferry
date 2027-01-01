@@ -7,8 +7,7 @@ use crate::tags::ReplayGain;
 #[derive(Default)]
 pub(crate) struct NextSlot {
     pub pending: Option<(u64, Box<dyn PcmSource>)>,
-    pub writing: Option<u64>,
-    pub started: u64,
+    pub selected: u64,
 }
 
 impl NextSlot {

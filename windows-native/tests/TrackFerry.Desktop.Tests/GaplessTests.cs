@@ -16,7 +16,7 @@ public sealed partial class PlaybackPreloadTests
             public string Path => path;
             public bool Armed, Playing, Released;
             public bool Arm() => Armed = !Released;
-            public bool Started(bool cancel)
+            public bool Selected(bool cancel)
             {
                 if (cancel) Armed = false;
                 return Playing;

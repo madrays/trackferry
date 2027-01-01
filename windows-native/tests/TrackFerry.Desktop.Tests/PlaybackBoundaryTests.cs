@@ -214,4 +214,34 @@ public sealed partial class PlaybackPreloadTests
         s.Store.Dispose();
         Assert.Equal([First.Id, Next.Id], s.History);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SwitchOwnsQueueImmediatelyButHistoryWaitsForProgress(bool writeFailed)
+    {
+        using var s = new Scene(seamless: true);
+        await s.Ready();
+        var player = (SeamPlayer)s.Audio;
+        player.Cross();
+        player.At = 0;
+        player.Running = !writeFailed;
+        s.Store.SyncFromClock();
+        Assert.Equal(Next.Id, s.Store.CurrentTrack!.Id);
+        Assert.Equal(1, s.Store.CaptureSessionSnapshot()!.Index);
+        Assert.Equal(0, s.Store.PositionSeconds);
+        Assert.Equal(!writeFailed, s.Store.IsPlaying);
+        Assert.Equal([First.Id], s.History);
+        if (writeFailed)
+        {
+            if (s.Store.IsPlaying) await s.Store.TogglePlayPauseAsync();
+            await s.Store.TogglePlayPauseAsync();
+        }
+        s.Store.SyncFromClock();
+        Assert.Equal([First.Id], s.History);
+        s.Tick(0.05);
+        s.Tick(1);
+        Assert.Equal([First.Id, Next.Id], s.History);
+        Assert.Single(player.Opened);
+    }
 }

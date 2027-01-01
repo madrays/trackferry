@@ -101,7 +101,7 @@ public sealed partial class PlaybackStore
         }
         _stableFrom = double.NaN;
         _adoptedGeneration = Interlocked.Increment(ref _playRequestGeneration);
-        Interlocked.Exchange(ref _pendingHistory, -1);
+        Interlocked.Exchange(ref _pendingHistory, _adoptedGeneration);
         _searchChoice = null;
         CancelSeek();
         var clock = _audioEngine.ReadClockSnapshot();
@@ -114,9 +114,28 @@ public sealed partial class PlaybackStore
         ReloadLyricsFor(track);
         CurrentTrackChanged?.Invoke(this, track);
         PlaybackStateChanged?.Invoke(this, IsPlaying);
-        Heard(track);
+        ObserveLocalStart(track, clock);
         _ = ReportProgressAsync(force: true);
         return true;
+    }
+
+    // 选中的歌曲和实际送出的音频是两件事。前后台都从同一播放时钟确认一次历史。
+    private void ObserveLocalStart(TrackItem song, in TfAudioClockSnapshot clock)
+    {
+        var generation = Volatile.Read(ref _playRequestGeneration);
+        if (Volatile.Read(ref _pendingHistory) != generation) return;
+        if (clock.PositionSeconds <= 0)
+        {
+            if (clock.IsPlaying == 0 && LocalPlaying && generation == _adoptedGeneration)
+            {
+                if (ViewingLocal) IsPlaying = false;
+                else _savedLocalPlaying = false;
+            }
+            return;
+        }
+        if (clock.IsPlaying == 0 || Interlocked.CompareExchange(ref _pendingHistory, -1, generation) != generation) return;
+        ConfirmSearch(song, generation);
+        LocalPlaybackStarted?.Invoke(song);
     }
 
     private void ConsiderPreload(in TfAudioClockSnapshot snap)
