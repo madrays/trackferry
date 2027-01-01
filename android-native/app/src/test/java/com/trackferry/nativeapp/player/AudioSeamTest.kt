@@ -110,6 +110,23 @@ class AudioSeamTest {
                     samples
                 }
                 assertEquals(frames * 4, out.remaining())
+                if (System.getProperty("trackferry.test.nativeLibrary") != null) {
+                    val dsp = TrackFerryPcmProcessor(AudioDspController())
+                    dsp.configure(pcm)
+                    dsp.flush(AudioProcessor.StreamMetadata.DEFAULT)
+                    val processed = ByteBuffer.allocate(out.remaining())
+                    val input = out.duplicate()
+                    while (input.hasRemaining()) {
+                        val length = minOf(input.remaining(), 73 * 4)
+                        dsp.queueInput(input.slice().apply { limit(length) })
+                        processed.put(dsp.output)
+                        input.position(input.position() + length)
+                    }
+                    dsp.queueEndOfStream()
+                    processed.put(dsp.output).flip()
+                    assertEquals(out, processed)
+                    dsp.reset()
+                }
                 repeat(frames) {
                     val expected = sample(offset++)
                     assertEquals(expected, out.short)
