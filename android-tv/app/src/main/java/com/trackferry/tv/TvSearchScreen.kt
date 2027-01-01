@@ -1,5 +1,7 @@
 package com.trackferry.tv
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.content.Context
 import androidx.compose.foundation.Image
 import androidx.activity.compose.BackHandler
@@ -393,10 +395,11 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                     Modifier.focusRequester(inputFocus).focusProperties { down = scopeFocus },
                     glyph = TvGlyph.Search, ime = ImeAction.Search) { submit() }
             }
-            if (state.query.isNotEmpty()) GlyphButton("清空搜索", TvGlyph.Close, Modifier.focusProperties { down = scopeFocus }) { clear() }
+            if (state.query.isNotEmpty()) GlyphButton("清空搜索", TvGlyph.Close, Modifier.focusProperties { down = scopeFocus }, size = TouchMin, icon = 18.dp) { clear() }
         }
         // 在哪里找：单独一行放在搜索框下面，从搜索框往下、从结果往上都先到这里
-        Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.hang().focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.onFocusChanged { if (scopeFocused && !it.hasFocus) waiting = false; scopeFocused = it.hasFocus },
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TvSearchSource.entries.forEach { source ->

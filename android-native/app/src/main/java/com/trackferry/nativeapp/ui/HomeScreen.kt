@@ -1962,6 +1962,13 @@ private fun BreathingInterludeDots(animate: Boolean) {
 }
 
 @Composable
+internal fun TransportIcon(playing: Boolean, tint: Color, size: Dp, modifier: Modifier = Modifier) {
+    androidx.compose.animation.Crossfade(playing, modifier, animationSpec = tween(140), label = "PlayPause") { pause ->
+        TfVectorIcon(if (pause) TfIcon.Pause else TfIcon.Play, tint, size = size)
+    }
+}
+
+@Composable
 private fun PlayPauseOrbButton(
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -2087,8 +2094,8 @@ private fun PlayPauseOrbButton(
                 }
             }
         }
-        TfVectorIcon(
-            icon = if (isPlaying) TfIcon.Pause else TfIcon.Play,
+        TransportIcon(
+            playing = isPlaying,
             tint = palette.inkBright,
             size = DesignTokens.Layout.controlMainGlyphDp,
             modifier = Modifier.graphicsLayer {
@@ -2274,7 +2281,7 @@ private fun DeckFootCommentButton(
     }
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
             .glass(palette, if (active) GlassLayer.Selected else GlassLayer.Quiet)
             .alpha(if (ready || failed) 1f else 0.45f)
@@ -2313,7 +2320,7 @@ private fun DeckFootHistoryButton(
     val palette = LocalPalette.current
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DesignTokens.Layout.chipHeightDp)
             .clip(CircleShape)
             .semantics { contentDescription = label }
             .clickable(role = Role.Button, onClick = onClick),

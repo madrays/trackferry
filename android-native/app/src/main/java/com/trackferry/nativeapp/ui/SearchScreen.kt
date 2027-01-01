@@ -814,7 +814,7 @@ fun SearchScreen(
                     if (query.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .size(DesignTokens.Layout.folderTouchDp)
+                                .size(touchSize)
                                 .clip(CircleShape)
                                 .iconButton("清空搜索") {
                                     query = ""
@@ -1056,6 +1056,8 @@ fun SearchScreen(
                                 ) {
                                     Text(
                                         text = label,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                        maxLines = 1,
                                         color = if (selected) palette.inkBright else palette.ink2,
                                         fontSize = DesignTokens.TypeSize.body,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,

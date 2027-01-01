@@ -1,5 +1,8 @@
 package com.trackferry.tv
 
+import com.trackferry.ui.CoverPlace
+import com.trackferry.ui.LocalCoverMotion
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.graphics.Bitmap
 import android.graphics.ComposeShader
 import android.graphics.PorterDuff
@@ -290,19 +293,26 @@ private fun DrawScope.flow(image: ImageBitmap, t: Float, alpha: Float = 1f) {
 
 /** A cover lifted off the stage: a coloured glow beneath it, a fine light rim. */
 @Composable
-internal fun GlowCover(seed: String, bitmap: Bitmap?, tone: Color, modifier: Modifier, radius: Int = 18, glow: Dp = 34.dp) {
+internal fun GlowCover(seed: String, bitmap: Bitmap?, tone: Color, modifier: Modifier, radius: Int = 18, glow: Dp = 34.dp,
+                       place: CoverPlace? = null) {
+    val flight = LocalCoverMotion.current
     Box(modifier.drawWithCache {
         val spread = glow.toPx()
         val light = Brush.radialGradient(listOf(tone.copy(alpha = .55f), tone.copy(alpha = .18f), Color.Transparent),
             Offset(size.width / 2, size.height * .58f), max(size.width, size.height) * .5f + spread)
         val shadow = Brush.radialGradient(listOf(Color.Black.copy(alpha = .28f), Color.Transparent),
             Offset(size.width / 2, size.height * .96f), (size.width * .55f).coerceAtLeast(.01f))
+        val lighting: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+            val strength = flight?.progress ?: 1f
+            drawRoundRect(light, Offset(-spread, -spread * .6f), Size(size.width + spread * 2, size.height + spread * 2.2f), alpha = strength)
+            drawOval(shadow, Offset(-size.width * .05f, size.height * .72f), Size(size.width * 1.1f, size.height * .5f), alpha = strength)
+        }
         onDrawBehind {
-            drawRoundRect(light, Offset(-spread, -spread * .6f), Size(size.width + spread * 2, size.height + spread * 2.2f))
-            drawOval(shadow, Offset(-size.width * .05f, size.height * .72f), Size(size.width * 1.1f, size.height * .5f))
+            if (flight == null) lighting() else flight.paintBacking(this, lighting)
         }
     }) {
-        FerryCover(seed, bitmap, Modifier.fillMaxSize(), radius)
+        if (place == null) FerryCover(seed, bitmap, Modifier.fillMaxSize(), radius)
+        else NowCover(seed, bitmap, Modifier.fillMaxSize(), place, RoundedCornerShape(radius.dp))
     }
 }
 

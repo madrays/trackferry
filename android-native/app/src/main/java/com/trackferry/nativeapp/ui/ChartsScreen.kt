@@ -532,6 +532,7 @@ fun ChartsScreen(
                 // 4. 主操作按钮行 `.bd-acts`，沿用曲库的播放和次要操作。
                 val deadCount = remember(activeBoard) { activeBoard.items.count { !it.why.isNullOrBlank() } }
                 FlowRow(
+                    itemVerticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
@@ -559,14 +560,12 @@ fun ChartsScreen(
                         text = "按名次",
                         kind = PwaBtnKind.Quiet,
                         small = true,
-                        minHeight = DesignTokens.Layout.nowBarCoverSizeDp,
                         onClick = { app?.playbackController?.playInOrder(playableTracks) },
                     )
 
                     if (!onlyLibrary) {
                         AcquireAll(
                             playableVisible.filter { it.state == "online" && it.why.isNullOrBlank() }.map { it.track },
-                            minHeight = DesignTokens.Layout.nowBarCoverSizeDp,
                         )
                     }
 

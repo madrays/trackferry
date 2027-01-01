@@ -437,7 +437,7 @@ private fun FlowSongActions(record: FlowRecord) {
         if (playing.waiting != null) PlaybackSpinner() else PwaButton("播放", icon = TfIcon.Play, small = true, onClick = {
             playing.play(id, id) { app.playbackController.playTrack(track) }
         })
-        outputs.firstOrNull { it.id == playback.outputTargetId }?.let { OutputPillBadge(it, actions.openOutputSheet) }
+        outputs.firstOrNull { it.id == playback.outputTargetId }?.let { OutputPillBadge(it, actions.openOutputSheet, height = controlHeight) }
         PwaButton(if (favorite) "取消收藏" else "收藏", icon = if (favorite) TfIcon.HeartFilled else TfIcon.HeartOutline,
             small = true, onClick = { actions.toggleFavorite(track.copy(isFavorite = favorite)) })
         PwaButton("加入歌单", small = true, onClick = { actions.openAddToPlaylist(track) })

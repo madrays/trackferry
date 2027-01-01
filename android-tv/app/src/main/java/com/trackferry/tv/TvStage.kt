@@ -51,7 +51,7 @@ internal enum class TvGlyph {
 
 /** 只有图标的按钮。[main] 是播放键：和网页一样没有底，靠图标大一圈；记号同 [lightMark]。 */
 @Composable
-internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, size: Dp = 38.dp, main: Boolean = false,
+internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Modifier, size: Dp = ButtonLook.Plain.height, main: Boolean = false,
                          selected: Boolean = false, enabled: Boolean = true, icon: Dp = if (main) size * .62f else if (size >= 44.dp) 23.dp else 18.dp, onClick: () -> Unit) {
     val (focused, light) = rememberFocusLight()
     Surface(
@@ -75,7 +75,11 @@ internal fun GlyphButton(label: String, glyph: TvGlyph, modifier: Modifier = Mod
                 focused || main -> Ink
                 else -> Ink.copy(alpha = .72f)
             }
-            StageIcon(glyph, Modifier.size(icon), tint)
+            if (LocalGlassEffects.current && (glyph == TvGlyph.Play || glyph == TvGlyph.Pause)) {
+                androidx.compose.animation.Crossfade(glyph, animationSpec = androidx.compose.animation.core.tween(140), label = "PlayPause") {
+                    StageIcon(it, Modifier.size(icon), tint)
+                }
+            } else StageIcon(glyph, Modifier.size(icon), tint)
         }
     }
 }
@@ -507,12 +511,12 @@ internal fun RowActionIcon(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f, pressedScale = .96f),
     ) {
         Row(
-            Modifier.height(38.dp.forTouch(LocalCarFrame.current)).widthIn(min = 38.dp.forTouch(LocalCarFrame.current)).padding(horizontal = 10.dp),
+            Modifier.height(ButtonLook.Plain.height.forTouch(LocalCarFrame.current)).widthIn(min = ButtonLook.Plain.height.forTouch(LocalCarFrame.current)).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StageIcon(glyph, Modifier.size(17.dp), fg)
-            if (text.isNotEmpty()) Text(text, color = Ink.copy(alpha = if (focused) 1f else .8f), fontSize = 12.sp, maxLines = 1, softWrap = false)
+            if (text.isNotEmpty()) FitText(text, color = Ink.copy(alpha = if (focused) 1f else .8f), fontSize = 12.sp)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -94,7 +95,7 @@ internal fun HookActivity(hook: HookTargetItem, data: JSONObject?, labels: Map<S
         var reveal by remember(hook.id, secret) { mutableStateOf(false) }
         val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         Text("签名密钥　" + if (reveal) secret else "••••••••••••", color = p.ink2)
-        Row {
+        FlowRow {
             PwaButton(if (reveal) "隐藏" else "显示", small = true, onClick = { reveal = !reveal })
             PwaButton("复制", small = true, onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(secret)) })
         }

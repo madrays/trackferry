@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -403,7 +404,7 @@ private fun ListeningAccount(app: TrackFerryApp) {
     if (draft == null) ListenOption("设备名称", name, enabled = !busy) { draft = name; message = "" }
     else {
         SubAddressField("设备名称", draft.orEmpty()) { draft = it.take(20) }
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
             SubActionPill("取消", enabled = !busy) { draft = null }
             SubActionPill("保存", enabled = !busy && !draft.isNullOrBlank() && draft?.trim() != name) {
                 runAction {
@@ -419,7 +420,7 @@ private fun ListeningAccount(app: TrackFerryApp) {
     else {
         SubPasswordField("当前密码", current) { current = it }
         SubPasswordField("新密码（至少 8 位）", next) { next = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
             SubActionPill("取消", enabled = !busy) { editing = false; next = ""; current = "" }
             SubActionPill("保存新密码", enabled = !busy && next.length >= 8 && current.isNotBlank()) {
                 runAction {

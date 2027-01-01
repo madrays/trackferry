@@ -1,5 +1,7 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -128,26 +130,35 @@ internal fun TokenTextField(
     )
 }
 
+/** 提示随可用宽度收字，输入内容仍用系统字号。 */
+@Composable
+internal fun ControlHint(text: String) {
+    BasicText(text, style = androidx.compose.material3.LocalTextStyle.current.copy(color = LocalPalette.current.ink3), maxLines = 1,
+        autoSize = TextAutoSize.StepBased(DesignTokens.TypeSize.caption * 0.72f, DesignTokens.TypeSize.caption))
+}
+
 @Composable
 private fun TokenFieldBox(empty: Boolean, placeholder: String, singleLine: Boolean, modifier: Modifier, field: @Composable () -> Unit) {
     val palette = LocalPalette.current
-    val shape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
+    val shape = RoundedCornerShape(DesignTokens.Layout.spaceXlDp)
     Box(
         modifier = modifier
+            .heightIn(min = controlHeight)
             .clip(shape)
             .glass(palette, GlassLayer.Field)
             .border(DesignTokens.Glass.borderWidth, palette.line, shape)
             .padding(
                 horizontal = DesignTokens.Layout.dockBottomMarginDp,
-                vertical = DesignTokens.Layout.trackCoverRadiusDp,
+                vertical = if (singleLine) DesignTokens.Layout.spaceXsDp else DesignTokens.Layout.spaceMdDp,
             ),
+        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
     ) {
-        if (empty) {
+        if (empty && singleLine) ControlHint(placeholder) else if (empty) {
             Text(
                 text = placeholder,
                 color = palette.ink2,
                 fontSize = DesignTokens.TypeSize.caption,
-                maxLines = if (singleLine) 1 else 3,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -309,7 +320,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?, onCount: (Int) -> Uni
             TokenTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = "逗号/顿号分隔批量添加，如：米小圈、小猪佩奇",
+                placeholder = "多个词用逗号或顿号分隔",
                 enabled = canEdit,
                 modifier = Modifier.weight(1f),
             )
@@ -401,7 +412,7 @@ internal fun NonMusicWordsSettingsTab(app: TrackFerryApp?, onCount: (Int) -> Uni
             TokenTextField(
                 value = tryQuery,
                 onValueChange = { tryQuery = it },
-                placeholder = "试一句验证，如：播放米小圈上学记",
+                placeholder = "试试“播放米小圈”",
                 modifier = Modifier.weight(1f),
             )
             PwaButton(
@@ -598,7 +609,7 @@ internal fun LyricsPickerDialog(
                     TokenTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = "输入歌名或歌手重新匹配…",
+                        placeholder = "歌名或歌手",
                         modifier = Modifier.weight(1f),
                     )
                     if (query.isNotEmpty()) PwaButton("清空", kind = PwaBtnKind.Quiet, small = true, onClick = { query = "" })
@@ -1319,7 +1330,7 @@ internal fun PlaylistImportDialog(
                 }
                 if (doneSummary.isNotBlank()) {
                     Text(doneSummary, color = palette.ok, fontSize = DesignTokens.TypeSize.body)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         PwaButton("关闭", kind = PwaBtnKind.Quiet, onClick = onDismiss)
                         PwaButton("打开歌单", kind = PwaBtnKind.Primary, onClick = {
                             onDismiss()
@@ -1341,7 +1352,7 @@ internal fun PlaylistImportDialog(
                     if (errorMsg.isNotBlank()) {
                         Text(errorMsg, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp, Alignment.End),
                     ) {
@@ -1425,7 +1436,7 @@ internal fun PlaylistImportDialog(
                         }
                         val labels = listOf("全部 ${curPl.items.size}", "命中 ${curPl.matchedLibrary + curPl.matchedOnline}", "兜底 ${curPl.fallbackName}", "未识别 ${curPl.unmatched}")
                         SegmentedRow(labels, labels[filter], busy.isEmpty()) { filter = labels.indexOf(it); visibleLimit = 80 }
-                        Row {
+                        FlowRow {
                             listOf("全选", "仅命中").forEach { mode ->
                                 PwaButton(mode, small = true, enabled = busy.isBlank(), onClick = {
                                     curPl.items.forEach { item -> skippedKeys["$safePlIdx:${item.index}"] = item.status == "unmatched" || mode == "仅命中" && item.status == "fallback" }
@@ -1508,7 +1519,7 @@ internal fun PlaylistImportDialog(
                             }
                             if (filtered.size > visibleLimit) {
                                 val remaining = filtered.size - visibleLimit
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
@@ -1566,7 +1577,7 @@ internal fun PlaylistImportDialog(
                         Text(errorMsg, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
                     }
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp, Alignment.End),
                     ) {

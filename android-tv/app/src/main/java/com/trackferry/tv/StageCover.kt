@@ -1,5 +1,7 @@
 package com.trackferry.tv
 
+import com.trackferry.ui.CoverPlace
+import com.trackferry.ui.LocalCoverMotion
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -52,14 +54,14 @@ internal fun spectral(tone: Color, t: Float): Color = lerp(lerp(Teal, tone, .62f
 @Composable
 internal fun PlayerCover(
     seed: String, bitmap: Bitmap?, tone: Color, modifier: Modifier, radius: Int, glow: Dp,
-    style: StageCover, motion: StageMotion, breathe: Boolean? = null,
+    style: StageCover, motion: StageMotion, breathe: Boolean? = null, place: CoverPlace = CoverPlace.Player,
 ) {
     if (style == StageCover.Original) {
         val breath = if (breathe != null) rememberBreath(breathe) else null
         GlowCover(seed, bitmap, tone, if (breath == null) modifier else modifier.graphicsLayer {
             scaleX = breath.floatValue
             scaleY = scaleX
-        }, radius, glow)
+        }, radius, glow, place)
         return
     }
     // 简化时封面保持原有静态构图，音波继续用实时频谱，恢复后沿用同一份运动状态。
@@ -67,7 +69,8 @@ internal fun PlayerCover(
     val cover = if (moving) motion else remember { StageMotion() }
     val side = if (style == StageCover.Vinyl) 400f else 380f
     val record = if (style == StageCover.Vinyl) remember { VinylBody() } else null
-    Box(modifier.graphicsLayer().drawWithCache {
+    val flight = LocalCoverMotion.current
+    Box(modifier.graphicsLayer { alpha = flight?.progress ?: 1f }.drawWithCache {
         val halo = Brush.radialGradient(.55f to tone, 1f to Color.Transparent, center = Offset.Zero, radius = side / 2)
         val drawArt = when (style) {
             StageCover.Vinyl -> vinyl(tone, cover, checkNotNull(record).forSize(if (moving) size.minDimension.roundToInt() else 0))
@@ -76,20 +79,21 @@ internal fun PlayerCover(
             else -> null
         }
         val arm = if (style == StageCover.Vinyl) tonearm(cover) else null
-        onDrawWithContent {
-            cover.observe()
+        val disc: DrawScope.() -> Unit = {
             val factor = size.minDimension / side
-            if (factor <= 0f) return@onDrawWithContent
             translate(center.x, center.y) {
                 scale(factor, Offset.Zero) {
                     drawCircle(halo, side / 2, Offset.Zero, alpha = .26f + cover.bass * .34f + cover.beat * .12f)
                     drawArt?.invoke(this)
+                    arm?.invoke(this)
                 }
             }
+        }
+        onDrawWithContent {
+            cover.observe()
+            if (size.isEmpty()) return@onDrawWithContent
+            if (flight == null) disc() else flight.paintBacking(this, disc)
             drawContent()
-            if (arm != null) translate(center.x, center.y) {
-                scale(factor, Offset.Zero) { arm() }
-            }
         }
     }, contentAlignment = Alignment.Center) {
         val art = Modifier.layout { measurable, constraints ->
@@ -99,16 +103,16 @@ internal fun PlayerCover(
         }
         when (style) {
             StageCover.Print -> Box(art.graphicsLayer { rotationZ = -4f }.clip(RoundedCornerShape(2)).background(Color(0xFFECE7DE))) {
-                FerryCover(seed, bitmap, Modifier.align(Alignment.TopCenter).fillMaxSize().layoutPrint(), 0)
+                NowCover(seed, bitmap, Modifier.align(Alignment.TopCenter).fillMaxSize().layoutPrint(), place, RoundedCornerShape(0))
             }
-            StageCover.Glass -> FerryCover(seed, bitmap, art.clip(RoundedCornerShape(8)).crystal(cover).graphicsLayer(), 0)
-            else -> FerryCover(seed, bitmap, art.graphicsLayer {
+            StageCover.Glass -> NowCover(seed, bitmap, art.clip(RoundedCornerShape(8)).crystal(cover).graphicsLayer(), place, RoundedCornerShape(8))
+            else -> NowCover(seed, bitmap, art.graphicsLayer {
                 cover.observe()
                 if (style == StageCover.Vinyl) rotationZ = cover.angle else {
                     scaleX = 1f + cover.beat * .012f
                     scaleY = scaleX
                 }
-            }.clip(CircleShape), 0)
+            }, place, CircleShape)
         }
     }
 }

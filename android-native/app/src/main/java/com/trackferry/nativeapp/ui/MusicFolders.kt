@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -128,7 +129,7 @@ internal fun MusicFolders(
                 if (confirming == folder.name) {
                     Text("把「${folder.name}」移出曲库？文件不会动。以后再加回来，收藏和歌单还认得这些歌。",
                         color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
-                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp)) {
                         SubActionPill(if (busy) "正在移除…" else "确认移除", enabled = !busy) {
                             busy = true
                             error = ""

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -2833,14 +2834,14 @@ private fun SpeakerSettingsDialog(
                 if (speaker.mode != "off" && speaker.usesMusicApi) {
                     Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp)) {
                         Text("带屏默认封面（可选）", color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                            itemVerticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1f).widthIn(min = DesignTokens.Layout.albumTileDp)
                                     .heightIn(min = DesignTokens.Layout.sheetHandleWidthDp)
                                     .clip(inputShape)
                                     .glass(palette, GlassLayer.Field)
@@ -2849,7 +2850,7 @@ private fun SpeakerSettingsDialog(
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 if (coverDraft.isEmpty()) {
-                                    Text("留空使用默认编号", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                                    ControlHint("留空用默认编号")
                                 }
                                 BasicTextField(
                                     value = coverDraft,

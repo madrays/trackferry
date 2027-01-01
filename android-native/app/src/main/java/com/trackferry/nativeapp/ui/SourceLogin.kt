@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -206,7 +207,7 @@ internal fun XiaomiQr(app: TrackFerryApp?, linked: (JSONObject) -> Unit) {
         }
         Text("1. 用手机打开米家 App，点首页右上角的＋ → 扫一扫。\n2. 扫描二维码，在手机上点确认登录。\n3. 请用绑定了小爱音箱的那个小米账号，账号不对会找不到音箱。", color = p.ink2, fontSize = T.caption)
         if (!expired && remaining != null && state == "pending") Text("二维码 $remaining 秒后过期", color = p.ink2)
-        Row {
+        FlowRow {
             if (state != "confirming") PwaButton(if (expired) "刷新二维码" else "换一张", small = true, onClick = { round++ })
             if (id.isNotBlank() && !expired && !backup) PwaButton("换用备用码", small = true, onClick = { backup = true })
         }

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -3061,7 +3062,7 @@ private fun MvSaid(mv: MvController, s: MvShow, centered: Boolean) {
             lineHeight = DesignTokens.TypeSize.bodyLineHeight,
             textAlign = if (centered) TextAlign.Center else TextAlign.Start,
         )
-        Row(
+        FlowRow(
             modifier = Modifier.padding(top = DesignTokens.Layout.spaceLgDp),
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp),
         ) {
@@ -3388,7 +3389,7 @@ internal fun MvPickerSheet(
         }
 
         if (currentMine != null && (currentMine.isNotEmpty() || currentMine.none { it.auto })) {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = DesignTokens.Layout.spaceLgDp),

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -225,7 +226,7 @@ internal fun HideVoiceHintContent(onCancel: () -> Unit, onHide: (forever: Boolea
             }
             Text("不再提示", color = palette.ink, fontSize = DesignTokens.TypeSize.folderTitle)
         }
-        Row(
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(layout.spaceLgDp, Alignment.End),
             modifier = Modifier.fillMaxWidth(),
         ) {

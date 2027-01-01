@@ -194,7 +194,7 @@ internal fun TvButton(
     }
     val text = if (primary) (look.text.value + 2f).sp else look.text
     val car = LocalCarFrame.current
-    val height = look.height + if (primary) 4.dp else 0.dp
+    val height = look.height
     Surface(
         onClick = onClick,
         enabled = enabled,

@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp.ui
 
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -5975,7 +5976,7 @@ val wantsForm = feiniuEditing || (!feiniuLinked && isExpanded("feiniu"))
                                     )
                                 }
                                 Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                                     SubActionPill(if (extraUi.feiniuConnecting) "正在连接…" else "连接", accent = true, enabled = !extraUi.feiniuConnecting) {
                                         if (extraUi.feiniuConnecting) return@SubActionPill
                                         if (feiniuDraftUrl.isBlank() || feiniuDraftUser.isBlank()) {
@@ -7115,7 +7116,7 @@ FolderSettingCard(
                     agoOf(xiaomiLastPoll).takeIf(String::isNotBlank)?.let { SettingKeyValueRow("读取音箱", it) }
                     Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                     SubActionPill(if (xiaomiLinked) "重新登录" else "关联小米账号", accent = !xiaomiLinked) {
                         confirmUnlinkXiaomi = false
                         if (!AdminApiHelper.isLive(app)) {
@@ -7195,7 +7196,7 @@ FolderSettingCard(
                                         )
                                     }
                                     SubAddressField(label = "图形验证码", value = xiaomiPwCode, onValueChange = { xiaomiPwCode = it })
-                                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                                         SubActionPill("提交验证码", accent = true) {
                                             scope.launch {
                                                 AdminApiHelper.requestJson(app, "POST", "/api/xiaomi/password/captcha", JSONObject().put("code", xiaomiPwCode.trim()))
@@ -7348,7 +7349,7 @@ FolderSettingCard(
                     },
                 )
                 Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                     SubActionPill(
                         label = if (streamUrlTesting) "正在试…" else "保存并试一下",
                         accent = true,
@@ -9987,7 +9988,7 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                             onValueChange = { updateProxyDraft = it },
                         )
                         Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                             SubActionPill("保存并测试", accent = true) {
                                 val nextProxy = updateProxyDraft.trim()
                                 if (!AdminApiHelper.isLive(app)) {
@@ -10174,29 +10175,9 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                             selected = if (logTopicFilter in dynamicTopics) logTopicFilter else "全部主题",
                             onSelect = { logTopicFilter = it },
                             modifier = Modifier.weight(0.9f),
+                            fieldHeight = controlHeight,
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .height(DesignTokens.Layout.chipHeightDp)
-                                .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .glass(palette, GlassLayer.Field)
-                                .border(DesignTokens.Glass.borderWidth, palette.line, RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-                                .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (logQuery.isEmpty()) {
-                                Text("筛选关键字…", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
-                            }
-                            BasicTextField(
-                                value = logQuery,
-                                onValueChange = { logQuery = it },
-                                singleLine = true,
-                                textStyle = TextStyle(color = palette.ink, fontSize = DesignTokens.TypeSize.caption),
-                                cursorBrush = SolidColor(palette.stone),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                        TokenTextField(logQuery, { logQuery = it }, "筛选关键字", Modifier.weight(1.1f))
                     }
                     LaunchedEffect(logsSheetOpen, logPaused, app) {
                         if (!logsSheetOpen || logPaused || !AdminApiHelper.isLive(app)) return@LaunchedEffect
@@ -10212,10 +10193,10 @@ PushAudioCard(app, expanded = isExpanded("push"), onExpand = { expandedMap["push
                         }
                     }
                     // 3. 操作行（.ops-action-row：左暂停/刷新，右推到底下载诊断包）
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         SubActionPill(if (logPaused) "恢复跟随" else "暂停刷新") { logPaused = !logPaused }
                         SubActionPill("刷新") {
@@ -11271,7 +11252,7 @@ private fun LibraryServerSettingCard(
             PwaButton((if (reveal) "隐藏" else "显示") + secretLabel, small = true, onClick = { reveal = !reveal })
             if (connecting || probe != null) ServerSteps(probe, connecting, library = true)
             Spacer(Modifier.height(DesignTokens.Layout.playerCoverRadiusDp))
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
                 SubActionPill(
                     label = if (connecting) "正在连接…" else "连接",
                     accent = true,
@@ -11424,7 +11405,7 @@ private fun FolderSettingCard(
             onSelect = onSelectInterval,
         )
         Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
             SubActionPill(
                 label = if (scanning) "正在扫描…" else "立即扫描",
                 enabled = !scanning && !forgetBusy,
@@ -11549,6 +11530,7 @@ internal fun SettingActionCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                verticalAlignment = Alignment.CenterVertically,
                 content = actions,
             )
             if (footer != null) {
@@ -11616,6 +11598,7 @@ internal fun SettingActionCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                verticalAlignment = Alignment.CenterVertically,
                 content = actions,
             )
             if (footer != null) {
@@ -11634,6 +11617,7 @@ internal fun SettingPickButton(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    fieldHeight: Dp = DesignTokens.Layout.chipHeightDp,
 ) {
     SettingPickCore(
         options = options,
@@ -11642,6 +11626,7 @@ internal fun SettingPickButton(
         onSelectItem = { _, opt -> onSelect(opt) },
         modifier = modifier,
         enabled = enabled,
+        fieldHeight = fieldHeight,
     )
 }
 
@@ -11654,6 +11639,7 @@ internal fun SettingPickIndexButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     horizontalPadding: Dp = DesignTokens.Layout.gutterDp,
+    fieldHeight: Dp = DesignTokens.Layout.chipHeightDp,
 ) {
     val label = options.getOrNull(selectedIndex) ?: options.firstOrNull().orEmpty()
     SettingPickCore(
@@ -11664,6 +11650,7 @@ internal fun SettingPickIndexButton(
         modifier = modifier,
         enabled = enabled,
         horizontalPadding = horizontalPadding,
+        fieldHeight = fieldHeight,
     )
 }
 
@@ -11676,6 +11663,7 @@ private fun SettingPickCore(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     horizontalPadding: Dp = DesignTokens.Layout.gutterDp,
+    fieldHeight: Dp = DesignTokens.Layout.chipHeightDp,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -11705,7 +11693,7 @@ private fun SettingPickCore(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = DesignTokens.Layout.chipHeightDp)
+                .heightIn(min = fieldHeight)
                 .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
                 .glass(palette, when {
                     !enabled -> GlassLayer.Disabled
@@ -11718,7 +11706,7 @@ private fun SettingPickCore(
                     shape = RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp),
                 )
                 .clickable(enabled = enabled) { expanded = !expanded }
-                .padding(horizontal = horizontalPadding, vertical = DesignTokens.Layout.playerCoverRadiusDp),
+                .padding(horizontal = horizontalPadding, vertical = DesignTokens.Layout.spaceXsDp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -11950,23 +11938,21 @@ internal fun SettingConfirmBox(
     ) {
         Text(text, color = palette.ink, fontSize = DesignTokens.TypeSize.micro, lineHeight = DesignTokens.TypeSize.bodyLarge)
         Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp))
-                    .clickable(onClick = onConfirm)
-                    .glass(palette, if (destructive) GlassLayer.Danger else GlassLayer.Primary)
-                    .padding(horizontal = DesignTokens.Layout.dockBottomMarginDp, vertical = 7.dp),
-            ) {
-                Text(
-                    text = confirmLabel,
-                    color = if (destructive) Color.White else palette.inkOnStone,
-                    fontSize = DesignTokens.TypeSize.micro,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp)) {
+            ConfirmAction(confirmLabel, destructive, onConfirm)
             SubActionPill("取消", onClick = onCancel)
         }
+    }
+}
+
+@Composable
+private fun ConfirmAction(label: String, destructive: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    Box(Modifier.actionSurface(primary = true, onClick = onClick, destructive = destructive),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = if (destructive) Color.White else palette.inkOnStone,
+            fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyMediumLineHeight,
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -12053,15 +12039,7 @@ private fun SettingStoragePartRow(
                     SubActionPill("清空", onClick = onAskClear)
                 }
                 if (confirming) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp))
-                            .clickable(onClick = onConfirmClear)
-                            .glass(palette, GlassLayer.Danger)
-                            .padding(horizontal = DesignTokens.Layout.playerCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
-                    ) {
-                        Text("确定清空", color = Color.White, fontSize = DesignTokens.TypeSize.micro, fontWeight = FontWeight.SemiBold)
-                    }
+                    ConfirmAction("确定清空", true, onConfirmClear)
                     SubActionPill("取消", onClick = onCancelClear)
                 }
             }
@@ -12108,10 +12086,11 @@ internal fun SubMiniOrderButton(label: String, enabled: Boolean, modifier: Modif
     val palette = LocalPalette.current
     Box(
         modifier = modifier
+            .compactAction(enabled, onClick)
             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
-            .clickable(enabled = enabled, onClick = onClick)
             .glass(palette, if (enabled) GlassLayer.Control else GlassLayer.Disabled)
             .padding(horizontal = DesignTokens.Layout.trackCoverRadiusDp, vertical = DesignTokens.Layout.dockCapsulePaddingDp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
@@ -12349,7 +12328,7 @@ private fun HookPresetChip(
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
-    Column(
+    Box(
         modifier = Modifier
             .clip(RoundedCornerShape(DesignTokens.Layout.trackCoverRadiusDp))
             .clickable(onClick = onClick)
@@ -12373,7 +12352,8 @@ private fun HookPresetChip(
         if (selected) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .matchParentSize()
+                    .wrapContentHeight(Alignment.Bottom)
                     .height(DesignTokens.Layout.dockCapsulePaddingDp / 2)
                     .background(palette.stone),
             )
@@ -12391,7 +12371,7 @@ internal fun SubActionPill(
 ) {
     val palette = LocalPalette.current
     Box(
-        modifier = modifier.actionSurface(accent, enabled, onClick),
+        modifier = modifier.actionSurface(accent, enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(

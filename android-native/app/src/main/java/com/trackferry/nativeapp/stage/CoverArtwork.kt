@@ -1,5 +1,9 @@
 package com.trackferry.nativeapp.stage
 
+import androidx.compose.animation.Crossfade
+import com.trackferry.ui.CoverPlace
+import com.trackferry.ui.playingCover
+import com.trackferry.ui.LocalCoverMotion
 import android.animation.ValueAnimator
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
@@ -32,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -116,6 +121,20 @@ fun CoverArtwork(
                     center = Offset(this.size.width * 0.5f, this.size.height * 0.5f),
                 )
             }
+        }
+    }
+}
+
+/** 在外层统一裁切，切歌和换位置时不会把上一种圆角烘进图片。 */
+@Composable
+internal fun PlayingArtwork(
+    artwork: ArtworkPalette, size: Dp, shape: Shape, hideArtwork: Boolean, coverUrl: String?, place: CoverPlace,
+) {
+    Box(Modifier.size(size).playingCover(place, shape)) {
+        Crossfade(artwork to coverUrl, animationSpec = tween(180), label = "PlayingArtwork") { (art, url) ->
+            // 手机小封面与播放条共用一档原图，缩放时不另起一次加载。
+            CoverArtwork(art, maxOf(size, DesignTokens.Layout.playerCoverDp), DesignTokens.Layout.hairlineDp * 0,
+                modifier = Modifier.fillMaxSize(), hideArtwork = hideArtwork, coverUrl = url)
         }
     }
 }
@@ -207,20 +226,16 @@ fun ReflectedPlayerCover(
     }
     val reflectionShaderHolder = if (animateReflection) reflectionShader.value else null
 
+    val flight = LocalCoverMotion.current
     Column(modifier = modifier) {
-        CoverArtwork(
-            artwork = artwork,
-            size = coverSize,
-            cornerRadius = cornerRadius,
-            hideArtwork = hideArtwork,
-            coverUrl = coverUrl,
-        )
+        PlayingArtwork(artwork, coverSize, RoundedCornerShape(cornerRadius), hideArtwork, coverUrl, CoverPlace.Player)
         // 水面自然波光倒影：先用完整 coverSize 上下镜像（确保原图底边 100% 严丝合缝贴齐水面顶部），再施加 AGSL 水波折射与渐隐
         Box(
             modifier = Modifier
                 .width(coverSize)
                 .height(coverSize * 0.90f)
                 .graphicsLayer {
+                    alpha = ((flight?.progress ?: 1f) * 4f - 3f).coerceAtLeast(0f)
                     clip = true
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && reflectionShaderHolder != null) {
                         val fx = Api33ReflectionShader.buildEffect(
