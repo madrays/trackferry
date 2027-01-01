@@ -276,6 +276,7 @@ func (s *Server) stereoTest(w http.ResponseWriter, r *http.Request) {
 		ForcePlayAPI: req.PlayAPI,
 	})
 	if err != nil {
+		tr.Done("没能开始立体声测试")
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}

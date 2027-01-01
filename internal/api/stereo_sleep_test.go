@@ -29,9 +29,10 @@ func (s stereoReceiver) PlayURL(ctx context.Context, id, hardware, url string) e
 }
 
 func TestStereoToneAcrossSleep(t *testing.T) {
-	for _, scenario := range []string{"delayed", "running", "fresh"} {
+	for _, scenario := range []string{"delayed", "delayed-tone", "running", "fresh"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, sp, _, _ := announceServer(t)
+			s.Live = s.Dispatcher.Live
 			if _, err := s.Store.SetDeviceMode(t.Context(), "d1", store.ModeTakeover); err != nil {
 				t.Fatal(err)
 			}
@@ -50,13 +51,20 @@ func TestStereoToneAcrossSleep(t *testing.T) {
 				if scenario == "fresh" {
 					time.Sleep(8 * time.Second)
 				}
-				body := &delayedPlaybackBody{strings.NewReader(`{"device_id":"d1","play_api":"url","source":"stereo_tone"}`), func() {
-					if scenario == "delayed" {
+				payload, handle := `{"device_id":"d1","play_api":"url","source":"stereo_tone"}`, s.stereoTest
+				if scenario == "delayed-tone" {
+					payload, handle = `{"source":"tone"}`, s.takeoverTest
+				}
+				delayed := scenario == "delayed" || scenario == "delayed-tone"
+				body := &delayedPlaybackBody{strings.NewReader(payload), func() {
+					if delayed {
 						time.Sleep(8 * time.Second)
 					}
 				}}
 				w := httptest.NewRecorder()
-				s.stereoTest(w, httptest.NewRequestWithContext(ctx, "POST", "/api/stereo/test", body))
+				r := httptest.NewRequestWithContext(withPrincipal(ctx, Principal{Kind: PrincipalSystem}), "POST", "/", body)
+				r.SetPathValue("id", "d1")
+				handle(w, r)
 				time.Sleep(7 * time.Second)
 				p, err := e.SleepTimer(ctx, "d1")
 				status, _ := sp.PlayStatus(ctx, "d1")
@@ -66,7 +74,10 @@ func TestStereoToneAcrossSleep(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if scenario == "delayed" {
+				if delayed {
+					if flows := s.Live.Flows(); len(flows) != 1 || !flows[0].Done || flows[0].Note == "" {
+						t.Errorf("rejected test left an unfinished flow: %+v", flows)
+					}
 					if p.State != "idle" || w.Code < 400 || size != 0 || status.Playing() {
 						t.Fatalf("old test started: timer=%s HTTP %d, %d bytes", p.State, w.Code, size)
 					}
