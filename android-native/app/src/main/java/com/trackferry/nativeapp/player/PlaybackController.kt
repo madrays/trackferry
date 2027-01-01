@@ -225,7 +225,7 @@ class PlaybackController(
             val exo = player ?: return
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || exo.currentMediaItemIndex != 1 ||
                 mediaItem?.localConfiguration?.tag == null || mediaItem.localConfiguration?.tag !== exo.currentMediaItem?.localConfiguration?.tag) return
-            val next = nextAudio?.take(exo, mediaItem, playRequest)
+            val next = nextAudio?.take(exo, mediaItem, occurrence)
             val state = store.state.value
             if (next == null || listening.sleepPlan.value?.matchesEnd("local", occurrence) == true ||
                 listening.until.value.let { it > 0L && it <= System.currentTimeMillis() }) {
@@ -264,23 +264,21 @@ class PlaybackController(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // 同一轮回调里，先收到通知的监听器可能已经暂停。只认播放器此刻的状态。
+            val exo = player ?: return
+            if (isPlaying != exo.isPlaying) return
             if (!isPlaying) nextAudio?.interrupt()
             if (store.state.value.outputTargetId != "local") return
             if (isPlaying) {
-                if (listening.checkDeadline()) return
-                if (installedOccurrence != occurrence || player?.currentMediaItem?.mediaId != activeTrackId) return
+                if (listening.checkDeadline() || installedOccurrence != occurrence ||
+                    exo.currentMediaItem?.mediaId != activeTrackId) return
                 confirmedHere()
-            }
-            // 真正开始出声即刻结束取流等待态（1:1 对齐 Web here.ts playing 事件）
-            if (isPlaying) {
                 store.setBuffering(false)
             }
-            // 仅校准时钟锚点与真实起播态；缓冲/切歌瞬态的 isPlaying=false 不覆盖播放意图，真实暂停由 onPlayWhenReadyChanged 驱动
-            store.reconcileClock(
-                actualPositionMs = currentScaledPositionMs(),
-                isPlaying = if (isPlaying) true else null,
-            )
-            if (!isPlaying && store.state.value.isPlaying) store.holdClock(currentScaledPositionMs())
+            // 缓冲、焦点中断时只冻结时钟，播放意图由 playWhenReady 控制。
+            val position = currentScaledPositionMs()
+            store.reconcileClock(position)
+            if (!isPlaying && store.state.value.isPlaying) store.holdClock(position)
             pushWidgetState(force = true)
         }
 
@@ -2053,7 +2051,7 @@ class PlaybackController(
         // 场景 2：推往远程音箱或电视
         if (request != playRequest) return Result.failure(IllegalStateException("播放状态已变化，已取消接力"))
         onStage("正在等它接上…")
-        // 即使调用方已取消，也等确认，再按本次 load 编号撤回迟到的电视播放。
+        // 即使调用方已取消，也等回执，只撤回本次确认的播放。
         val caller = kotlinx.coroutines.currentCoroutineContext()[Job]
         return scope.async {
             if (remoteSkipRequest != null) endRemoteSwitch()
@@ -2069,25 +2067,16 @@ class PlaybackController(
                     explicitItems = sourceSnap?.items?.takeIf { it.isNotEmpty() }, from = from,
                     onUndo = { undo = it },
                 )
-                val expiredOwner = stale() || !session.current() || account != listening.partition
-                val replaced = revision != handoffRevision
-                val changed = request != playRequest || prevTargetId == "local" &&
-                    (s.queue !== store.state.value.queue || s.playMode != store.state.value.playMode)
-                val switched = store.state.value.outputTargetId != prevTargetId
-                if (target.kind == OutputKind.Tv && res.isSuccess &&
-                    (expiredOwner || replaced || changed || switched || caller?.isActive == false)) {
-                    val paused = undo?.invoke() == true
-                    return@async Result.failure<String>(IllegalStateException(
-                        if (paused) "已取消接力" else "已取消接力，电视未确认暂停"))
-                }
-                if (expiredOwner) return@async expired()
                 res.exceptionOrNull()?.let { return@async Result.failure<String>(it) }
-                if (replaced) return@async Result.failure<String>(IllegalStateException("接力已被新操作取代"))
-                if (changed || switched) {
-                    val paused = netRepo.sendRemoteControl(target, "pause").isSuccess
-                    return@async Result.failure<String>(IllegalStateException(
-                        if (paused) "播放状态已变化，已取消接力" else "播放状态已变化，已取消接力，但${target.name}未确认暂停",
-                    ))
+                val edited = prevTargetId == "local" &&
+                    (s.queue !== store.state.value.queue || s.playMode != store.state.value.playMode)
+                if (!pending() || edited || caller?.isActive == false) {
+                    val message = when (undo?.invoke()) {
+                        true -> "已取消接力"
+                        false -> "接力已取消，${target.name}未确认撤回"
+                        null -> "接力已取消，服务端未返回播放编号，请检查${target.name}的播放状态"
+                    }
+                    return@async Result.failure<String>(IllegalStateException(message))
                 }
                 if (targetId == prevTargetId) confirmedSearch(sourceTracks[sourceIndex])
                 if (prevTargetId == "local") {
@@ -2357,7 +2346,7 @@ class PlaybackController(
                         if (end) nextAudio?.withdraw()
                         else if (installedOccurrence == occurrence) {
                             val request = playRequest
-                            nextAudio?.stage(exo, request, actualDur - nextPos, preferDownloads) {
+                            nextAudio?.stage(exo, occurrence, actualDur - nextPos, preferDownloads) {
                                 player === exo && request == playRequest && installedOccurrence == occurrence &&
                                     listening.sleepPlan.value?.matchesEnd("local", occurrence) != true
                             }

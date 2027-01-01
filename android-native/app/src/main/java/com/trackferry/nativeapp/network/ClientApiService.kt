@@ -1475,55 +1475,31 @@ class ClientApiService(
         }
     }
 
-    /** 向小爱音箱推送并等待服务端确认音箱真正响起来（最长等 18s，对齐网页 `POST /api/devices/{id}/handoff`）。 */
-    suspend fun speakerHandoffReceive(
-        baseUrl: String,
-        token: String,
-        deviceId: String,
-        payload: HandoffPayload,
+    /** 短队列沿用音箱专用入口或客户端接力入口，确认回执留给调用方按本次播放编号撤回。 */
+    suspend fun handoff(
+        baseUrl: String, token: String, payload: HandoffPayload, directSpeaker: Boolean = false,
+        confirmed: (JSONObject) -> Unit = {},
     ): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
-            val json = buildHandoffBodyJson(payload, includeTarget = false)
-            val handoffClient = baseClient.newBuilder()
-                .readTimeout(25, TimeUnit.SECONDS)
-                .callTimeout(28, TimeUnit.SECONDS)
+            val path = if (directSpeaker) "/api/devices/${encodePath(payload.targetId)}/handoff" else "/api/client/v1/handoff"
+            val json = buildHandoffBodyJson(payload, includeTarget = !directSpeaker)
+            val client = baseClient.newBuilder()
+                .readTimeout(if (directSpeaker) 25L else 30L, TimeUnit.SECONDS)
+                .callTimeout(if (directSpeaker) 28L else 35L, TimeUnit.SECONDS)
                 .build()
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/devices/${encodePath(deviceId)}/handoff", token)
-                .header("X-Requested-With", "trackferry")
-                .post(json.toRequestBody(jsonMediaType))
-                .build()
-            handoffClient.newCall(req).execute().use { resp ->
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}$path", token)
+                .apply { if (directSpeaker) header("X-Requested-With", "trackferry") }
+                .post(json.toRequestBody(jsonMediaType)).build()
+            client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(extractErrorMessage(body, "音箱接力失败：HTTP ${resp.code}"))
-                check(resp.code == 200 && JSONObject(body).optBoolean("confirmed")) { "音箱未确认接力，原设备继续播放" }
+                if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
+                val reply = JSONObject(body)
+                check(resp.code == 200 && reply.optBoolean("confirmed")) { "目标未确认接力，原设备继续播放" }
+                confirmed(reply)
                 true
             }
         }
     }
-
-    suspend fun handoff(baseUrl: String, token: String, payload: HandoffPayload, confirmed: (String) -> Unit = {}): Result<Boolean> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val json = buildHandoffBodyJson(payload, includeTarget = true)
-                val handoffClient = baseClient.newBuilder()
-                    .readTimeout(30, TimeUnit.SECONDS)
-                    .callTimeout(35, TimeUnit.SECONDS)
-                    .build()
-                val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/client/v1/handoff", token)
-                    .post(json.toRequestBody(jsonMediaType))
-                    .build()
-                handoffClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) error(extractErrorMessage(body, "接力失败：HTTP ${resp.code}"))
-                    val reply = JSONObject(body)
-                    if (resp.code != 200 || !reply.optBoolean("confirmed")) {
-                        error("目标未确认接力，原设备继续播放")
-                    }
-                    confirmed(reply.optJSONObject("command")?.optString("id").orEmpty())
-                    true
-                }
-            }
-        }
 
     private fun buildHandoffBodyJson(payload: HandoffPayload, includeTarget: Boolean): String {
         return JSONObject().apply {

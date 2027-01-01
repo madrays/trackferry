@@ -113,8 +113,10 @@ class NextAudioTest {
         lateinit var listener: Player.Listener
         var item = MediaItem.EMPTY
         var position = 0L
+        var playing = false
+        override fun isPlaying() = playing
         override fun addListener(listener: Player.Listener) { this.listener = listener }
-        override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem; position = 0L }
+        override fun setMediaItem(mediaItem: MediaItem) { item = mediaItem; position = 0L; playing = false }
         override fun getCurrentMediaItem() = item
         override fun getCurrentPosition() = position
         override fun seekTo(positionMs: Long) { position = positionMs }
@@ -137,6 +139,7 @@ class NextAudioTest {
         val key = checkNotNull(repo.preloadKey(queue[1], "320", phone.listening.partition, AppPreferences(context).loadWebCodec()))
         cache.preload(key, checkNotNull(repo.preloadRequest(key)), 8) { true }
         phone.nextTrack()
+        player.playing = true
         player.listener.onIsPlayingChanged(true)
         val uri = checkNotNull(player.item.localConfiguration).uri
         assertEquals("file", uri.scheme)
@@ -241,6 +244,26 @@ class NextAudioTest {
         cacheClock++
         player.cross()
         assertEquals(cacheClock, indexStore.get("12", "320")!!.lastAccessedMs)
+    }
+
+    @Test fun queuedPlayingEventCannotUndoPauseOfTheItemAlreadyEntered() = withPair { phone, player ->
+        cache.putLocalFile("12", ByteArray(1024), "320")
+        phone.playQueue(queue)
+        val next = player.waitForNext()
+        player.index = 1
+        player.at = 350L
+        phone.pauseFromSession()
+        player.listener.onMediaItemTransition(next, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        player.listener.onIsPlayingChanged(true) // 先前的播放事件晚于暂停到达
+        assertEquals("12", store.state.value.currentTrack?.id)
+        assertFalse(store.state.value.isPlaying)
+        assertEquals(listOf("11"), repo.playHistory.value.map { it.trackId })
+        phone.playFromSession()
+        player.listener.onIsPlayingChanged(true)
+        assertEquals(350L, player.currentPosition)
+        assertEquals("12", player.currentMediaItem?.mediaId)
+        assertEquals(1, player.opens)
+        assertEquals(listOf("12", "11"), repo.playHistory.value.map { it.trackId })
     }
 
     @Test fun revokedAutoTransitionDoesNotRestartThePreviousIntroWhileResolving() = withPair { phone, player ->

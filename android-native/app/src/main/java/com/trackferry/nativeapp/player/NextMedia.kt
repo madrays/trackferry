@@ -36,7 +36,7 @@ internal fun Track.musicItem(uri: Uri, quality: String, wmaMp3: Boolean, tag: An
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NextMedia(
     val player: ExoPlayer,
-    val request: Long,
+    val occurrence: Long,
     private val before: PlaybackSnapshot,
     val index: Int,
     val key: PreloadKey,
@@ -51,12 +51,14 @@ internal class NextMedia(
     val item = track.musicItem(Uri.fromFile(file), if (key.audio.wmaMp3) key.audio.cacheQuality else quality,
         key.audio.wmaMp3, token)
 
+    val entered get() = owns(player.currentMediaItem)
+
     fun owns(media: MediaItem?): Boolean = media?.localConfiguration?.tag === token
 
     fun matches(now: PlaybackSnapshot) = now.queue === before.queue && now.currentIndex == before.currentIndex &&
         now.playMode == before.playMode && now.qualityTier == before.qualityTier &&
         now.qualityApplyNonce == before.qualityApplyNonce && now.outputTargetId == "local" &&
-        now.isPlaying && !now.isScrubbing && now.pendingSeekTargetMs == null
+        !now.isScrubbing && now.pendingSeekTargetMs == null
 
     fun withdraw() {
         if (player.currentMediaItemIndex == 0 && player.mediaItemCount == 2 && owns(player.getMediaItemAt(1)))

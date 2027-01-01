@@ -99,8 +99,9 @@ internal class NextAudio(
                     previous.playMode != state.playMode || previous.qualityTier != state.qualityTier ||
                     previous.qualityApplyNonce != state.qualityApplyNonce || previous.outputTargetId != state.outputTargetId
                 if (changed || !state.mayPreload()) interrupt()
-                // 当前曲临时重新缓冲时停止下载，但不要移除已经装入播放器的完整文件。
-                if (changed || !state.isPlaying || state.isScrubbing || state.pendingSeekTargetMs != null) withdraw()
+                // 暂停只撤掉还没进入的下一项。已经跨过接缝就由 AUTO 认领，保留暂停意图。
+                if (changed || state.isScrubbing || state.pendingSeekTargetMs != null ||
+                    !state.isPlaying && ahead?.entered != true) withdraw()
                 previous = state
             }
         }
@@ -172,19 +173,19 @@ internal class NextAudio(
         return true
     }
 
-    fun take(player: ExoPlayer, item: MediaItem?, request: Long): NextMedia? {
+    fun take(player: ExoPlayer, item: MediaItem?, occurrence: Long): NextMedia? {
         val next = ahead ?: return null
-        if (next.player !== player || !next.owns(item) || !next.owns(player.currentMediaItem)) return null
+        if (next.player !== player || !next.owns(item) || !next.entered) return null
         ahead = null
         val state = store.state.value
-        if (next.request != request || !next.matches(state) || next.index != state.nextKnownIndex() ||
+        if (next.occurrence != occurrence || !next.matches(state) || next.index != state.nextKnownIndex() ||
             repository()?.preloadKey(next.track, state.qualityTier.key, owner(), preferences.loadWebCodec()) != next.key)
             return null
         return next
     }
 
     /** 完整下载与预取文件共用同一个待播位置，查索引不占播放器主线程，绝不为衔接额外取流。 */
-    fun stage(player: ExoPlayer, request: Long, remainingMs: Long, downloads: Boolean, current: () -> Boolean) {
+    fun stage(player: ExoPlayer, occurrence: Long, remainingMs: Long, downloads: Boolean, current: () -> Boolean) {
         val state = store.state.value
         val policy = settings.value
         val deadline = until.value
@@ -199,7 +200,7 @@ internal class NextAudio(
         val quality = state.qualityTier.key
         val key = repo.preloadKey(track, quality, owner(), preferences.loadWebCodec()) ?: return withdraw()
         ahead?.let {
-            if (it.request == request && it.key == key && it.matches(state)) return
+            if (it.occurrence == occurrence && it.key == key && it.matches(state)) return
             withdraw()
         }
         if (player.mediaItemCount != 1 || player.currentMediaItemIndex != 0 ||
@@ -217,7 +218,7 @@ internal class NextAudio(
                     }
                     val file = if (entry != null) File(entry.filePath) else if (!downloads) cache.preloads.prepared(key) else null
                     val actual = if (key.audio.wmaMp3) quality else entry?.quality ?: quality
-                    file?.let { NextMedia(player, request, state, index, key, entry, actual, it) }
+                    file?.let { NextMedia(player, occurrence, state, index, key, entry, actual, it) }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
