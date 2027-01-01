@@ -206,6 +206,8 @@
 
 音乐文件夹的实体 WMA 和飞牛普通 WMA 按原件同步。`format` 为 `wma`，`media_version` 对应原件 ETag 去掉引号后的值。播放、预取和下载共用可选查询参数 `wma=original|mp3`，不影响其他格式、STRM 和分轨。
 
+`GET /api/library` 的 `library.last` 和 `library.progress` 中，`roots[].encrypted_wma` 是该目录已加密、无法播放的 WMA 数量，缺省为 0。为兼容旧客户端，这个数量包含在 `damaged` 里。扫描明细单列加密文件时，从 `damaged` 扣除它。
+
 - **播放**用 `/api/here/audio?track=`、`/api/tv/v1/audio?track=` 或 `/api/client/v1/stream/{ref}`。只有显式传 `wma=original` 且没选压缩码率才返回原件（`audio/x-ms-wma`）。省略参数的旧客户端、`wma=mp3` 或选了压缩码率的请求都取 MP3 320k，即使选了 AAC。
 - **下载**用 `/api/client/v1/download/{ref}`。默认返回原件，原音质加 `wma=mp3` 返回 MP3 320k。指定 `quality=128|192|320` 时按该码率返回 MP3。原件和各码率副本的 ETag 分开，续传时 `If-Range` 不匹配就从头取。兼容转码失败返回 `502 no_audio`，不回退原件。
 - **音质**用 `/api/tech?track=`。不选档时按 `origin`（`folder` 或 `feiniu`）和 `format` 判断普通 WMA，排除 `strm`、`cue`、`dts`。请求兼容播放规格且已有副本时返回 MP3 320k，`from` 说明原件。

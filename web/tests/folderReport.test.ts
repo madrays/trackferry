@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reportOf, sourceScan, type LibraryStatus, type ScanReport } from '../src/api.ts';
+import { folderProblems, reportOf, sourceScan, type LibraryStatus, type ScanReport } from '../src/api.ts';
+
+test('扫描明细单列加密 WMA，混合目录不重计，旧服务端仍按原总数显示', () => {
+  const root = { name: '合集', tracks: 0, by_name: 0, unreadable: 1, damaged: 3, samples: [] };
+  assert.deepEqual(folderProblems(root), { encrypted: 0, damaged: 3 });
+  assert.deepEqual(folderProblems({ ...root, encrypted_wma: 2 }), { encrypted: 2, damaged: 1 });
+  assert.deepEqual(folderProblems({ ...root, encrypted_wma: 3 }), { encrypted: 3, damaged: 0 });
+});
 
 test('多来源的文件夹卡片保留本地跳过原因和例子', () => {
   const base = { started_ms: 1, added: 0, removed: 0, roots: [] };

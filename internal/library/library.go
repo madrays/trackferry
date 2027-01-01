@@ -58,14 +58,15 @@ func isScannableExt(ext string) bool {
 
 // RootReport is one root's share of a scan.
 type RootReport struct {
-	Name       string   `json:"name"` // "" = files directly in the music directory
-	Tracks     int      `json:"tracks"`
-	ByName     int      `json:"by_name"`    // no tags: named after the file
-	Unreadable int      `json:"unreadable"` // files or folders without permission
-	Damaged    int      `json:"damaged"`    // unrecognised contents; indexed by name when possible
-	Error      string   `json:"error,omitempty"`
-	Samples    []string `json:"samples"` // a few unreadable or damaged paths
-	done       bool
+	Name         string   `json:"name"` // "" = files directly in the music directory
+	Tracks       int      `json:"tracks"`
+	ByName       int      `json:"by_name"`                 // no tags: named after the file
+	Unreadable   int      `json:"unreadable"`              // files or folders without permission
+	Damaged      int      `json:"damaged"`                 // unrecognised contents; indexed by name when possible
+	EncryptedWMA int      `json:"encrypted_wma,omitempty"` // included in Damaged for older clients
+	Error        string   `json:"error,omitempty"`
+	Samples      []string `json:"samples"` // a few unreadable or damaged paths
+	done         bool
 }
 
 // Report describes a scan.
@@ -1227,13 +1228,16 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		}
 		return nil
 	}
-	note := func(p string, denied bool) {
+	note := func(p string, denied bool, cause error) {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		if denied {
 			rr.Unreadable++
 		} else {
 			rr.Damaged++
+			if errors.Is(cause, audio.ErrEncryptedWMA) {
+				rr.EncryptedWMA++
+			}
 		}
 		if len(rr.Samples) < 5 {
 			rr.Samples = append(rr.Samples, p)
@@ -1248,10 +1252,11 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 			rootReal = r
 		}
 	}
-	cs := cueScan{l: l, ctx: ctx, scan: id, rep: rep, root: rr, top: top, covers: covers, known: known, previous: previous, reread: reread, note: note}
+	cs := cueScan{l: l, ctx: ctx, scan: id, rep: rep, root: rr, top: top, covers: covers, known: known, previous: previous, reread: reread,
+		note: func(rel string, denied bool) { note(rel, denied, nil) }}
 	noteDenied := func(p, relDir string) {
 		cs.markDirUnreadable(relDir)
-		note(p, true)
+		note(p, true, nil)
 	}
 	err := walkMusic(top, rootReal, cs.folder, func(p string, d fs.DirEntry, werr error) error {
 		if ctx.Err() != nil {
@@ -1355,7 +1360,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				if errors.Is(perr, fs.ErrPermission) || errors.Is(perr, fs.ErrNotExist) {
 					noteDenied(rel, path.Dir(rel))
 				} else {
-					note(rel, false)
+					note(rel, false, perr)
 				}
 				return nil
 			}
@@ -1449,7 +1454,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				if errors.Is(serr, fs.ErrPermission) || errors.Is(serr, fs.ErrNotExist) {
 					noteDenied(rel, path.Dir(rel))
 				} else {
-					note(rel, false)
+					note(rel, false, serr)
 				}
 				return nil
 			}
@@ -1502,7 +1507,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 					noteDenied(rel, path.Dir(rel))
 					return nil
 				}
-				note(rel, false)
+				note(rel, false, err)
 				if ext == ".wma" {
 					return nil // ASF 还可能是视频或加密流，不能只凭文件名收录。
 				}
@@ -1686,18 +1691,22 @@ func (r *Report) diagnose(err error) {
 		}
 		name = "飞牛音乐"
 	}
-	unreadable, damaged, bad := 0, 0, 0
+	unreadable, damaged, encrypted, bad := 0, 0, 0, 0
 	for _, root := range r.Roots {
 		unreadable += root.Unreadable
-		damaged += root.Damaged
+		damaged += root.Damaged - root.EncryptedWMA
+		encrypted += root.EncryptedWMA
 		if root.Error != "" {
 			bad++
 		}
 	}
-	if err == nil && unreadable+damaged+skipped+bad == 0 {
+	if err == nil && unreadable+damaged+encrypted+skipped+bad == 0 {
 		return
 	}
 	proof := fmt.Sprintf("%d ms · 新增或更新 %d 首，跳过 %d 首，无法读取 %d 项，内容异常 %d 项，目录报错 %d 个。", r.FinishedMS-r.StartedMS, added, skipped, unreadable, damaged, bad)
+	if encrypted > 0 {
+		proof += fmt.Sprintf(" %d 个 WMA 文件已加密，无法播放。", encrypted)
+	}
 	reason, advice := "同步未完成", "对照本次记录，重新同步后比较新增和跳过的数量。"
 	code := "L01"
 	switch {
@@ -1720,6 +1729,8 @@ func (r *Report) diagnose(err error) {
 		}
 	case damaged > 0:
 		reason, advice = "读到无法识别的文件内容", "用本机播放器打开明细中的文件，能完整播放再导出 MP3。"
+	case encrypted > 0:
+		reason, advice = "里有加密的 WMA 文件，无法播放", "换用未加密的音频文件，再扫描音乐文件夹。"
 	default:
 		reason = "有目录未完成扫描"
 	}

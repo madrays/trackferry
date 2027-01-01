@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -428,6 +429,54 @@ func TestFeiniuWMATranscodeFailure(t *testing.T) {
 	}
 	if opens.Load() != 0 || s.Stream.HasAt(song.Path, 320, false) || s.Stream.HasAt(song.Path, 128, false) {
 		t.Fatal("retried original or cached invalid data")
+	}
+}
+
+func TestFolderWMAWithLeadingID3(t *testing.T) {
+	ff := stream.FindFFmpeg("")
+	if ff == "" {
+		t.Skip("integration test requires ffmpeg")
+	}
+	s, admin, root := setupClientTestServer(t)
+	const name = "tone.wma"
+	path := filepath.Join(root, name)
+	cmd := exec.CommandContext(t.Context(), ff, "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=528:duration=4",
+		"-c:a", "wmav2", "-b:a", "128k", "-metadata", "title=单音", "-metadata", "artist=测试", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	asf, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte("ID3\x03\x00\x00\x00\x00\x00\x0cTIT2\x00\x00\x00\x02\x00\x00\x00X"), asf...)
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	row, ok := s.Library.ByPath(name)
+	if !ok || row.Title != "单音" || row.Artist != "测试" || row.DurationMS < 3900 || row.DurationMS > 4100 ||
+		row.Format != "wma" || row.Size != int64(len(original)) || s.trackTech(row).Kbps != 128 {
+		t.Fatalf("scan: %+v, %+v", row, s.Library.Status().Last)
+	}
+	s.Stream.MP3 = stream.NewMP3(ff, t.TempDir(), 1<<20)
+	h := s.Handler()
+	url := "/api/here/audio?track=" + strconv.FormatInt(row.ID, 10) + "&wma="
+	raw := clientCall(h, "GET", url+"original", admin, "", nil, "")
+	if raw.Code != 200 || !bytes.Equal(raw.Body.Bytes(), original) {
+		t.Fatal("original", raw.Code, raw.Body.Len())
+	}
+	play := clientCall(h, "GET", url+"mp3", admin, "", nil, "")
+	if play.Code != 200 || play.Header().Get("Content-Type") != "audio/mpeg" {
+		t.Fatal("copy", play.Code, play.Body)
+	}
+	decode := exec.CommandContext(t.Context(), ff, "-loglevel", "error", "-i", "pipe:0", "-ac", "1", "-ar", "44100", "-f", "s16le", "pipe:1")
+	decode.Stdin = play.Body
+	pcm, err := decode.Output()
+	if err != nil || len(pcm) < 3.8*44100*2 || bytes.Count(pcm, []byte{0}) == len(pcm) {
+		t.Fatal("decoded copy", err, len(pcm))
 	}
 }
 

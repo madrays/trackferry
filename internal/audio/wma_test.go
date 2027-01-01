@@ -81,6 +81,27 @@ func checkWMAFile(t *testing.T, data []byte, valid bool) {
 	}
 }
 
+func TestWMAWithLeadingID3(t *testing.T) {
+	asf := wmaTestFile(wmaTestPacket(), wmaTestStream(1))
+	// 前置标签不计入 ASF 的文件长度。只在标签标明的边界找 ASF。
+	for _, tag := range []string{
+		"ID3\x03\x00\x00\x00\x00\x00\x00",
+		"ID3\x03\x00\x00\x00\x00\x01\x00" + string(make([]byte, 128)),
+		"ID3\x04\x00\x10\x00\x00\x00\x00" + "3DI\x04\x00\x10\x00\x00\x00\x00",
+	} {
+		checkWMAFile(t, append([]byte(tag), asf...), true)
+		checkWMAFile(t, append([]byte(tag), asf[:len(asf)-1]...), false)
+	}
+	for _, tag := range []string{
+		"ID3\x03\x00\x00\x00\x00\x00\x01",
+		"ID3\x03\x00\x00\x00\x00\x00\x80",
+		"ID3\x03\x00\x00\x7f\x7f\x7f\x7f",
+		"not a tag",
+	} {
+		checkWMAFile(t, append([]byte(tag), asf...), false)
+	}
+}
+
 func TestWMAFirstPacket(t *testing.T) {
 	multi := wmaTestPacket()
 	// 纠错头、单载荷，复制数据含媒体对象大小和时间戳。

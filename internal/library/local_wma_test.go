@@ -245,6 +245,34 @@ func TestLocalWMARejectsBadFiles(t *testing.T) {
 	}
 }
 
+func TestLocalWMAProtectionReport(t *testing.T) {
+	stream := wmaStream(0x161, 1)
+	protection := wmaObject("fbb3112223bdd211b4b700a0c955fc6e", make([]byte, 16))
+	extended := wmaObject("14e68a292226174cb935dae07ee9289c", make([]byte, 8))
+	advanced := wmaObject("338505438169e6499b74ad12cb86d58c", make([]byte, 16))
+	// 标签内即使有保护对象的字节也不算加密。跳过标签后仍须核对所有 ASF 对象。
+	tag := append([]byte("ID3\x03\x00\x00\x00\x00\x00"), byte(len(protection)))
+	tag = append(tag, protection...)
+	l, _ := newLib(t, map[string][]byte{
+		"test.WMA":   append(bytes.Clone(tag), taggedWMA()...),
+		"flag.wma":   append(bytes.Clone(tag), wmaFile(wmaStream(0x161, 0x8001))...),
+		"drm.wma":    wmaFile(stream, protection),
+		"ext.wma":    wmaFile(stream, wmaExtension(extended)),
+		"adv.wma":    wmaFile(stream, wmaExtension(advanced)),
+		"broken.wma": append(bytes.Clone(tag), []byte("truncated")...),
+	})
+	scan(t, l, 1)
+	row, ok := l.ByPath("test.WMA")
+	if !ok || row.Title != "清泉" || row.Artist != "溪谷" || row.Album != "山间" || row.TrackNo != 7 ||
+		row.DiscNo != 2 || row.DurationMS != 1280 || row.SampleRate != 8000 {
+		t.Fatalf("leading ID3: %+v", row)
+	}
+	root := l.Status().Last.Roots[0]
+	if root.EncryptedWMA != 4 || root.Damaged != 5 || root.Unreadable != 0 || len(root.Samples) != 5 {
+		t.Fatalf("protection must be counted separately within the legacy total: %+v", root)
+	}
+}
+
 func TestLocalWMAReadFailureAndReplacement(t *testing.T) {
 	const name = "清泉.wma"
 	l, dir := newLib(t, map[string][]byte{name: taggedWMA()})

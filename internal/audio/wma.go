@@ -2,12 +2,16 @@ package audio
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// ErrEncryptedWMA 只在 ASF 明示内容保护或流加密时返回。
+var ErrEncryptedWMA = fmt.Errorf("encrypted WMA: %w", errFormat)
 
 // ASF 对象和媒体类型的 GUID，按文件中的字节顺序。
 const (
@@ -105,6 +109,22 @@ func readWMA(f io.ReadSeeker, size int64) (Meta, error) {
 	if !src.read(h[:]) {
 		return Meta{}, readOrFormat(in.err)
 	}
+	// 有些标签工具把 ID3v2 写在 ASF 前面。只跳过这一份标签，
+	// ASF 内声明的长度、元数据和首包仍从真正的文件头开始核对。
+	if off := ID3Size(h[:]); off > 0 {
+		if h[3] == 4 && h[5]&0x10 != 0 {
+			off += 10 // ID3v2.4 的可选尾部不计入标签正文
+		}
+		if h[3] < 2 || h[3] > 4 || binary.BigEndian.Uint32(h[6:10])&0x80808080 != 0 ||
+			off > maxASFHeader || size-off < 30+50 {
+			return Meta{}, errFormat
+		}
+		size -= off
+		src = asfSection{in, uint64(off), uint64(size)}
+		if !src.read(h[:]) {
+			return Meta{}, readOrFormat(in.err)
+		}
+	}
 	n := le.Uint64(h[16:])
 	count := le.Uint32(h[24:])
 	if string(h[:16]) != asfHeader || h[29] != 2 || n < 30 || n > maxASFHeader || n > uint64(size)-50 || count > maxASFObjects {
@@ -165,6 +185,7 @@ func (w *wmaInfo) objects(s asfSection, extension bool) int {
 		id := string(h[:16])
 		switch id {
 		case asfEncryption, asfExtEncryption, asfAdvEncryption:
+			s.in.err = ErrEncryptedWMA
 			return -1
 		case asfFile:
 			if extension || w.file != nil {
@@ -241,7 +262,11 @@ func (w *wmaInfo) stream(s asfSection, parentID uint16) bool {
 	n, ec := le.Uint32(b[40:]), le.Uint32(b[44:])
 	flags := le.Uint16(b[48:])
 	id := flags & 0x7f
-	if id == 0 || parentID != 0 && id != parentID || w.streams[id] != "" || flags&0x8000 != 0 || uint64(n)+uint64(ec) > s.left {
+	if id == 0 || parentID != 0 && id != parentID || w.streams[id] != "" || uint64(n)+uint64(ec) > s.left {
+		return false
+	}
+	if flags&0x8000 != 0 {
+		s.in.err = ErrEncryptedWMA
 		return false
 	}
 	// ASF 9.3 的命令流没有类型数据。只登记流号，不解释命令，也不把它算作音频。

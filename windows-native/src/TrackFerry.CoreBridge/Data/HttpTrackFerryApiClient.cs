@@ -2987,7 +2987,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                             {
                                 var unlisted = GetInt(rt, "unreadable") + GetInt(rt, "damaged");
                                 librarySkippedCount += unlisted;
-                                if (unlisted > 0) libraryReasons.Add($"{GetString(rt, "name")} 暂时读不到 · {unlisted} 个");
+                                var encrypted = GetInt(rt, "encrypted_wma");
+                                if (encrypted > 0) libraryReasons.Add($"{GetString(rt, "name")} · {encrypted} 个 WMA 文件已加密，无法播放");
+                                if (unlisted > encrypted) libraryReasons.Add($"{GetString(rt, "name")} 暂时读不到 · {unlisted - encrypted} 个");
                             }
                         }
                     }

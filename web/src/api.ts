@@ -633,8 +633,15 @@ export interface RootReport {
   by_name: number;
   unreadable: number;
   damaged: number;
+  encrypted_wma?: number;
   error?: string;
   samples: string[];
+}
+
+/** 为兼容旧客户端，服务端的 damaged 总数仍包含已加密的 WMA。 */
+export function folderProblems(root: RootReport) {
+  const encrypted = root.encrypted_wma ?? 0;
+  return { encrypted, damaged: root.damaged - encrypted };
 }
 
 export interface ScanReport {
