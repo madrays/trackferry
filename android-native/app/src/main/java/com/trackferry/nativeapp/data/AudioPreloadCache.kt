@@ -38,7 +38,8 @@ internal data class OfflineWma(val key: PreloadKey, val durationMs: Long, val sa
 
 /** 旧下载按编号和音质索引。还要在当前账号的离线曲库里找到同一版本的下载。 */
 internal fun NetworkRepository.offlineWma(track: Track, owner: String): OfflineWma? {
-    if (!isOffline || track.id !in library.value.downloadedTrackIds) return null
+    // 调用方已选定本机下载。即使联网，「我的下载」也要按同样的账号、版本和时长核对。
+    if (track.id !in library.value.downloadedTrackIds) return null
     val audio = LibraryAudio.WmaMp3
     val key = preloadKey(track, audio.quality, owner, audio.codec) ?: return null
     val saved = getTrack(track.id) ?: return null

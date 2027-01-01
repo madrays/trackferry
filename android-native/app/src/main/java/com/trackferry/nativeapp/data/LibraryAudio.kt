@@ -36,6 +36,7 @@ internal data class LibraryAudio(
         // 无扩展库的设备以及指定低码率时仍沿用兼容副本。
         val WmaMp3 = LibraryAudio("320", "mp3", wmaMp3 = true)
         const val WMA_MP3_CACHE = "wma-mp3"
+        const val COMPATIBLE = "compatible"
 
         fun playbackVariant(parts: List<String>): String? = when {
             "wma=mp3" in parts -> WMA_MP3_CACHE

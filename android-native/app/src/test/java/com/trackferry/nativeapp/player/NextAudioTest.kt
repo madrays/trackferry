@@ -65,6 +65,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -608,6 +609,62 @@ class NextAudioTest {
         assertEquals(stream.queryParameter("originals"), request.url.queryParameter("originals"))
         if (enabled) assertTrue("ape" in stream.queryParameter("originals").orEmpty().split(','))
         assertEquals("mp3", repo.libraryAudio(wmaTrack(), "192", "aac")!!.url(base).queryParameter("wma"))
+    }
+
+
+    @Test fun myDownloadsOpensThePinnedWmaCopyEvenWhileConnected() = withPlayer { phone, player ->
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        File(context.filesDir, "library_mirror.json").writeText(
+            """{"version":1,"catalog_tag":"demo","downloaded_ids":["12"]}
+               |{"id":"12","quality_label":"WMA","added_ms":1,"duration_ms":96000,"stream_url":"${api.streamUrl(base, "12", "original")}"}""".trimMargin()
+        )
+        repo.loadMirrorFromDisk()
+        val song = checkNotNull(repo.getTrack("12"))
+        val pinned = cache.putLocalFile(song.id, "legacy".toByteArray(), "wma-mp3", isPinned = true)
+        phone.playDownloads(listOf(song), 0)
+        withTimeout(5000) {
+            while (player.item == MediaItem.EMPTY && store.state.value.notice == null) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(5)
+            }
+        }
+        assertEquals(pinned.path, player.item.localConfiguration?.uri?.path)
+        assertTrue(requests.isEmpty())
+        assertEquals(song.id, phone.localCopy.value)
+    }
+
+    @Test fun compatibilitySurvivesReroutingButDoesNotLeakToANewOccurrence() = withPlayer { phone, player ->
+        store.setQualityTier(QualityTier.Original, applyImmediately = false)
+        val song = queue.first().copy(qualityLabel = "APE")
+        phone.playQueue(listOf(song, queue.last()))
+        val failed = PlaybackException("decode", com.trackferry.audio.DecodeError(),
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+        player.listener.onPlayerError(failed)
+        val copyKey = player.item.localConfiguration!!.customCacheKey
+        cache.putLocalFile(song.id, "unreadable".toByteArray(), "original", isPinned = true)
+        player.position = 24000L
+        player.listener.onPlayerError(PlaybackException("offline", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        phone.resumeAfterRoute()
+        val resumed = checkNotNull(player.item.localConfiguration)
+        assertEquals(copyKey, resumed.customCacheKey)
+        assertNull(resumed.uri.getQueryParameter("originals"))
+        assertEquals("http", resumed.uri.scheme)
+        assertEquals(24000L, player.currentPosition)
+        phone.playTrack(song)
+        assertNotEquals(copyKey, player.item.localConfiguration!!.customCacheKey)
+        assertEquals("file", player.item.localConfiguration!!.uri.scheme)
+    }
+
+    @Test fun aRejectedCopyKeepsTheServerReasonWhenTheQueueAdvances() = withPlayer { phone, player ->
+        phone.playQueue(queue)
+        val reason = "源文件暂时不能转换"
+        val http = androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException(
+            502, null, null, emptyMap(), DataSpec(player.item.localConfiguration!!.uri),
+            JSONObject().put("error", "no_audio").put("message", reason).toString().toByteArray())
+        player.listener.onPlayerError(PlaybackException("failure", http, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(queue[1].id, player.item.mediaId)
+        assertEquals(reason, store.state.value.notice?.text)
     }
 
     private fun wmaTrack() = ClientApiService.parseTrackObject(

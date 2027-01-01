@@ -49,7 +49,7 @@ internal class NextMedia(
     private val token = Token(entry)
     val temporary = entry == null
     val item = track.musicItem(Uri.fromFile(file), entry?.quality ?: key.audio.cacheQuality,
-        key.audio.wmaMp3, token)
+        key.audio.wmaMp3 || entry?.quality == com.trackferry.nativeapp.data.LibraryAudio.WMA_MP3_CACHE, token)
 
     val entered get() = owns(player.currentMediaItem)
 
