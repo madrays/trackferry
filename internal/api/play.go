@@ -54,7 +54,7 @@ func (s *Server) speaker(w http.ResponseWriter, r *http.Request, id string) (sto
 		return d, false
 	}
 	if err := s.Stream.Ready(); err != nil {
-		writeError(w, http.StatusConflict, "no_public_url", "音箱不知道从哪里取歌：在「设置 → 小爱音箱 → 取歌地址」里填上音箱能访问到的地址")
+		writeError(w, http.StatusConflict, "no_public_url", "音箱不知道从哪里取歌：在「设置 → 小爱音箱 → 音箱取歌地址」里填上音箱能访问到的地址")
 		return d, false
 	}
 	return d, true

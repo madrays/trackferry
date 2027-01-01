@@ -7,7 +7,7 @@
 #   docker compose up -d
 #   然后打开 http://<这台 NAS 的地址>:18561，初始化码在容器日志里：docker compose logs trackferry
 #
-# 音箱的取歌地址不用在这里写：首次打开时页面会拿你此刻的访问地址填好，之后随时能改。
+# 音箱取歌地址可在网页里填写，使用音箱能连上的地址。
 #
 # 逐步说明和常见问题：docs/deployment.md　全部配置项：docs/configuration.md
 name: trackferry
@@ -27,7 +27,7 @@ services:
     environment:
       TZ: Asia/Shanghai
       # 网页端口；电视端端口见下一项。
-      # 音箱的取歌地址在网页里配（设置 → 小爱音箱 → 取歌地址），登录后会自动填好。
+      # 音箱的取歌地址在网页里配（设置 → 小爱音箱 → 音箱取歌地址）。地址为空时，电脑浏览器会尝试填入当前访问地址。
       TRACKFERRY_LISTEN: ":18561"
       # 电视端连接端口（加密，和上面不是同一个）。被占用时换一个；不用电视就改成 "off"，
       # 同时关掉局域网广播。从 1.6.0 及更早升级时，把这一行补进自己的 compose 文件

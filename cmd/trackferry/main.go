@@ -954,7 +954,7 @@ func serve() error {
 			},
 			Prepare: func(ctx context.Context, ref tv.Ref) (cast.Media, error) {
 				if streams.Ready() != nil {
-					return cast.Media{}, errors.New("还没填取歌地址（设置 → 小爱音箱 → 取歌地址），设备取不到歌")
+					return cast.Media{}, errors.New("还没填取歌地址（设置 → 小爱音箱 → 音箱取歌地址），设备取不到歌")
 				}
 				if ref.ID > 0 {
 					t, ok := lib.Track(ref.ID)
@@ -1027,7 +1027,7 @@ func serve() error {
 		return err
 	}
 	if len(cfg.Legacy) > 0 {
-		log.Warn("配置　config.yaml 里的 devices 已不使用，音箱在管理页设置")
+		log.Warn("配置　config.yaml 里的 devices 已不使用，请到「设置 → 小爱音箱 → 音箱」管理音箱")
 	}
 	or := func(yes bool, a, b string) string {
 		if yes {
@@ -1149,7 +1149,7 @@ func resetAdmin() error {
 		return err
 	}
 	fmt.Println("管理密码已清除，所有浏览器已退出登录。")
-	fmt.Println("设好新密码后，管理员用户名恢复为 admin，可以再到「家庭成员」里改。")
+	fmt.Println("设好新密码后，管理员用户名恢复为 admin，可以再到「设置 → 设备与安全 → 家庭成员」里改。")
 	logx.SetupCode(os.Stdout, code, cfg.PublicBaseURL)
 	return nil
 }
@@ -1369,7 +1369,7 @@ func castTrack(ctx context.Context, t store.TrackRow, st *store.Store, streams *
 			return cast.Media{}, err
 		}
 	}
-	// Lossless songs as MP3, for a TV that does not play them, when chosen (设置 → 音质).
+	// Lossless songs as MP3, for a TV that does not play them, when chosen (设置 → 播放 → 音质).
 	// What cannot be converted (no ffmpeg, not 飞牛's, not lossless) goes as it is.
 	if v, _ := st.Setting(ctx, api.CastMP3Setting); h == nil && v == "1" && t.Format != "wma" && (t.Cue == nil || t.Cue.Local != nil) {
 		mctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

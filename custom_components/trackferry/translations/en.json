@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "TrackFerry",
-        "description": "Use the address of the TrackFerry page and the token from its settings.",
+        "description": "Use the address of your TrackFerry page. Generate a token in TrackFerry under Settings → Devices and security → Home Assistant. The token is shown only once.",
         "data": {
           "url": "Service address",
           "token": "Token"

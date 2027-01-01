@@ -42,7 +42,7 @@
 
 <p align="center">
   <img src="images/frame-m-charts.webp" alt="手机热歌榜首是《葡萄成熟时》，歌曲旁标有来源" width="32%">
-  <img src="images/frame-m-settings.webp" alt="按类别查看设置" width="32%">
+  <img src="images/frame-m-settings.webp" alt="手机网页设置中的设备与安全和连接" width="32%">
   <br><sub>榜单　·　设置</sub>
 </p>
 <!-- /readme:shots-phone -->
@@ -86,7 +86,7 @@
 
 <p align="center">
   <img src="images/frame-d-speaker.webp" alt="单台音箱的接管和转码选项" width="48.4%">
-  <img src="images/frame-d-settings.webp" alt="各类设置和曲库来源" width="48.4%">
+  <img src="images/frame-d-settings.webp" alt="电脑网页的设置目录、搜索和曲库来源" width="48.4%">
   <br><sub>单台音箱　·　设置</sub>
 </p>
 <!-- /readme:shots-desktop -->

@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "TrackFerry",
-        "description": "地址与 TrackFerry 管理页相同。令牌在 TrackFerry 的“设置 → Home Assistant”生成，只显示一次。",
+        "description": "地址与 TrackFerry 管理页相同。令牌在 TrackFerry 的“设置 → 设备与安全 → Home Assistant”生成，只显示一次。",
         "data": {
           "url": "服务地址",
           "token": "令牌"

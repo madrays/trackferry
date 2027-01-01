@@ -114,8 +114,8 @@ type List struct {
 
 // Errors for people.
 var (
-	ErrNotLinked     = errors.New("收藏和歌单存在曲库服务器上，可它现在没有连接；设置里把收藏和歌单改存本地就行")
-	ErrOnline        = errors.New("这首是在线歌，曲库服务器存不了；设置里把收藏和歌单改存本地就行")
+	ErrNotLinked     = errors.New("收藏和歌单存在曲库服务器上，可它现在没有连接；请在「设置 → 曲库 → 收藏和歌单」改存本地")
+	ErrOnline        = errors.New("这首是在线歌，曲库服务器存不了；请在「设置 → 曲库 → 收藏和歌单」改存本地")
 	ErrReadOnly      = errors.New("收藏和歌单现在存在曲库服务器上，歌单要到那边建、改、删")
 	ErrNoSong        = errors.New("不知道是哪首歌")
 	ErrGoneSong      = errors.New("找不到这首歌了，请重新搜索")

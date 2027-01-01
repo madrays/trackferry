@@ -690,7 +690,7 @@ func (s *Service) DirStatusWithContext(ctx context.Context) DirInfo {
 	}
 	switch {
 	case !info.SubsonicReady:
-		info.Error = "还没加或没打开音乐服务器，在「设置 → 找歌」里加一台"
+		info.Error = "还没加或没打开音乐服务器，在「设置 → 找歌 → Subsonic 服务器」里加一台"
 	default:
 		info.Ready = true
 	}
@@ -1151,7 +1151,7 @@ func (s *Service) process(parentCtx context.Context, id string) {
 
 	root, _, writable := s.activeDir()
 	if root == "" || !writable {
-		s.failTask(id, "存放位置现在写不进去，到「设置 → 转存」里换一个")
+		s.failTask(id, "存放位置现在写不进去，到「设置 → 找歌 → 转存」里换一个")
 		return
 	}
 	destPath, relPath, hasAlbumDir := s.buildDestPath(root, cfg, artist, album, title, sg.Track, ext)
