@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TrackFerry.CoreBridge.Audio;
 using TrackFerry.CoreBridge.Data;
@@ -1034,10 +1035,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ApplyOrder(change);
             next = change.Position;
         }
-        else if (library != null && mode == PlaybackMode.Shuffle && index >= count - 1 && count > 2)
+        else if ((library != null || !visible) && mode == PlaybackMode.Shuffle && index == count - 1 && count > 2)
         {
             if (visible) ArrangeLocal(shuffle: true);
-            else _savedLibraryIndex = library.Arrange(index, true);
+            else if (library != null) _savedLibraryIndex = library.Arrange(index, true);
+            else
+            {
+                var rows = _savedLocalQueue!;
+                (rows[0], rows[index]) = (rows[index], rows[0]);
+                Random.Shared.Shuffle(CollectionsMarshal.AsSpan(rows)[1..]);
+            }
             next = 1;
         }
         else next = QueueRules.Next(count, index, mode, isManual, visible ? _shuffleSeed : _savedShuffleSeed);
@@ -2299,6 +2306,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             var current = Volatile.Read(ref _playRequestGeneration);
             if (_disposed || !LocalPlaying ||
                 (current == _adoptedGeneration ? _audioEngine.ReadClockSnapshot().IsPlaying != 0 : generation != current)) return;
+            if (current == Volatile.Read(ref _pendingHistory) && (ViewingLocal ? CurrentTrack : _savedLocalTrack) is { } song)
+                ObserveLocalStart(song, _audioEngine.ReadClockSnapshot());
             if (PauseAtEnd)
             {
                 CancelSleep();

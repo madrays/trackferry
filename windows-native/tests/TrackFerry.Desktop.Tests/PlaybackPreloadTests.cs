@@ -103,6 +103,7 @@ public sealed partial class PlaybackPreloadTests
         public List<string> Opened { get; } = [];
         public int Starts;
         public double At;
+        public double Length = 180;
         public bool Running;
         public bool IsNativeBackend => false;
         public bool IsExclusiveModeActive => false;
@@ -147,7 +148,7 @@ public sealed partial class PlaybackPreloadTests
         public IReadOnlyList<AudioDeviceInfo> EnumerateDevices() => [];
         public TfAudioClockSnapshot ReadClockSnapshot() => new()
         {
-            PositionSeconds = At, DurationSeconds = 180, BufferedSeconds = 180, IsPlaying = (byte)(Running ? 1 : 0)
+            PositionSeconds = At, DurationSeconds = Length, BufferedSeconds = Length, IsPlaying = (byte)(Running ? 1 : 0)
         };
         public bool TryCopySpectrum(Span<float> dest, out float left, out float right)
         {

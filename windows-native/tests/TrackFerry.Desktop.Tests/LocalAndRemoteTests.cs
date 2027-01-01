@@ -103,4 +103,43 @@ public sealed partial class PlaybackPreloadTests
         Assert.Equal(Third.Id, store.CurrentTrack?.Id);
         Assert.False(store.IsBuffering);
     }
+
+    [Fact]
+    public async Task BackgroundShuffleStartsANewRoundWithThePreviousTrackFirst()
+    {
+        using var s = new Scene();
+        await s.Store.PlayQueueAsync([First, Next, Third], 2, shuffled: true);
+        await s.Store.SelectOutputTargetAsync(SourceSpeaker);
+        await s.Store.HandleLocalEndAsync();
+        var saved = s.Store.CaptureSessionSnapshot()!;
+        Assert.Equal(Third, saved.Tracks[0]);
+        Assert.Equal(1, saved.Index);
+        Assert.Equal(saved.Tracks[1].Id, saved.TrackId);
+        Assert.Equal(3, saved.Tracks.Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData("clock")]
+    [InlineData("handover")]
+    [InlineData("background")]
+    public async Task ShortSongEndsBetweenClockTicksAndEntersHistoryOnce(string path)
+    {
+        using var s = new Scene(seamless: path == "handover");
+        if (path == "handover")
+        {
+            await s.Ready();
+            ((SeamPlayer)s.Audio).Cross();
+        }
+        else await s.Store.PlayQueueAsync([First, Next]);
+        if (path == "background") await s.Store.SelectOutputTargetAsync(SourceSpeaker);
+        s.Audio.Running = false;
+        s.Audio.At = s.Audio.Length = 0.015;
+        if (path != "background")
+        {
+            s.Store.SyncFromClock();
+            s.Store.SyncFromClock();
+        }
+        await s.Store.HandleLocalEndAsync();
+        Assert.Equal(path == "handover" ? [First.Id, Next.Id] : new[] { First.Id }, s.History);
+    }
 }

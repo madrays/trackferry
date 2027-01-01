@@ -136,7 +136,9 @@ public sealed partial class PlaybackStore
             }
             return;
         }
-        if (clock.IsPlaying == 0 || Interlocked.CompareExchange(ref _pendingHistory, -1, generation) != generation) return;
+        // 极短的歌可能第一次读到进度时就已播完。引擎在曲终把总长校正为实际播放位置。
+        if (clock.IsPlaying == 0 && (!LocalPlaying || clock.PositionSeconds != clock.DurationSeconds)) return;
+        if (Interlocked.CompareExchange(ref _pendingHistory, -1, generation) != generation) return;
         ConfirmSearch(song, generation);
         LocalPlaybackStarted?.Invoke(song);
     }
