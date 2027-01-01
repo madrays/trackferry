@@ -1153,7 +1153,8 @@ function observeAudio(version: number, { quality, order, list, serversOnly }: Au
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false, keepalive = false): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, cache?: RequestCache, negotiated = false,
+  { keepalive = false, expected }: { keepalive?: boolean; expected?: number } = {}): Promise<T> {
   const headers: Record<string, string> = { 'X-Requested-With': 'trackferry' };
   const version = experienceVersion();
   if (!remoteEnabled() && /^\/api\/(?:devices|tv|cast|observer|commands|takeover|xiaomi|alarms|playing|listening|sources|acquire|feiniu|library\/missing|intent|route|public-url|home|live|announce|push)(?:[/?]|$)/.test(path))
@@ -1183,6 +1184,8 @@ async function request<T>(method: string, path: string, body?: unknown, signal?:
   // 定时读写都需要最终状态，不能把 202 等响应当成服务端确认。
   if (res.ok && res.status !== 200 && /^\/api\/devices\/[^/]+\/sleep-timer$/.test(path))
     throw new ApiError(502, 'bad_answer', '服务端未确认音箱定时，请重新读取。');
+  if (res.ok && expected !== undefined && res.status !== expected)
+    throw new ApiError(502, 'unconfirmed', '设备未确认接力操作，请检查播放状态');
   if (res.status === 204) return undefined as T;
   let data: any = null;
   try {
@@ -1287,13 +1290,19 @@ export const api = {
   tech: (ref: { track?: number; online?: string; kbps?: number; codec?: string }, signal?: AbortSignal) => request<SongTech>('GET', `/api/tech?${ref.track ? `track=${ref.track}${ref.kbps ? `&kbps=${ref.kbps}${ref.codec === 'aac' ? '&codec=aac' : ''}` : ''}` : `online=${encodeURIComponent(ref.online ?? '')}`}`, undefined, signal),
   versions: (title: string, artist: string, fresh = false, signal?: AbortSignal) => request<{ versions: SongVersion[] }>('GET', `/api/versions?${new URLSearchParams({ title, artist, ...(fresh ? { fresh: '1' } : {}) })}`, undefined, signal),
   speakerHandoff: (id: string, signal?: AbortSignal) => request<QueueScope & { run_id: number; items: TVRef[]; tracks: TVTrack[]; index: number; position_ms: number; mode: PlayMode; whole?: false }>('GET', `/api/devices/${encodeURIComponent(id)}/handoff?relay=1`, undefined, signal),
-  speakerReceive: (id: string, queue: { items: TVRef[]; index: number } | { from: RelayFrom }, position_ms: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) => request<{ run_id: number; took?: string; skipped?: number }>('POST', `/api/devices/${encodeURIComponent(id)}/handoff`, { ...queue, position_ms, ...scope }, signal),
-  speakerHandoffPause: (id: string, run_id: number, signal?: AbortSignal) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/handoff/pause`, { run_id }, signal),
+  speakerReceive: (id: string, queue: { items: TVRef[]; index: number } | { from: RelayFrom; index?: -1 }, position_ms: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) =>
+    request<{ confirmed?: boolean; run_id?: number; took?: string; skipped?: number }>('POST', `/api/devices/${encodeURIComponent(id)}/handoff`,
+      { ...queue, position_ms, ...scope }, signal, undefined, false, { expected: 200 }),
+  speakerHandoffPause: (id: string, run_id: number, signal?: AbortSignal, keepalive = false) =>
+    request<void>('POST', `/api/devices/${encodeURIComponent(id)}/handoff/pause`, { run_id }, signal, undefined, false, { expected: 204, keepalive }),
   tvOutputs: (signal?: AbortSignal) => request<{ devices: TVOutput[]; now_ms?: number; pairing?: { id: string; name: string } | null }>('GET', '/api/tv/outputs', undefined, signal),
   tvSnapshot: (id: string, signal?: AbortSignal) => request<TVSnapshot>('GET', `/api/tv/outputs/${encodeURIComponent(id)}/snapshot?relay=1`, undefined, signal),
   /** QUEUE_PAGE songs of what an output plays, from one place of its list on. */
   tvSnapshotPage: (id: string, from: number, signal?: AbortSignal) => request<{ playback: TVPlayback; from: number; items: TVTrack[] }>('GET', `/api/tv/outputs/${encodeURIComponent(id)}/snapshot?from=${from}`, undefined, signal),
   tvCommand: (id: string, command: TVCommand, signal?: AbortSignal) => request<TVResult>('POST', `/api/tv/outputs/${encodeURIComponent(id)}/commands`, command, signal),
+  tvHandoff: (id: string, command: (TVCommand & { action: 'load' }) | { action: 'pause'; load_id: string }) =>
+    request<{ confirmed: boolean; command?: TVResult; skipped?: number }>('POST', `/api/tv/outputs/${encodeURIComponent(id)}/commands`,
+      { ...command, wait_for_confirmation: true }, undefined, undefined, false, { expected: 200, keepalive: command.action === 'pause' }),
   tvCommandStatus: (id: string, command: string, signal?: AbortSignal) => request<TVResult>('GET', `/api/tv/outputs/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`, undefined, signal),
   tvCancel: (id: string, command: string) => request<void>('DELETE', `/api/tv/outputs/${encodeURIComponent(id)}/commands/${encodeURIComponent(command)}`),
   castList: (signal?: AbortSignal) => request<CastListing>('GET', '/api/cast', undefined, signal),
@@ -1509,7 +1518,7 @@ export const api = {
   queuePlay: (id: string, s: Coming) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, { action: 'play', wish: s.wish, at: s.at, id: s.id }),
   queueRemove: (id: string, s: Coming | null) => request<void>('POST', `/api/devices/${encodeURIComponent(id)}/queue`, s ? { action: 'remove', wish: s.wish, at: s.at, id: s.id } : { action: 'remove', now: true }),
   /** 播放会话（playSession.ts）。last：页面正要关，浏览器替它送完。 */
-  playSession: <T>(method: string, path: string, body?: unknown, last = false, signal?: AbortSignal) => request<T>(method, path, body, signal, undefined, false, last),
+  playSession: <T>(method: string, path: string, body?: unknown, last = false, signal?: AbortSignal) => request<T>(method, path, body, signal, undefined, false, { keepalive: last }),
   announceTargets: () => request<AnnounceTargets>('GET', '/api/announce'),
   announce: (sound: Blob, devices: string[], volume: number, chime: boolean) => request<AnnounceJob>('POST', `/api/announce?${new URLSearchParams([...devices.map((d) => ['device', d]), ['volume', String(volume)], ['chime', chime ? '1' : '0']])}`, sound),
   announceState: (id: string) => request<AnnounceJob>('GET', `/api/announce/${encodeURIComponent(id)}`),

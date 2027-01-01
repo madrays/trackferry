@@ -23,6 +23,7 @@ import { changed, experienceVersion, holdRemote, localPlayer, modePage, readExpe
 import { setRemoteLiveEnabled } from './live';
 import { bindPlayer, here, hereNow, invalidatePreloadOwner } from './here';
 import { cancelRemotePlay } from './playback';
+import { finishHandoffs } from './handoff';
 
 const ExperiencePage = lazy(() => import('./pages/Experience'));
 const AnnounceTab = lazy(() => import('./components/Announce').then((m) => ({ default: m.AnnounceTab })));
@@ -194,7 +195,13 @@ function Inner() {
     const onPage = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     const onVisible = () => { if (!document.hidden && localPlayer()) refresh(); };
     const channel = 'BroadcastChannel' in window ? new BroadcastChannel(identitySignal) : null;
-    const identityChanged = () => { invalidatePreloadOwner(); refresh(); };
+    const identityChanged = () => {
+      // 另一页可能已替换登录 Cookie，重新确认之前不发撤回或来源暂停。
+      holdRemote(true);
+      invalidatePreloadOwner();
+      cancelRemotePlay();
+      refresh();
+    };
     const onStorage = (event: StorageEvent) => { if (event.key === identitySignal) identityChanged(); };
     if (channel) channel.onmessage = identityChanged;
     window.addEventListener('popstate', onPop);
@@ -281,7 +288,11 @@ function Inner() {
   if (session.setup_required) return <Setup onDone={loadSession} />;
   if (!session.authenticated) return <Login onDone={loadSession} multiUser={!!session.multi_user} />;
   const logout = async () => {
+    const owner = experienceVersion();
     invalidatePreloadOwner();
+    setData(null);
+    await finishHandoffs();
+    if (owner !== experienceVersion()) return;
     await api.logout().catch(() => {});
     checking.current++;
     active.current = null;

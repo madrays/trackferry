@@ -368,6 +368,112 @@ func TestPlayerActsAsATV(t *testing.T) {
 	waitFor(t, "ours again", func() bool { pb, _ := remote.State("dlna-x", false); return pb.Phase == "playing" })
 }
 
+func TestHandoffPauseOnlyStopsTheLoadedEntry(t *testing.T) {
+	for _, change := range []string{"none", "repeat", "other-app", "unknown-url", "source-moved"} {
+		t.Run(change, func(t *testing.T) {
+			ctx := context.Background()
+			f := &fakeRenderer{state: Stopped}
+			remote := tv.NewRemote()
+			p := newPlayer("cast-test", "投屏", f, remote, func(context.Context, tv.Ref) (Media, error) {
+				return Media{URL: "first"}, nil
+			}, slog.Default())
+			heartbeat := tv.Heartbeat{Epoch: "test", Sequence: 1}
+			sync := func() *tv.Command {
+				heartbeat.Sequence++
+				heartbeat.Playback = p.playback()
+				return remote.Sync(p.id, heartbeat).Command
+			}
+			sync()
+			load, err := remote.Submit(p.id, tv.Command{Action: "load", Mode: "one", Items: []tv.Ref{{ID: 1}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.do(ctx, *sync()); err != nil {
+				t.Fatal(err)
+			}
+			heartbeat.Result = &tv.Result{ID: load.ID, State: "done"}
+			sync()
+			heartbeat.Result = nil
+			pause := tv.Command{Action: "pause", UndoLoad: load.ID}
+			if change == "source-moved" {
+				pause = tv.Command{Action: "pause", Revision: p.revision, Entry: p.entry}
+			}
+			if _, err := remote.Submit(p.id, pause); err != nil {
+				t.Fatal(err)
+			}
+			cmd := sync()
+			// 指令已取到，执行前单曲重播或另一应用接管，期间没有第二条遥控指令。
+			switch change {
+			case "repeat", "source-moved":
+				p.ended(ctx)
+			case "other-app":
+				f.url = "other"
+			case "unknown-url":
+				f.url = ""
+			}
+			err = p.do(ctx, *cmd)
+			if change == "none" {
+				if err != nil || f.state != Paused {
+					t.Fatalf("原播放没有暂停：%s %v", f.state, err)
+				}
+			} else if err != tv.ErrMoved || f.state != Playing {
+				t.Fatalf("旧指令影响新播放：%s %v", f.state, err)
+			}
+		})
+	}
+}
+
+func TestHandoffUndoDuringPreparation(t *testing.T) {
+	for _, stage := range []string{"prepare-failed", "start-failed", "playing"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := t.Context()
+			f := &fakeRenderer{fail: map[string]bool{"new": stage == "start-failed"}}
+			var p *player
+			p = newPlayer("cast-test", "投屏", f, nil, func(_ context.Context, ref tv.Ref) (Media, error) {
+				if ref.ID == 2 {
+					if f.state != Playing || p.playback().Current.ID != 1 {
+						t.Fatal("准备期间应保留原播放和队列")
+					}
+					// 撤回在准备期间排队，和 work 一样等当前指令结束再执行。
+					p.jobs <- job{cmd: &tv.Command{Action: "pause", UndoLoad: "new"}}
+					if stage == "prepare-failed" {
+						return Media{}, io.ErrUnexpectedEOF
+					}
+				}
+				// 两次加载即使拿到相同的播放地址，也不能互相撤回。
+				return Media{Title: ref.Title, URL: "same"}, nil
+			}, slog.Default())
+			load := func(id int64, name string) error {
+				return p.do(ctx, tv.Command{ID: name, Action: "load", Items: []tv.Ref{{ID: id, Title: name}}})
+			}
+			if err := load(1, "old"); err != nil {
+				t.Fatal(err)
+			}
+			if err := load(2, "new"); (err == nil) != (stage == "playing") {
+				t.Fatal("加载结果不符", err)
+			}
+			undo := (<-p.jobs).cmd
+			old := tv.Command{Action: "pause", UndoLoad: "old"}
+			if stage == "prepare-failed" {
+				if err := p.do(ctx, *undo); err != tv.ErrMoved || f.state != Playing {
+					t.Fatal("新指令误停原播放", err, f.state)
+				}
+				if err := p.do(ctx, old); err != nil || f.state != Paused {
+					t.Fatal("原播放编号丢失", err, f.state)
+				}
+				return
+			}
+			if err := p.do(ctx, old); err != tv.ErrMoved {
+				t.Fatal("条目已替换，旧编号仍可撤回", err)
+			}
+			err := p.do(ctx, *undo)
+			if stage == "playing" && (err != nil || f.state != Paused) || stage == "start-failed" && err != tv.ErrMoved {
+				t.Fatal("只能撤回已确认的新播放", err, f.state)
+			}
+		})
+	}
+}
+
 func TestManagerKeepsDevicesTurnedOn(t *testing.T) {
 	fast(t)
 	settings := map[string]string{}

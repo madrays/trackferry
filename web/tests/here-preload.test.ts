@@ -75,7 +75,8 @@ const { changed } = await import('../src/experience.ts');
 page.addEventListener(changed, () => { void api.session().then(bindPlayer).catch(() => {}); });
 const { currentPick, HERE, lookAt, syncTarget } = await import('../src/ear.ts');
 const { cancelRemotePlay, playOn } = await import('../src/playback.ts');
-const { give, take } = await import('../src/handoff.ts');
+const { give, take, HandoffWarning } = await import('../src/handoff.ts');
+const { setTook, tookNote } = await import('../src/took.ts');
 resolver.deregister();
 
 const session = { authenticated: true, server_id: 'demo', user: { id: 1 } } as Session;
@@ -554,6 +555,82 @@ test('交接失败后原来的完整音频仍在，本机不必联网等确认',
   here.next();
   assert.match(audio.src, /^blob:/);
   assert.equal(requests.length, 1);
+});
+
+test('读完本机快照后重新点了同一首，旧快照也不能再发到目标', async (t) => {
+  await play();
+  const start = t.mock.method(api, 'speakerReceive', async () => ({ confirmed: true, run_id: 31 }));
+  const taken = await take(HERE);
+  here.jump(hereSong(hereNow())!.key);
+  audio.ready();
+  await assert.rejects(give(taken, 'demo', new AbortController().signal));
+  assert.equal(start.mock.callCount(), 0);
+  assert.equal(audio.paused, false);
+});
+
+test('接力等音箱确认时本机切歌，撤回原播放编号，保留新歌', async (t) => {
+  await play();
+  const receipt = Promise.withResolvers<{ confirmed: true; run_id: number }>();
+  t.mock.method(api, 'speakerReceive', () => receipt.promise);
+  const pause = t.mock.method(api, 'speakerHandoffPause', async () => {});
+  const moving = give(await take(HERE), 'demo', new AbortController().signal);
+  here.next();
+  audio.ready();
+  receipt.resolve({ confirmed: true, run_id: 73 });
+  await assert.rejects(moving);
+  assert.deepEqual(pause.mock.calls.map(({ arguments: args }) => args.slice(0, 2)), [['demo', 73]]);
+  assert.equal(hereSong(hereNow())?.track_id, 2);
+  assert.equal(audio.paused, false);
+});
+
+test('音箱确认接力只暂停原来的本机播放，切换成功后关面板不会撤回', async (t) => {
+  await play();
+  const job = new AbortController();
+  const receipt = Promise.withResolvers<{ confirmed: true; run_id: number }>();
+  t.mock.method(api, 'speakerReceive', () => receipt.promise);
+  const pause = t.mock.method(api, 'speakerHandoffPause', async () => {});
+  const moving = give(await take(HERE), 'demo', job.signal);
+  assert.equal(audio.paused, false);
+  receipt.resolve({ confirmed: true, run_id: 73 });
+  await moving;
+  job.abort();
+  await settle();
+  assert.equal(audio.paused, true);
+  assert.equal(pause.mock.callCount(), 0);
+});
+
+test('音箱现转超过 26 秒，本机继续放，迟到的开播只按原编号撤回且不覆盖新提示', async (t) => {
+  await play();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const converted = Promise.withResolvers<Response>();
+  const sent: { path: string; body: unknown; signal?: AbortSignal | null }[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    sent.push({ path, body: JSON.parse(String(init.body)), signal: init.signal });
+    if (path === '/api/devices/demo/handoff') return converted.promise;
+    return new Response(null, { status: 204 });
+  });
+  let timedOut = false;
+  const moving = assert.rejects(give(await take(HERE), 'demo', new AbortController().signal),
+    HandoffWarning).then(() => { timedOut = true; });
+  t.mock.timers.tick(25_999);
+  await settle();
+  assert.equal(timedOut, false);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(timedOut, true);
+  assert.equal(sent.length, 1);
+  assert.ok(!sent[0].signal?.aborted && !audio.paused);
+  setTook('乙', 1);
+  const newer = tookNote();
+  audio.tick(31);
+  converted.resolve(Response.json({ confirmed: true, run_id: 92, took: '甲', skipped: 2 }));
+  await moving;
+  await settle();
+  assert.deepEqual(sent.slice(1).map(({ path, body }) => [path, body]), [['/api/devices/demo/handoff/pause', { run_id: 92 }]]);
+  assert.equal(tookNote(), newer);
+  assert.ok(hereNow().on && !audio.paused);
+  assert.equal(hereSong(hereNow())?.track_id, 1);
+  setTook();
 });
 
 test('两次主动取消发送不耗尽预取机会，迟到的回执不能暂停本机', async (t) => {

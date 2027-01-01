@@ -253,7 +253,69 @@ async function oldQueue() {
   await t.close();
 }
 
+async function switchWhileLoading(logout) {
+  const t = await open('here', '#/library/tracks');
+  const { page } = t;
+  const receipts = [], pauses = [];
+  await page.route('**/api/devices/d1/handoff', async (route) => {
+    const receipt = Promise.withResolvers();
+    receipts.push(receipt);
+    await route.fulfill({ json: await receipt.promise });
+  });
+  await page.route('**/api/devices/d1/handoff/pause', (route) => {
+    pauses.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  await page.getByRole('button', { name: /^播放虚构歌曲7，/ }).click();
+  await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0);
+  await page.goto('http://localhost/#/home');
+  const sheet = page.getByRole('dialog', { name: '切换输出' });
+  const send = async () => {
+    await page.getByRole('button', { name: '切换输出' }).click();
+    const request = page.waitForRequest('**/api/devices/d1/handoff');
+    await sheet.getByRole('button', { name: /书房音箱/ }).click();
+    assert.deepEqual((await request).postDataJSON().from, { session: t.nas.now.id });
+  };
+  await send();
+  await sheet.getByRole('button', { name: '关闭' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  if (logout) {
+    // 这个假服务仅提供播放和登录接口，其他设置按旧服缺接口处理。
+    await page.route('**/api/**', (route) => route.request().method() === 'GET'
+      ? route.fulfill({ status: 404, json: { error: 'not_found' } }) : route.fallback());
+    await page.goto('http://localhost/#/account');
+    await page.locator('#set-account-family .st-toggle').click();
+    const leaving = page.waitForRequest('**/api/logout').then(() => [...pauses]);
+    await page.getByRole('button', { name: '退出登录' }).click();
+    receipts[0].resolve({ confirmed: true, run_id: 51 });
+    assert.deepEqual(await leaving, [{ run_id: 51 }], '原登录退出前要撤回仍在路上的接力');
+  } else {
+    // 旧服没给编号，关闭后仍能看到提示，原播放继续。
+    receipts[0].resolve({ confirmed: true });
+    await page.locator('.ferry-error').waitFor();
+    assert.equal(await page.locator('audio').evaluate((a) => a.paused), false);
+    assert.deepEqual(pauses, []);
+    await page.route('**/api/tv/outputs', (route) => route.fulfill({ json: { devices: outputs, now_ms: Date.now() } }));
+    await page.route('**/api/tv/outputs/tv1/commands', (route) =>
+      route.fulfill({ json: { confirmed: true, command: { id: 'second', state: 'done' } } }));
+    await send();
+    await sheet.getByRole('button', { name: /卧室电视/ }).click();
+    await page.waitForFunction(() => localStorage.getItem('trackferry.play-output') === 'tv:tv1');
+    const undo = page.waitForResponse('**/api/devices/d1/handoff/pause');
+    receipts[1].resolve({ confirmed: true, run_id: 61 });
+    await undo;
+    assert.deepEqual(pauses, [{ run_id: 61 }]);
+    assert.equal(await page.locator('audio').evaluate((a) => a.paused), true);
+    assert.equal(await page.evaluate(() => localStorage.getItem('trackferry.play-output')), 'tv:tv1');
+  }
+  assert.deepEqual(t.errors, []);
+  await t.close();
+}
+
 try {
+  await switchWhileLoading(false);
+  await switchWhileLoading(true);
+  console.log('长列表接力：取消、迟到的音箱回执、改选电视和退出登录');
   for (const [output, whole] of [['d1', true], ['tv:dlna-1', true], ['tv:tv1', false]]) {
     const t = await open(output, '#/library/tracks');
     await t.page.getByRole('button', { name: /^播放虚构歌曲7，/ }).click();

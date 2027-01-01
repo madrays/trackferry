@@ -1,5 +1,6 @@
 import { api, type Collection, type HereListed, type OnlineSong, type Single } from './api';
 import { HERE } from './ear';
+import { cancelHandoff } from './handoff';
 import { remoteEnabled } from './experience';
 import { localPlayer } from './experience';
 import { readPlace, type Place } from './nav';
@@ -40,6 +41,7 @@ const listOnServer = (output: string) => !tvID(output) || !!activeTV(output)?.ki
 /** The same selection drives both outputs. A newer play supersedes an unresolved one. */
 export async function playOn(output: string, what: Playback, how: 'now' | 'next' | 'last' = 'now'): Promise<'started' | 'queued' | undefined> {
   if (output !== HERE && !remoteEnabled()) return;
+  if (how === 'now') cancelHandoff();
   sending?.abort();
   setTook();
   sending = undefined;
@@ -125,6 +127,7 @@ export async function playOn(output: string, what: Playback, how: 'now' | 'next'
 }
 
 export function cancelRemotePlay() {
+  cancelHandoff();
   sending?.abort();
   sending = undefined;
   cancelPendingList();
