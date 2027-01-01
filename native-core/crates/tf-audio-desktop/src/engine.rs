@@ -23,6 +23,8 @@ use crate::output::coreaudio::CoreAudioBackend;
 use crate::output::null_backend::NullAudioBackend;
 use crate::output::wasapi::WasapiBackend;
 use crate::output::{AudioBackend, AudioDeviceInfo, OutputShareMode, OutputStreamConfig};
+use crate::tags::ReplayGain;
+use crate::transition::{NextSlot, Overlap};
 
 /// 引擎状态快照（粗粒度 JSON 导出）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,7 +115,7 @@ struct SharedAtomics {
     output_latency_ms: AtomicU64,
     volume_bits: AtomicU32,
     exclusive: AtomicBool,
-    gapless_preloaded: AtomicBool,
+    next: Mutex<NextSlot>,
     seek_generation: AtomicU64,
     seekable: AtomicBool,
     frame_sequence: AtomicU64,
@@ -155,6 +157,9 @@ impl DesktopAudioEngine {
             }
         };
 
+        Self::with_backend(backend)
+    }
+    fn with_backend(backend: Box<dyn AudioBackend>) -> Self {
         let backend_name = backend.backend_name();
         let spectrum = Arc::new(SpectrumSnapshot::new());
         let shared = Arc::new(SharedAtomics {
@@ -166,7 +171,7 @@ impl DesktopAudioEngine {
             output_latency_ms: AtomicU64::new(backend.output_latency_ms()),
             volume_bits: AtomicU32::new(0.85f32.to_bits()),
             exclusive: AtomicBool::new(false),
-            gapless_preloaded: AtomicBool::new(false),
+            next: Mutex::default(),
             seek_generation: AtomicU64::new(0),
             seekable: AtomicBool::new(true),
             frame_sequence: AtomicU64::new(0),
@@ -324,6 +329,27 @@ impl DesktopAudioEngine {
         })
     }
 
+    pub(crate) fn queue_next(&self, token: u64, source: Box<dyn PcmSource>) -> bool {
+        let mut slot = self.shared.next.lock().unwrap();
+        if token == 0
+            || slot.pending.is_some()
+            || !self.shared.is_playing.load(Ordering::Acquire)
+            || source.format_info().sample_rate != self.shared.sample_rate.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        slot.pending = Some((token, source));
+        true
+    }
+
+    pub(crate) fn transitioned(&self, token: u64, cancel: bool) -> bool {
+        let mut slot = self.shared.next.lock().unwrap();
+        if cancel && slot.pending.as_ref().is_some_and(|p| p.0 == token) {
+            slot.pending = None;
+        }
+        token != 0 && token == slot.started
+    }
+
     pub fn pause(&self) -> AudioResult<()> {
         self.send(EngineCommand::Pause { reply: None })
     }
@@ -459,7 +485,7 @@ impl DesktopAudioEngine {
             eq_gains_db: *self.shared.eq_gains.lock().unwrap(),
             stereo_width: f32::from_bits(self.shared.stereo_width_bits.load(Ordering::Relaxed)),
             output_latency_ms: self.shared.output_latency_ms.load(Ordering::Relaxed),
-            gapless_preloaded: self.shared.gapless_preloaded.load(Ordering::Relaxed),
+            gapless_preloaded: self.shared.next.lock().unwrap().pending.is_some(),
             last_error: self.shared.last_error.lock().unwrap().clone(),
         }
     }
@@ -480,6 +506,22 @@ impl Drop for DesktopAudioEngine {
     }
 }
 
+fn publish_transition(
+    shared: &SharedAtomics,
+    source: &dyn PcmSource,
+    slot: &mut NextSlot,
+    token: u64,
+) {
+    shared
+        .duration_ms
+        .store(source.format_info().duration_ms, Ordering::Relaxed);
+    shared
+        .seekable
+        .store(source.is_seekable(), Ordering::Relaxed);
+    shared.position_ms.store(0, Ordering::Relaxed);
+    slot.started = token;
+}
+
 fn run_audio_worker(
     mut backend: Box<dyn AudioBackend>,
     rx: mpsc::Receiver<EngineCommand>,
@@ -487,13 +529,15 @@ fn run_audio_worker(
     spectrum_snap: Arc<SpectrumSnapshot>,
 ) {
     let mut current_source: Option<Box<dyn PcmSource>> = None;
-    let mut next_source: Option<Box<dyn PcmSource>> = None;
+    let mut overlap: Option<Overlap> = None;
+    let mut gain = ReplayGain::default();
     let mut is_playing = false;
     let mut share_mode = OutputShareMode::Shared;
     let mut volume = 0.85f32;
     let mut selected_device_id: Option<String> = None;
     let mut eq = SmoothEq::new(48_000);
     let mut rg = ReplayGainLimiter::default();
+    let unity = ReplayGainLimiter::default();
     let mut fade = FadeProcessor::default();
     let mut spectrum = SpectrumAnalyzer32::new(48_000, spectrum_snap);
     let mut pcm_buf = Vec::with_capacity(2048);
@@ -556,6 +600,18 @@ fn run_audio_worker(
                 break;
             };
 
+            if matches!(
+                &cmd,
+                EngineCommand::PlaySource { .. }
+                    | EngineCommand::PlaySynth { .. }
+                    | EngineCommand::Stop
+                    | EngineCommand::Seek(_)
+                    | EngineCommand::SetOutputDevice { .. }
+                    | EngineCommand::SetExclusive(_)
+            ) {
+                shared.next.lock().unwrap().pending = None;
+                overlap = None;
+            }
             match cmd {
                 EngineCommand::Shutdown => {
                     let _ = backend.close();
@@ -571,7 +627,11 @@ fn run_audio_worker(
                 } => {
                     let res = match source.open() {
                         Ok(dec) => {
-                            rg.configure_for_track(track_gain_db, album_gain_db, peak);
+                            gain = dec.replay_gain();
+                            gain.track = gain.track.or(track_gain_db);
+                            gain.album = gain.album.or(album_gain_db);
+                            gain.track_peak = gain.track_peak.or(peak);
+                            rg = gain.limiter(rg.mode);
                             match open_output_for_source(
                                 &mut backend,
                                 selected_device_id.as_deref(),
@@ -618,7 +678,12 @@ fn run_audio_worker(
                     reply,
                 } => {
                     let src = SynthAudioSource::new(style, sample_rate, duration_ms);
-                    rg.configure_for_track(Some(-2.0), None, Some(0.95));
+                    gain = ReplayGain {
+                        track: Some(-2.0),
+                        track_peak: Some(0.95),
+                        ..Default::default()
+                    };
+                    rg = gain.limiter(rg.mode);
                     let res = match open_output_for_source(
                         &mut backend,
                         selected_device_id.as_deref(),
@@ -651,8 +716,7 @@ fn run_audio_worker(
                 }
                 EngineCommand::PreloadNextSource { source } => {
                     if let Ok(dec) = source.open() {
-                        next_source = Some(dec);
-                        shared.gapless_preloaded.store(true, Ordering::Relaxed);
+                        shared.next.lock().unwrap().pending = Some((0, dec));
                     }
                 }
                 EngineCommand::PreloadNextSynth {
@@ -660,12 +724,10 @@ fn run_audio_worker(
                     sample_rate,
                     duration_ms,
                 } => {
-                    next_source = Some(Box::new(SynthAudioSource::new(
-                        style,
-                        sample_rate,
-                        duration_ms,
-                    )));
-                    shared.gapless_preloaded.store(true, Ordering::Relaxed);
+                    shared.next.lock().unwrap().pending = Some((
+                        0,
+                        Box::new(SynthAudioSource::new(style, sample_rate, duration_ms)),
+                    ));
                 }
                 EngineCommand::Pause { reply } => {
                     is_playing = false;
@@ -792,7 +854,7 @@ fn run_audio_worker(
                     }
                 }
                 EngineCommand::SetReplayGainMode(mode) => {
-                    rg.mode = mode;
+                    rg = gain.limiter(mode);
                 }
                 EngineCommand::SetExclusive(excl) => {
                     share_mode = if excl {
@@ -826,37 +888,44 @@ fn run_audio_worker(
             continue;
         };
 
-        // 读取 1024 帧（~21ms @ 48kHz）送入 32-bit float DSP 管线
-        match src.read_frames(&mut pcm_buf, 1024) {
-            Ok(0) => {
-                // 到达曲目末尾：若有预加载的下一首，执行 Gapless 无缝衔接！
-                if let Some(upcoming) = next_source.take() {
-                    shared.gapless_preloaded.store(false, Ordering::Relaxed);
-                    let need_reopen = backend
-                        .active_config()
-                        .map(|c| c.sample_rate != upcoming.format_info().sample_rate)
-                        .unwrap_or(true);
-                    if need_reopen {
-                        let _ = open_output_for_source(
-                            &mut backend,
-                            selected_device_id.as_deref(),
-                            upcoming.as_ref(),
-                            share_mode,
-                            &mut eq,
-                            &mut spectrum,
-                            &shared,
-                        );
-                    } else {
-                        shared
-                            .duration_ms
-                            .store(upcoming.format_info().duration_ms, Ordering::Relaxed);
-                        shared
-                            .seekable
-                            .store(upcoming.is_seekable(), Ordering::Relaxed);
-                    }
-                    shared.position_ms.store(0, Ordering::Relaxed);
-                    current_source = Some(upcoming);
+        let mut count = 1024;
+        if overlap.is_none() {
+            let mut slot = shared.next.lock().unwrap();
+            if let Some((before, frames)) =
+                slot.frames_before_mix(src.as_ref(), shared.crossfade_ms.load(Ordering::Relaxed))
+            {
+                if before == 0 {
+                    let (token, upcoming) = slot.pending.take().unwrap();
+                    overlap = Some(Overlap {
+                        source: std::mem::replace(src, upcoming),
+                        tags: gain,
+                        total: frames,
+                        done: 0,
+                        tail: Vec::with_capacity(2048),
+                    });
+                    gain = src.replay_gain();
+                    rg = gain.limiter(rg.mode);
+                    publish_transition(&shared, src.as_ref(), &mut slot, token);
                 } else {
+                    count = before.min(1024) as usize;
+                }
+            }
+        }
+
+        match src.read_frames(&mut pcm_buf, count) {
+            Ok(0) => {
+                let mut slot = shared.next.lock().unwrap();
+                if slot.ready(src.as_ref()) {
+                    let (token, upcoming) = slot.pending.take().unwrap();
+                    *src = upcoming;
+                    gain = src.replay_gain();
+                    rg = gain.limiter(rg.mode);
+                    overlap = None;
+                    publish_transition(&shared, src.as_ref(), &mut slot, token);
+                } else {
+                    // 格式不匹配时让原来的曲终流程重开设备，保留失败回退。
+                    slot.pending = None;
+
                     // 总长可能是估的，也可能未知。放完就以实际位置为准：界面拿位置和总长比，
                     // 差几秒就一直等不到“播完”，也就不切下一首。位置也要走到底，不再扣输出延迟：
                     // 比延迟还短的片段否则会停在 0，和没放过一样。
@@ -864,12 +933,20 @@ fn run_audio_worker(
                     shared.position_ms.store(position, Ordering::Relaxed);
                     shared.duration_ms.store(position, Ordering::Relaxed);
                     is_playing = false;
-                    shared.is_playing.store(false, Ordering::Relaxed);
+                    shared.is_playing.store(false, Ordering::Release);
+                    drop(slot);
+                    let _ = backend.drain();
                 }
             }
             Ok(frames) => {
+                let mixed = overlap.is_some();
+                if let Some(old) = &mut overlap {
+                    if old.mix(&mut pcm_buf, &rg, rg.mode) {
+                        overlap = None;
+                    }
+                }
                 eq.process_stereo_interleaved(&mut pcm_buf);
-                rg.process_with_volume(&mut pcm_buf, volume);
+                (if mixed { &unity } else { &rg }).process_with_volume(&mut pcm_buf, volume);
                 fade.process_stereo(&mut pcm_buf);
 
                 let sr = src.format_info().sample_rate.max(8_000);
@@ -880,6 +957,16 @@ fn run_audio_worker(
                 spectrum.flush_due_frames(playout_clock_ms);
                 shared.frame_sequence.fetch_add(1, Ordering::Relaxed);
 
+                // WASAPI 至少打开两个声道。单声道逐帧复制，避免把相邻采样错当左右声道。
+                if src.format_info().channels == 1
+                    && backend.active_config().is_some_and(|cfg| cfg.channels == 2)
+                {
+                    pcm_buf.resize(frames * 2, 0.0);
+                    for i in (0..frames).rev() {
+                        pcm_buf[i * 2] = pcm_buf[i];
+                        pcm_buf[i * 2 + 1] = pcm_buf[i];
+                    }
+                }
                 if let Err(e) = backend.write_interleaved_f32(&pcm_buf) {
                     *shared.last_error.lock().unwrap() = Some(e.to_string());
                     is_playing = false;
@@ -910,6 +997,121 @@ fn run_audio_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Recorder {
+        output: Arc<Mutex<Vec<f32>>>,
+        config: Option<OutputStreamConfig>,
+        start: Option<mpsc::Receiver<()>>,
+    }
+    impl AudioBackend for Recorder {
+        fn backend_name(&self) -> &'static str {
+            "recorder"
+        }
+        fn list_devices(&self) -> AudioResult<Vec<AudioDeviceInfo>> {
+            Ok(vec![])
+        }
+        fn open(
+            &mut self,
+            _: Option<&str>,
+            cfg: OutputStreamConfig,
+        ) -> AudioResult<OutputStreamConfig> {
+            assert!(self.config.is_none(), "衔接时不应重开输出");
+            self.config = Some(cfg);
+            Ok(cfg)
+        }
+        fn active_config(&self) -> Option<OutputStreamConfig> {
+            self.config
+        }
+        fn write_interleaved_f32(&mut self, buf: &[f32]) -> AudioResult<usize> {
+            if let Some(rx) = self.start.take() {
+                rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+            self.output.lock().unwrap().extend(buf.iter().step_by(2));
+            Ok(buf.len() / 2)
+        }
+        fn output_latency_ms(&self) -> u64 {
+            0
+        }
+        fn flush(&mut self) -> AudioResult<()> {
+            Ok(())
+        }
+        fn close(&mut self) -> AudioResult<()> {
+            Ok(())
+        }
+    }
+
+    fn render_pair(ext: &str, ms: u32, cancel: bool, mode: ReplayGainMode) -> Vec<f32> {
+        let output = Arc::new(Mutex::new(vec![]));
+        let (tx, rx) = mpsc::channel();
+        let engine = DesktopAudioEngine::with_backend(Box::new(Recorder {
+            output: output.clone(),
+            config: None,
+            start: Some(rx),
+        }));
+        engine.set_volume(1.0).unwrap();
+        engine.set_crossfade_ms(ms).unwrap();
+        engine.set_replay_gain_mode(mode).unwrap();
+        engine
+            .play_file_sync(format!("../../testdata/seam/0.{ext}"), None, None, None)
+            .unwrap();
+        let mut next = SymphoniaDecoder::open_file(format!("../../testdata/seam/1.{ext}")).unwrap();
+        next.prime().unwrap();
+        assert!(!engine.queue_next(1, Box::new(SynthAudioSource::new("test", 44100, 900))));
+        assert!(engine.queue_next(2, Box::new(next)));
+        assert!(!engine.transitioned(1, true));
+        assert!(!engine.transitioned(2, cancel));
+        tx.send(()).unwrap();
+        for _ in 0..500 {
+            if !engine.read_clock().2 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(!engine.read_clock().2);
+        assert_eq!(engine.transitioned(2, true), !cancel);
+        assert!(!engine.snapshot().gapless_preloaded);
+        drop(engine);
+        Arc::try_unwrap(output).unwrap().into_inner().unwrap()
+    }
+
+    #[test]
+    fn gapless_output_matches_decoded_samples_after_startup_ramp() {
+        for ext in ["flac", "mp3", "m4a"] {
+            let output = render_pair(ext, 0, false, ReplayGainMode::Off);
+            let mut expected = Vec::new();
+            for i in 0..2 {
+                let mut src =
+                    SymphoniaDecoder::open_file(format!("../../testdata/seam/{i}.{ext}")).unwrap();
+                let mut buf = Vec::new();
+                src.read_frames(&mut buf, 24000).unwrap();
+                expected.extend(buf.iter().step_by(2).copied());
+            }
+            assert_eq!(output.len(), 21804);
+            assert!(
+                output[1024..]
+                    .iter()
+                    .zip(&expected[1024..])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlap_uses_both_tracks_and_never_leaks_gain_or_cancelled_audio() {
+        let off = render_pair("flac", 0, false, ReplayGainMode::Off);
+        let faded = render_pair("flac", 50, false, ReplayGainMode::Track);
+        let start = 12137 - 2400;
+        assert_eq!(faded.len(), off.len() - 2400);
+        for i in 0..2400 {
+            let t = (i + 1) as f32 / 2400.0;
+            let expected = off[start + i] * (0.98 / 0.8) * (1.0 - t) + off[12137 + i] * t;
+            assert!((faded[start + i] - expected).abs() < 0.000001);
+        }
+        assert_eq!(&faded[12137..], &off[12137 + 2400..]);
+        let cancelled = render_pair("flac", 50, true, ReplayGainMode::Off);
+        assert_eq!(&cancelled, &off[..12137]);
+    }
 
     #[test]
     fn engine_plays_synth_updates_spectrum_seeks_and_transitions_gapless() {

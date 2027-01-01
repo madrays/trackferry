@@ -34,6 +34,13 @@ TfAudioPreparedSource* tf_audio_desktop_prepare_http(
 int32_t tf_audio_desktop_load_prepared(
     TfAudioHandle* handle, TfAudioPreparedSource* source, double replay_gain_db, uint8_t gapless_preload
 );
+/** 本地下一首由调用方在后台准备。queue_next 消费音源；两种准备句柄都须 destroy_prepared。 */
+TfAudioPreparedSource* tf_audio_desktop_prepare_next(const char* path);
+uint8_t tf_audio_desktop_queue_next(TfAudioHandle* handle, TfAudioPreparedSource* source, uint64_t token);
+/** token 非零且每次唯一。cancel 同步撤销尚未接管的项，已接管返回 1。 */
+uint8_t tf_audio_desktop_transitioned(TfAudioHandle* handle, uint64_t token, uint8_t cancel);
+/** 0 关闭，1 单曲，2 专辑。 */
+int32_t tf_audio_desktop_set_replay_gain(TfAudioHandle* handle, uint8_t mode);
 void tf_audio_desktop_destroy_prepared(TfAudioPreparedSource* source);
 
 /** 播放内置多风格合成测试音源（免登录测试模式）。 */

@@ -36,6 +36,16 @@ pub trait PcmSource: Send {
     /// 获取音频格式元信息。
     fn format_info(&self) -> &AudioFormatInfo;
 
+    fn remaining_frames(&self) -> Option<u64> {
+        let info = self.format_info();
+        (info.duration_ms > 0).then(|| {
+            info.duration_ms
+                .saturating_sub(self.position_ms())
+                .saturating_mul(info.sample_rate.into())
+                / 1000
+        })
+    }
+
     fn replay_gain(&self) -> ReplayGain {
         ReplayGain::default()
     }
@@ -65,6 +75,7 @@ pub struct SymphoniaDecoder {
     pending: Vec<f32>,
     pending_offset: usize,
     decoded_frames: u64,
+    total_frames: Option<u64>,
     gain: ReplayGain,
     interval: Option<(u64, u64)>,
 }
@@ -178,6 +189,7 @@ impl SymphoniaDecoder {
             pending: Vec::new(),
             pending_offset: 0,
             decoded_frames: 0,
+            total_frames: frames,
             gain: tags.gain,
             interval,
         })
@@ -249,6 +261,10 @@ impl SymphoniaDecoder {
 }
 
 impl PcmSource for SymphoniaDecoder {
+    fn remaining_frames(&self) -> Option<u64> {
+        self.total_frames
+            .map(|n| n.saturating_sub(self.decoded_frames))
+    }
     fn is_seekable(&self) -> bool {
         self.seekable
     }

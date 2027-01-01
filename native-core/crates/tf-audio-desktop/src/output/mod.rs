@@ -61,6 +61,11 @@ pub trait AudioBackend: Send {
     /// 当前生效的流配置。
     fn active_config(&self) -> Option<OutputStreamConfig>;
 
+    /// 等待自然曲终的最后一块输出。
+    fn drain(&mut self) -> AudioResult<()> {
+        Ok(())
+    }
+
     /// 暂停或清空硬件缓冲（防爆音）。
     fn flush(&mut self) -> AudioResult<()>;
 
