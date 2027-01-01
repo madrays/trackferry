@@ -2,8 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PlayMode } from '../api';
 
 const draw = (d: string, fill = true) => <svg viewBox="0 0 24 24" width="22" height="22" fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+export function PlayIcon({ playing }: { playing: boolean }) {
+  return <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+    <path className="play-icon" key={playing ? 'pause' : 'play'} d={playing ? 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' : 'M8 5.2v13.6L19 12z'} />
+  </svg>;
+}
+
 export const icons = {
-  play: draw('M8 5.2v13.6L19 12z'), pause: draw('M7 5h3.6v14H7zM13.4 5H17v14h-3.6z'), stop: draw('M6.5 6.5h11v11h-11z'),
+  play: <PlayIcon playing={false} />, pause: <PlayIcon playing />, stop: draw('M6.5 6.5h11v11h-11z'),
   previous: draw('M6.2 5.5h2.2v13H6.2zM18.6 5.8v12.4L9.4 12z'), next: draw('M15.6 5.5h2.2v13h-2.2zM5.4 5.8v12.4L14.6 12z'),
   wake: draw('M12 4a2.6 2.6 0 0 1 2.6 2.6v4.8a2.6 2.6 0 0 1-5.2 0V6.6A2.6 2.6 0 0 1 12 4zM6 11.5a6 6 0 0 0 12 0M12 17.5V21', false),
   volume: draw('M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11', false),

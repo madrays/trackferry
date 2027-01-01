@@ -173,7 +173,7 @@ function Inner() {
       const moved = (shown.current?.page ?? 'home') !== (p?.page ?? 'home');
       const change = () => { setPlace(p); if (moved) scrollTo(0, 0); };
       ready(p?.page ?? 'home').then(() => {
-        if (isLibraryCatalog(p)) change();
+        if (isLibraryCatalog(p) || moved && (p?.page === 'home' || shown.current?.page === 'home')) change();
         else morph(change);
       });
     };
@@ -236,7 +236,8 @@ function Inner() {
   }, [full, session?.authenticated, session?.user?.id, session?.server_id, session?.can?.settings, loadData]);
 
   const navigate = useCallback((p: Place, from?: Element | null, scan = false) => {
-    const direct = !from && (isLibraryCatalog(p) || isLibraryCatalog(readPlace()));
+    // 播放封面自己移动，整页快照会把出发位置再画一次。
+    const direct = !from && (p.page === 'home' || shown.current?.page === 'home' || isLibraryCatalog(p) || isLibraryCatalog(readPlace()));
     const change = () => {
       setScanOnAccount(scan);
       setPlace(p);

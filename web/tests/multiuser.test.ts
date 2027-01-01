@@ -60,11 +60,12 @@ test('会话权限解析：管理员全部放行，成员仅能管被授权音�
 });
 
 test('「此刻」：家人账号拿不到听歌状态也能显示，管理员要等状态和记录都到', () => {
-  const base = { listen: false, tv: false, observer: false, commands: false };
+  const base = { listen: false, tv: false, playingHere: false, observer: false, commands: false };
   assert.equal(homeReady({ ...base, canSettings: false, commands: true }), true);
   assert.equal(homeReady({ ...base, canSettings: false }), false);
   assert.equal(homeReady({ ...base, canSettings: true, commands: true }), false);
   assert.equal(homeReady({ ...base, canSettings: true, commands: true, observer: true }), true);
+  assert.equal(homeReady({ ...base, canSettings: true, playingHere: true }), true);
   assert.equal(homeReady({ ...base, canSettings: true, listen: true }), true);
   assert.equal(homeReady({ ...base, canSettings: false, tv: true }), true);
 });

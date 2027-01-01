@@ -9,7 +9,7 @@ import { About } from '../pages/Account';
 import { Partners } from '../pages/Partners';
 import { ModeRow, ModeSheet, type ModeActions } from '../pages/Experience';
 import { useBackdrop } from '../stage/Stage';
-import { href, readPlace, type Place } from '../nav';
+import { href, morph, readPlace, type Place } from '../nav';
 import { allowedPlace, modePage, playerScope } from '../experience';
 import { Brand } from '../components/Mark';
 import { ThemeButton } from '../components/ThemeButton';
@@ -173,14 +173,15 @@ export default function LocalPlayer({ session, logout, modeActions }: { session:
     events.forEach((event) => addEventListener(event, stop, { passive: true }));
     return () => { stop(); clearTimeout(timeout); events.forEach((event) => removeEventListener(event, stop)); };
   }, [place]);
-  const navigate = (next: Place) => {
+  const navigate = (next: Place, from?: Element | null) => {
     // 返回长目录时一次恢复已经追加的歌曲，避免逐批滚动超过位置恢复的等待时间。
     const folderRows = scrollY ? document.querySelector('.folders-page .tracks')?.childElementCount : undefined;
     positions.current.set(musicHref(place), { top: scrollY, folderRows });
     const target: Place = allowedPlace(next) ? next : { page: 'home' };
     if (location.hash !== musicHref(target)) history.pushState(null, '', musicHref(target));
     setPanels([]);
-    setPlace(target);
+    if (from) morph(() => setPlace(target), from);
+    else setPlace(target);
   };
   return <div className={`shell listen at-${place.page}`}>
     <header className="topbar">

@@ -23,6 +23,13 @@ export function Sheet({ title, onClose, children, footer, className = '' }: { ti
     // 从 DOM 移除前先关闭，浏览器才会把焦点还给打开它的按钮。
     return () => { dialog.close(); unlock(); };
   }, []);
+  const dismiss = () => {
+    const dialog = box.current!;
+    if (!dialog.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return onClose();
+    const phone = matchMedia('(max-width: 760px)').matches;
+    const exit = phone && !turned() ? { transform: 'translateY(105%)' } : { opacity: 0 };
+    dialog.animate([{}, exit], { duration: 180, easing: 'ease-in' }).onfinish = onClose;
+  };
   const move = (e: React.PointerEvent) => {
     if (pull.current?.id !== e.pointerId) return;
     const by = Math.max(0, pulled(e, pull.current));
@@ -32,14 +39,14 @@ export function Sheet({ title, onClose, children, footer, className = '' }: { ti
     if (pull.current?.id !== e.pointerId) return;
     const by = e.type === 'pointercancel' ? 0 : pulled(e, pull.current);
     pull.current = null;
-    if (by > 80) onClose();
+    if (by > 80) dismiss();
     else box.current!.style.translate = '';
   };
   return createPortal(
-    <dialog ref={box} className={`sheet glass ${className}`} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === box.current) onClose(); }}>
+    <dialog ref={box} className={`sheet glass ${className}`} aria-label={title} onCancel={(e) => { e.preventDefault(); dismiss(); }} onClick={(e) => { if (e.target === box.current) dismiss(); }}>
       <div className="sheet-in">
         <header className="sheet-head" onPointerDown={(e) => { if ((e.target as Element).closest('button')) return; pull.current = { x: e.clientX, y: e.clientY, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
-          <h2>{title}</h2><button type="button" className="sheet-x" onClick={onClose} aria-label="关闭"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
+          <h2>{title}</h2><button type="button" className="sheet-x" onClick={dismiss} aria-label="关闭"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
         </header>
         <div className="sheet-body">{children}</div>
         {footer}

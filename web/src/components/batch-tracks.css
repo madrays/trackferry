@@ -45,7 +45,7 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
   gap: 4px;
   padding: 0 10px 0 22px;
   border-radius: 32px;
-  animation: rise .5s var(--out);
+  animation: fade .2s;
 }
 /* 条上全是字，玻璃下垫一层底色，列表里的歌名不会透上来搅在一起 */
 .batch-bar::after { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: rgb(var(--bg-rgb) / .72); pointer-events: none; }
@@ -55,7 +55,7 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
 .batch-bar .btn-primary { padding: 0 18px; }
 .batch-bar-all { margin-right: auto; }
 .batch-bar-all .num { margin-left: -4px; }
-.shell:has(.batch-bar) .nowbar { visibility: hidden; }
+.shell:has(.batch-bar) .nowbar { opacity: 0; visibility: hidden; pointer-events: none; }
 .shell:has(.batch-bar) .back-top { bottom: 96px; }
 body:has(.batch-bar) .play-state { bottom: 98px; }
 

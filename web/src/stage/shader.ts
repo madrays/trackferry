@@ -39,6 +39,7 @@ export const frag = common + `
 uniform sampler2D uA; uniform sampler2D uB;   // picture leaving / arriving
 uniform float uCut;                            // 1 = has its own outline
 uniform float uCutA;
+uniform bool uReflectionOnly;
 uniform vec2 uStone; uniform float uStoneOn;
 uniform vec3 uRip[6];
 uniform int uGlassN; uniform vec4 uGlass[8]; uniform vec2 uGlassR[8]; // panes: where; corner, how strong
@@ -47,6 +48,15 @@ out vec4 o;
 
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
 vec4 pict(vec2 px, float blur){
+  // 播放页的实体封面也会飞到底栏，水面只保留倒影。
+  if(uReflectionOnly && blur==0.) return vec4(0.);
+  if(uReflectionOnly){
+    vec2 uv=(px-uRect.xy)/uRect.zw;
+    if(any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) return vec4(0.);
+    vec4 a=textureLod(uA,uv,blur)*(1.-uCutA);
+    vec4 b=textureLod(uB,uv,blur)*(1.-uCut);
+    return mix(a,b,smoothstep(0.,.45,uMix))*vec4(vec3(1.),uObj);
+  }
   float up=smoothstep(.42,1.,uMix), down=smoothstep(0.,.45,uMix);
   up=1.-pow(1.-up,3.);
   float bob=sin(uT*.85)*3.;

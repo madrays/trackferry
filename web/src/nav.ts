@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import { coverFrame } from './stage/coverMotion';
 
 export type Page = 'welcome' | 'home' | 'search' | 'flow' | 'say' | 'library' | 'speakers' | 'account' | 'more' | 'tv' | 'charts' | 'partners';
 export type CatalogKind = 'artists' | 'albums' | 'tracks';
@@ -83,10 +84,24 @@ export function morph(change: () => void, from?: Element | null) {
     return;
   }
   if (!d.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return change();
-  if (el) el.style.viewTransitionName = 'hero';
+  // 两张快照本身不裁圆角，由共同的外框从起点轮廓过渡到终点。
+  const capture = (img: HTMLElement, side: string) => {
+    document.documentElement.style.setProperty('--hero-' + side, coverFrame(img).clipPath);
+    img.style.viewTransitionName = 'hero';
+    img.style.borderRadius = '0';
+  };
+  const release = (img: HTMLElement) => {
+    img.style.viewTransitionName = '';
+    img.style.borderRadius = '';
+  };
+  let hero: HTMLElement | null;
+  if (el) capture(el, 'from');
   const t = d.startViewTransition(() => {
-    if (el) el.style.viewTransitionName = '';
+    if (el) release(el);
     flushSync(change);
+    if (el && (hero = document.querySelector('.hero'))) capture(hero, 'to');
   });
+  const restore = () => { if (hero) release(hero); };
+  void t.finished.then(restore, restore);
   for (const p of [t.ready, t.finished, t.updateCallbackDone]) p.catch(() => {});
 }

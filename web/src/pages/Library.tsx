@@ -1045,7 +1045,7 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
     <article className="artist">
       <Back navigate={navigate} title="歌手" />
       <header className="artist-head">
-        <Cover key={lead?.cover} className="hero" cover={lead?.cover} title={name} size={600} eager />
+        <Cover className="hero" cover={lead?.cover} title={name} size={600} eager />
         <div><h1>{name}</h1>{tracks && <p className="album-by"><span className="num">{tracks.length.toLocaleString('zh-CN')} 首，{list.length} 张专辑</span>{tracks.length > 0 && <Play what={from} title={`${name}的歌`} devices={devices} label="播放这位歌手" />}</p>}</div>
       </header>
       {error && <Notice tone="error" title={error} />}

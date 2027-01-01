@@ -60,9 +60,9 @@ export function resolveSessionCapabilities(session: Session | null): SessionCapa
 
 /**
  * 「此刻」能不能画出来。听歌状态和点歌记录只有能进设置的人拿得到；家人账号拿不到，
- * 只等记录（给的是空的），不能等听歌状态，否则页面一直转圈。
+ * 只等记录（给的是空的）。本机已经有歌时，封面和播放控制不用等音箱记录。
  */
-export function homeReady(p: { listen: boolean; tv: boolean; canSettings: boolean; observer: boolean; commands: boolean }): boolean {
-  if (p.listen || p.tv) return true;
+export function homeReady(p: { listen: boolean; tv: boolean; playingHere: boolean; canSettings: boolean; observer: boolean; commands: boolean }): boolean {
+  if (p.listen || p.tv || p.playingHere) return true;
   return p.commands && (p.observer || !p.canSettings);
 }
