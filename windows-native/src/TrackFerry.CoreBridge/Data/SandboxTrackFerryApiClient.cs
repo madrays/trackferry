@@ -547,8 +547,8 @@ public sealed partial class SandboxTrackFerryApiClient : ITrackFerryApiClient
         return Task.FromResult<(bool, PlaylistItem?, string)>((true, pl, $"已创建歌单「{pl.Name}」（演示模式）。"));
     }
 
-    public Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
-        => Task.FromResult(new ApiActionResult(true, $"已将《{track.Title}》加入所选歌单（演示模式）。"));
+    public Task<PlaylistWriteResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
+        => Task.FromResult(new PlaylistWriteResult(playlistIds.Select(id => PlaylistWriteTarget.Single(id, "changed")).ToArray()));
 
     public Task<IReadOnlyList<ChartPlatformInfo>> GetChartPlatformsAsync(CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<ChartPlatformInfo>>(new[]

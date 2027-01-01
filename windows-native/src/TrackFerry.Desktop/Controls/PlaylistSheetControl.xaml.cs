@@ -20,7 +20,6 @@ public sealed partial class PlaylistSheetControl : UserControl
     private bool _loading;
     private bool _writing;
     private PlaylistCreations _creations = new();
-    private PlaylistItem? _retryTarget;
 
     private readonly AppServices _services = AppServices.Instance;
     private readonly List<(PlaylistItem Playlist, string SourceId, string SourceName)> _allPlaylists = new();
@@ -45,8 +44,7 @@ public sealed partial class PlaylistSheetControl : UserControl
     {
         if (_writing || !track.CanPlay) return;
         _creations = new();
-        _retryTarget = null;
-        AddStatusText.Visibility = RetryAddBtn.Visibility = Visibility.Collapsed;
+        AddStatusText.Visibility = Visibility.Collapsed;
         var request = ++_request;
         Visibility = Visibility.Collapsed;
         _pendingTrack = track;
@@ -61,7 +59,9 @@ public sealed partial class PlaylistSheetControl : UserControl
         if (request != _request) return;
         _targets = targets;
         OnlineNoteText.Visibility = track.IsOnlineSource ? Visibility.Visible : Visibility.Collapsed;
-        OnlineNoteText.Text = targets.Server ? "选曲库服务器的歌单时，先经曲库服务器转存再加入。" : "在线歌曲可加入 TrackFerry 本地歌单。";
+        OnlineNoteText.Text = !targets.Server ? "在线歌曲可加入 TrackFerry 本地歌单。" : targets.AutoScan == false
+            ? "自动扫描已关闭。需要转存的歌只保存文件，曲库扫到后请手动加入歌单。"
+            : "选曲库服务器的歌单时，先经曲库服务器转存再加入。";
         _allPlaylists.Clear();
         foreach (var playlist in list.Where(targets.CanAdd))
         {
@@ -257,9 +257,10 @@ public sealed partial class PlaylistSheetControl : UserControl
             return;
         }
 
-        VirtualRows.AddTo(PickListStack, filtered.Count, i =>
+        var choices = PlaylistChoice.For(filtered.Select(entry => entry.Playlist)).ToList();
+        VirtualRows.AddTo(PickListStack, choices.Count, i =>
         {
-            var entry = filtered[i];
+            var entry = choices[i];
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 9, 12, 9) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -271,12 +272,12 @@ public sealed partial class PlaylistSheetControl : UserControl
                 CornerRadius = new CornerRadius(9),
                 BorderBrush = new SolidColorBrush(p.Line),
                 BorderThickness = new Thickness(1),
-                Child = new Image { Source = BrandAssets.PlaylistCover(entry.Playlist.CoverUri), Stretch = Stretch.UniformToFill }
+                Child = new Image { Source = BrandAssets.PlaylistCover(entry.Lists[0].CoverUri), Stretch = Stretch.UniformToFill }
             });
 
             var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-            meta.Children.Add(new TextBlock { Text = entry.Playlist.Name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
-            meta.Children.Add(new TextBlock { Text = $"{entry.SourceName} · {entry.Playlist.DisplayTrackCount} 首", FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
+            meta.Children.Add(new TextBlock { Text = entry.Title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(p.Ink), TextTrimming = TextTrimming.CharacterEllipsis });
+            meta.Children.Add(new TextBlock { Text = entry.Detail, TextWrapping = TextWrapping.Wrap, FontSize = 11.5, Foreground = new SolidColorBrush(p.Ink3) });
             Grid.SetColumn(meta, 1);
             row.Children.Add(meta);
 
@@ -290,7 +291,7 @@ public sealed partial class PlaylistSheetControl : UserControl
             };
             card.PointerEntered += (_, _) => card.BorderBrush = new SolidColorBrush(p.Stone);
             card.PointerExited += (_, _) => card.BorderBrush = new SolidColorBrush(p.Line);
-            card.Tapped += async (_, _) => await CommitAddToPlaylistAsync(entry.Playlist);
+            card.Tapped += async (_, _) => await CommitAddToPlaylistAsync(entry.Lists);
             return card;
         });
     }
@@ -347,37 +348,20 @@ public sealed partial class PlaylistSheetControl : UserControl
     private void SetWriting(bool writing)
     {
         _writing = writing;
-        PickListScroll.IsEnabled = NewListNameBox.IsEnabled = RetryAddBtn.IsEnabled = !writing;
+        PickListScroll.IsEnabled = NewListNameBox.IsEnabled = !writing;
         NewListDestBar.IsHitTestVisible = SourceFilterBar.IsHitTestVisible = !writing;
         CreateListSubmitBtn.IsEnabled = !writing && !_loading;
     }
 
-    private async void OnRetryAddClick(object sender, RoutedEventArgs e)
-    {
-        if (_retryTarget is { } target) await CommitAddToPlaylistAsync(target);
-    }
-
-    private async Task CommitAddToPlaylistAsync(PlaylistItem playlist)
+    private async Task CommitAddToPlaylistAsync(IReadOnlyList<PlaylistItem> playlists)
     {
         if (_writing || _pendingTrack is not { } track || _services.MainWindow is not { } window) return;
         var request = _request;
         SetWriting(true);
-        _retryTarget = playlist;
-        RetryAddBtn.Visibility = Visibility.Collapsed;
         AddStatusText.Visibility = Visibility.Visible;
-        AddStatusText.Text = $"正在加入「{playlist.Name}」…";
-        var reason = "请稍后再试";
-        var added = await window.AddSelectedTracksAsync([track], playlist, message => reason = message);
-        if (request != _request) return;
-        if (!added)
-        {
-            SetWriting(false);
-            AddStatusText.Text = $"未能加入「{playlist.Name}」：{reason}";
-            RetryAddBtn.Visibility = Visibility.Visible;
-            return;
-        }
-        Close();
-        PlaylistsMutated?.Invoke(this, EventArgs.Empty);
+        AddStatusText.Text = $"正在加入「{playlists[0].Name}」…";
+        await window.AddSelectedTracksAsync([track], playlists);
+        if (request == _request) Close();
     }
 
     private async void OnConfirmCreateListClick(object sender, RoutedEventArgs e)
@@ -431,7 +415,7 @@ public sealed partial class PlaylistSheetControl : UserControl
                 _allPlaylists.Insert(0, (created, dest.Id, dest.Name));
             _filterSource = "all";
             ShowPickView();
-            await CommitAddToPlaylistAsync(created);
+            await CommitAddToPlaylistAsync([created]);
         }
         else
         {

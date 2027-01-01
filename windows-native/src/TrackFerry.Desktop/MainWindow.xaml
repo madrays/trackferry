@@ -525,7 +525,7 @@
         <!-- 传声：按住光球说话，窗口四周的光也由它画 -->
         <controls:AnnouncePanelControl x:Name="GlobalAnnouncePanel" />
 
-        <!-- 操作结果提示：放在最上层、标题栏那一条空白里，不压页面内容；实色底，不透出下面的磨砂 -->
+        <!-- 共用提示面。带操作的歌单结果移到标题栏下方，让出拖动区。 -->
         <Border
             x:Name="FloatingToastBanner"
             VerticalAlignment="Top"
@@ -546,7 +546,8 @@
             <Border.TranslationTransition>
                 <Vector3Transition Duration="0:0:0.24" />
             </Border.TranslationTransition>
-            <Grid ColumnSpacing="10">
+            <Grid>
+              <Grid x:Name="FloatingToastMessage" ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
@@ -561,6 +562,10 @@
                     TextTrimming="CharacterEllipsis"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TfInkBrush}" />
+              </Grid>
+              <ScrollViewer x:Name="PlaylistToastScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                  <StackPanel x:Name="PlaylistToastRows" AutomationProperties.LiveSetting="Polite" />
+              </ScrollViewer>
             </Grid>
         </Border>
     </Grid>

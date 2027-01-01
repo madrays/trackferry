@@ -2505,27 +2505,25 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         }
     }
 
-    public async Task<ApiActionResult> AddTracksToPlaylistAsync(string playlistId, IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+    public Task<PlaylistWriteResult> AddTracksToPlaylistAsync(string playlistId, IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
+        => AddTracksToPlaylistsAsync([playlistId], tracks, ct);
+
+    public async Task<PlaylistWriteResult> AddTracksToPlaylistsAsync(IReadOnlyList<string> ids, IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
     {
-        if (tracks.Count is < 1 or > 2000) return new(false, "一次请选择 1 到 2,000 首歌曲");
-        var ids = new HashSet<long>();
+        if (tracks.Count is < 1 or > 2000) return PlaylistWriteResult.Unconfirmed(ids, "一次请选择 1 到 2,000 首歌曲");
         var songs = new List<object>();
-        foreach (var track in tracks)
+        foreach (var track in tracks.DistinctBy(t => t.Id))
         {
-            if (!long.TryParse(track.Id, out var id) || id <= 0 || track.IsMissing)
-                return new(false, "请只选择曲库歌曲");
-            if (ids.Add(id)) songs.Add(new { track_id = id });
+            if (!track.CanPlay || string.IsNullOrWhiteSpace(track.Id))
+                return PlaylistWriteResult.Unconfirmed(ids, "包含无法加入的歌曲");
+            if (long.TryParse(track.Id, out var number) && number > 0) songs.Add(new { track_id = number });
+            else songs.Add(new { key = track.Id, title = track.Title, artist = track.ArtistName, album = track.AlbumTitle });
         }
         var (ok, document, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/lists/playlist-writes/batch",
-            new { ids = new[] { playlistId }, songs }, ct, TimeSpan.FromSeconds(105));
+            new { ids, songs }, ct, TimeSpan.FromSeconds(105));
         using var response = document;
-        if (!ok) return new(false, error);
-        if (response == null || !response.RootElement.TryGetProperty("targets", out var targets) ||
-            targets.ValueKind != JsonValueKind.Array || targets.GetArrayLength() != 1 || GetString(targets[0], "id") != playlistId)
-            return new(false, "未收到全部写入结果，请刷新后核对");
-        var target = targets[0];
-        var success = GetString(target, "status") is "changed" or "unchanged" or "queued";
-        return new(success, GetString(target, "message") ?? (success ? "已更新歌单" : "请刷新后核对歌单"));
+        return ok ? PlaylistWriteResult.Read(response?.RootElement ?? default, ids, single: false)
+            : PlaylistWriteResult.Unconfirmed(ids, error);
     }
 
     /// <summary>服务器的转存配置好了没有；没配好时不显示转存入口。</summary>
@@ -2573,43 +2571,42 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             (failed > 0 ? $"，待处理 {failed} 首" : ""));
     }
 
-    public async Task<ApiActionResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
+    public async Task<PlaylistWriteResult> AddTrackToServerPlaylistsAsync(IReadOnlyList<string> playlistIds, TrackItem track, CancellationToken ct = default)
     {
         if (!HomeControlAllowed)
         {
             object reference = long.TryParse(track.Id, out var trackId) ? new { track_id = trackId } : new { key = track.Id };
-            var added = 0;
-            var pending = 0;
-            var failed = new List<string>();
+            var replies = new List<PlaylistWriteTarget>();
+            var token = _bearerToken;
             foreach (var id in playlistIds.Distinct())
             {
+                if (token != _bearerToken || HomeControlAllowed) return PlaylistWriteResult.Unconfirmed(playlistIds, "账号或播放模式已切换");
                 var (written, result, reason) = await SendJsonWithBodyAsync(HttpMethod.Post,
                     $"/api/library/playlists/{Uri.EscapeDataString(id)}/tracks", reference, ct);
                 using var reply = result;
-                if (!written || reply is null || !reply.RootElement.TryGetProperty("changed", out _))
-                    failed.Add(reason.Length > 0 ? reason : "未收到写入结果");
-                else if (GetBool(reply.RootElement, "queued")) pending++;
-                else if (GetBool(reply.RootElement, "changed")) added++;
+                if (!written || reply?.RootElement is not { ValueKind: JsonValueKind.Object } root)
+                    replies.Add(new(id, "failed", Message: reason.Length > 0 ? reason : "未收到有效的写入结果"));
+                else if (GetBool(root, "queued")) replies.Add(PlaylistWriteTarget.Single(id, "queued"));
+                else if (root.TryGetProperty("changed", out var changed) && changed.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    replies.Add(PlaylistWriteTarget.Single(id, changed.GetBoolean() ? "changed" : "unchanged"));
+                else replies.Add(new(id, "unconfirmed", Message: "未收到有效的写入结果"));
             }
-            var summary = pending == 0 ? $"已加入 {added} 张歌单"
-                : added == 0 ? $"已提交转存，入库后自动加入 {pending} 张歌单"
-                : $"已加入 {added} 张歌单，另有 {pending} 张等待转存";
-            return failed.Count == 0 ? new(true, added + pending > 0 ? summary : "歌单中已有这首歌")
-                : new(false, $"{summary}，失败 {failed.Count} 张。{failed[0]}");
+            return new(replies);
         }
         object song = long.TryParse(track.Id, out var numId)
             ? new { track_id = numId }
             : new { key = track.Id, title = track.Title, artist = track.ArtistName, album = track.AlbumTitle };
         var (ok, document, error) = await SendJsonWithBodyAsync(HttpMethod.Post, "/api/lists/playlist-writes", new { ids = playlistIds, song }, ct);
         using var response = document;
-        if (!ok) return new(false, error);
-        var outcome = ClientPolicy.WriteOutcome(response?.RootElement ?? default, playlistIds);
-        if (outcome.Error.Length > 0)
-            return new(false, $"已加入 {outcome.Changed} 张，排队 {outcome.Queued} 张。{outcome.Error}");
-        if (outcome.Queued > 0)
-            return new(true, outcome.Changed == 0 ? $"已提交转存，入库后自动加入 {outcome.Queued} 张歌单"
-                : $"已加入 {outcome.Changed} 张，另有 {outcome.Queued} 张等待转存");
-        return new(true, outcome.Changed > 0 ? $"已将《{track.Title}》加入 {outcome.Changed} 张歌单" : "歌单中已有这首歌");
+        if (!ok) return PlaylistWriteResult.Unconfirmed(playlistIds, error);
+        var rootElement = response?.RootElement ?? default;
+        var results = PlaylistWriteResult.Read(rootElement, playlistIds, single: true);
+        if (rootElement.ValueKind != JsonValueKind.Object || !TfCoreNative.IsAvailable)
+            return PlaylistWriteResult.Unconfirmed(playlistIds, "未收到完整写入结果");
+        var outcome = ClientPolicy.WriteOutcome(rootElement, playlistIds);
+        // 逐张失败已包含在回执里。不能让不完整或核心未确认的回包伪装成全部成功。
+        return results.Ok && outcome.Error.Length > 0
+            ? PlaylistWriteResult.Unconfirmed(playlistIds, outcome.Error) : results;
     }
 
     public async Task<IReadOnlyList<ChartPlatformInfo>> GetChartPlatformsAsync(CancellationToken ct = default)
