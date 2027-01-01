@@ -276,6 +276,7 @@ internal class ListeningSession(private val root: File, private val controller: 
     private var observer: Job? = null
     private var warned = false
     private var lastSave = 0L
+    private var inTransition = false
     private var lastPlayed = -1L
     val active get() = archive != null && localOnly
     val partition get() = owner
@@ -351,7 +352,15 @@ internal class ListeningSession(private val root: File, private val controller: 
         }
     }
 
+    /** 同一次自动换曲内，队列、时钟和起播历史全部就绪后只投递一份快照。 */
+    fun saveTransition(change: () -> Unit) {
+        inTransition = true
+        try { change() } finally { inTransition = false }
+        save()
+    }
+
     fun save(periodic: Boolean = false, afterSave: ((ListeningArchive) -> Unit)? = null) {
+        if (inTransition && afterSave == null) return
         val file = archive ?: return
         val state = store.state.value
         if (state.outputTargetId != "local" || state.isScrubbing) return
@@ -482,6 +491,8 @@ internal class ListeningSession(private val root: File, private val controller: 
         val plan = SleepTarget(state.outputTargetId, remote?.name ?: "本机", end, controller.occurrence, state.currentTrack?.id)
         _sleepPlan.value = plan
         if (remote == null) {
+            // 曲终定时没有时间戳，不能只等 until 的变化再撤掉待播项。
+            if (plan.afterSong) controller.nextAudio?.withdraw()
             // 预取和 MV 只关心本机定时。
             _until.value = end
             if (!plan.afterSong) timer = scope.launch {
@@ -513,8 +524,8 @@ internal class ListeningSession(private val root: File, private val controller: 
         return true
     }
 
-    fun checkDeadline(): Boolean {
-        if (_until.value <= 0L || System.currentTimeMillis() < _until.value) return false
+    fun checkDeadline(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (_until.value <= 0L || nowMs < _until.value) return false
         _until.value = 0L
         _sleepPlan.value = null
         if (store.state.value.outputTargetId != "local") return false

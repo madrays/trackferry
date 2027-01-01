@@ -688,14 +688,20 @@ class PlaybackStore(
 }
 
 /** 只看已经排定的顺序。随机轮末有三首以上时，真正的 navigate 才会抽下一轮。 */
-internal fun PlaybackSnapshot.nextForPreload(): Track? {
-    if (queue.size < 2 || currentIndex !in queue.indices || playMode == PlayMode.RepeatOne) return null
+internal fun PlaybackSnapshot.nextForPreload(): Track? =
+    queue.getOrNull(nextKnownIndex())?.takeUnless { it.id == currentTrack?.id }
+
+// 只读已确定的播放位置，随机换轮留给真正的 navigate。重复项可复用本机文件，不额外取流。
+internal fun PlaybackSnapshot.nextKnownIndex(): Int {
+    if (currentIndex !in queue.indices) return -1
+    if (playMode == PlayMode.RepeatOne) return currentIndex
+    if (queue.size < 2) return -1
     val index = when {
         currentIndex < queue.lastIndex -> currentIndex + 1
         playMode == PlayMode.Loop || playMode == PlayMode.Shuffle && queue.size == 2 -> 0
-        else -> return null
+        else -> return -1
     }
-    return queue.getOrNull(playableIndex(index))?.takeUnless { it.id == currentTrack?.id }
+    return playableIndex(index)
 }
 
 private val PlayMode.coreValue: Int

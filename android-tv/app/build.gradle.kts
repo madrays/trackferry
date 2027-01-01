@@ -19,6 +19,7 @@ val keyFile = rootProject.file("../.private/trackferry-tv.properties")
 val key = Properties().apply { if (keyFile.isFile) keyFile.inputStream().use(::load) }
 
 android {
+    sourceSets.getByName("main").kotlin.srcDir(rootProject.file("../native-core/android"))
     namespace = "com.trackferry.tv"
     compileSdk = 36
     // 整页测试要用到图标和歌单默认图

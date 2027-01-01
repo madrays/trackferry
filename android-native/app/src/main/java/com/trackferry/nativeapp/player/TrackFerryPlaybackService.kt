@@ -121,7 +121,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
 
     /**
      * 锁屏 / 通知栏 / 蓝牙耳机 / 车载播控代理：
-     * 由于底层 ExoPlayer 按需加载单条流媒体，此处向系统声明完整队列切歌能力，
+     * 底层播放器仅保留当前曲与待播项。此处向系统声明完整队列切歌能力，
      * 并将上一首、下一首、拖动进度条、播放/暂停统一路由回 `PlaybackController`。
      */
     private class SessionForwardingPlayer(
@@ -198,12 +198,13 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             app.playbackController.seekTo(positionMs)
         }
 
+        override fun seekToDefaultPosition(mediaItemIndex: Int) = seekTo(mediaItemIndex, C.TIME_UNSET)
+
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
-            // 系统控制器也会用带下标的重载。播放器只装当前一首，断线续播也要记住定位。
-            if (mediaItemIndex == currentMediaItemIndex && positionMs != C.TIME_UNSET) {
-                seekTo(positionMs)
-            } else {
-                super.seekTo(mediaItemIndex, positionMs)
+            // 车机可直接按下标切歌。不能绕过业务队列跳到播放器的临时项。
+            when {
+                mediaItemIndex == currentMediaItemIndex -> seekTo(if (positionMs == C.TIME_UNSET) 0L else positionMs)
+                mediaItemIndex == currentMediaItemIndex + 1 && mediaItemIndex < mediaItemCount -> seekToNext()
             }
         }
 

@@ -34,6 +34,13 @@ TfAudioPreparedSource* tf_audio_desktop_prepare_http(
 int32_t tf_audio_desktop_load_prepared(
     TfAudioHandle* handle, TfAudioPreparedSource* source, double replay_gain_db, uint8_t gapless_preload
 );
+/** 本地下一首由调用方在后台准备。queue_next 消费音源；两种准备句柄都须 destroy_prepared。 */
+TfAudioPreparedSource* tf_audio_desktop_prepare_next(const char* path);
+uint8_t tf_audio_desktop_queue_next(TfAudioHandle* handle, TfAudioPreparedSource* source, uint64_t token);
+/** token 非零且每次唯一。cancel 同步撤销尚未接管的项，已接管返回 1。 */
+uint8_t tf_audio_desktop_transitioned(TfAudioHandle* handle, uint64_t token, uint8_t cancel);
+/** 0 关闭，1 单曲，2 专辑。 */
+int32_t tf_audio_desktop_set_replay_gain(TfAudioHandle* handle, uint8_t mode);
 void tf_audio_desktop_destroy_prepared(TfAudioPreparedSource* source);
 
 /** 播放内置多风格合成测试音源（免登录测试模式）。 */
@@ -70,7 +77,7 @@ char* tf_audio_set_volume(TfAudioHandle* handle, float volume);
 /** 切换 8 套全端一致 EQ 预设（flat / bass_boost / vocal_clear / pop / classical / jazz / rock / late_night）。 */
 char* tf_audio_set_eq_preset(TfAudioHandle* handle, const char* preset_name);
 
-/** 切换共享模式 / 独占位完美模式（WASAPI Exclusive / CoreAudio Hog）。 */
+/** 切换共享模式 / 独占模式（WASAPI Exclusive / CoreAudio Hog）。 */
 char* tf_audio_set_exclusive(TfAudioHandle* handle, bool exclusive);
 
 /** 高频无锁读取 32 段出声对齐 FFT 频谱与峰值（调用方需提供 32 个 float 空间）。 */

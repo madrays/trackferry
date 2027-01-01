@@ -1,6 +1,6 @@
 //! 基于 `rusqlite`（bundled SQLite + FTS5）的本地曲库镜像与离线拼音秒搜引擎。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -385,84 +385,10 @@ impl LibraryStore {
                 .execute(params![id])?;
         }
 
-        // 更新或插入曲目并刷新 FTS5、简繁折叠与拼音索引
-        for track in &delta.upsert_tracks {
-            let cid = track.canonical_id();
-            let payload = serde_json::to_string(track)?;
-            let title_s = to_simplified(&track.title);
-            let artist_s = to_simplified(&track.artist);
-            let album_s = to_simplified(&track.album);
-            let title_lower = title_s.to_lowercase();
-            let artist_lower = artist_s.to_lowercase();
-            let album_lower = album_s.to_lowercase();
-            let title_py = to_pinyin_full(&title_s);
-            let title_init = to_pinyin_initials(&title_s);
-            let artist_py = to_pinyin_full(&artist_s);
-            let artist_init = to_pinyin_initials(&artist_s);
-            let album_py = to_pinyin_full(&album_s);
-            let album_init = to_pinyin_initials(&album_s);
-
-            let changed = tx.prepare_cached(
-                r#"
-                INSERT INTO tracks (
-                    id, title, artist, artist_id, album, album_id,
-                    disc_number, track_number, added_ms,
-                    title_lower, artist_lower, album_lower,
-                    title_py, title_init, artist_py, artist_init, album_py, album_init,
-                    payload_json
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
-                ON CONFLICT(id) DO UPDATE SET
-                    title = excluded.title,
-                    artist = excluded.artist,
-                    artist_id = excluded.artist_id,
-                    album = excluded.album,
-                    album_id = excluded.album_id,
-                    disc_number = excluded.disc_number,
-                    track_number = excluded.track_number,
-                    added_ms = excluded.added_ms,
-                    title_lower = excluded.title_lower,
-                    artist_lower = excluded.artist_lower,
-                    album_lower = excluded.album_lower,
-                    title_py = excluded.title_py,
-                    title_init = excluded.title_init,
-                    artist_py = excluded.artist_py,
-                    artist_init = excluded.artist_init,
-                    album_py = excluded.album_py,
-                    album_init = excluded.album_init,
-                    payload_json = excluded.payload_json
-                WHERE tracks.payload_json != excluded.payload_json
-                "#,
-            )?
-            .execute(params![
-                    cid,
-                    track.title,
-                    track.artist,
-                    track.artist_id,
-                    track.album,
-                    track.album_id,
-                    track.disc_number as i64,
-                    track.track_number as i64,
-                    track.added_ms,
-                    title_lower,
-                    artist_lower,
-                    album_lower,
-                    title_py,
-                    title_init,
-                    artist_py,
-                    artist_init,
-                    album_py,
-                    album_init,
-                    payload,
-                ])?;
-            if changed > 0 {
-                tx.prepare_cached("DELETE FROM track_short_terms WHERE track_id = ?1")?
-                    .execute(params![cid])?;
-                index_short_terms(
-                    &tx,
-                    &cid,
-                    [&title_lower[..], &artist_lower[..], &album_lower[..]],
-                )?;
-            }
+        // 每批只开一份 SQLite 语句日志，FTS 触发器照常逐行更新。
+        // 32 × 19 个参数也能用于变量上限为 999 的 SQLite。
+        for batch in delta.upsert_tracks.chunks(32) {
+            upsert_tracks(&tx, batch)?;
         }
 
         // 专辑
@@ -737,11 +663,23 @@ impl LibraryStore {
         artist_name: &str,
     ) -> TfResult<Vec<T>> {
         let want_s = to_simplified(artist_name).to_lowercase();
-        let like_pat = format!("%{}%", want_s.trim());
-        let mut stmt = self.conn.prepare(
-            "SELECT artist, payload_json FROM tracks WHERE artist_lower LIKE ?1 ORDER BY album, disc_number, track_number, title",
-        )?;
-        let rows = stmt.query_map(params![like_pat], |row| {
+        // 歌手页也用已有的三字索引缩小范围。短名字和 LIKE 通配符沿用原查询。
+        let key = want_s.trim();
+        let like_pat = format!("%{key}%");
+        let (filter, phrase) =
+            if key.chars().take(3).count() == 3 && !key.contains(['%', '_', '\0']) {
+                (
+                    "rowid IN (SELECT rowid FROM tracks_trigram WHERE tracks_trigram MATCH ?2)",
+                    Some(format!("artist_lower : {}", fts_phrase(key))),
+                )
+            } else {
+                ("?2 IS NULL", None)
+            };
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT artist, payload_json FROM tracks WHERE {filter} AND artist_lower LIKE ?1
+             ORDER BY album, disc_number, track_number, title, rowid"
+        ))?;
+        let rows = stmt.query_map(params![like_pat, phrase], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut tracks = Vec::new();
@@ -1133,6 +1071,98 @@ impl LibraryStore {
     }
 }
 
+fn upsert_tracks(tx: &Connection, batch: &[Track]) -> TfResult<()> {
+    let values = vec!["(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"; batch.len()].join(",");
+    let mut upsert = tx.prepare_cached(&format!(
+        r#"
+        INSERT INTO tracks (
+            id, title, artist, artist_id, album, album_id,
+            disc_number, track_number, added_ms,
+            title_lower, artist_lower, album_lower,
+            title_py, title_init, artist_py, artist_init, album_py, album_init,
+            payload_json
+        ) VALUES {values}
+        ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            artist = excluded.artist,
+            artist_id = excluded.artist_id,
+            album = excluded.album,
+            album_id = excluded.album_id,
+            disc_number = excluded.disc_number,
+            track_number = excluded.track_number,
+            added_ms = excluded.added_ms,
+            title_lower = excluded.title_lower,
+            artist_lower = excluded.artist_lower,
+            album_lower = excluded.album_lower,
+            title_py = excluded.title_py,
+            title_init = excluded.title_init,
+            artist_py = excluded.artist_py,
+            artist_init = excluded.artist_init,
+            album_py = excluded.album_py,
+            album_init = excluded.album_init,
+            payload_json = excluded.payload_json
+        WHERE tracks.payload_json != excluded.payload_json
+        RETURNING id
+        "#
+    ))?;
+    let mut pending = HashMap::with_capacity(batch.len());
+    let mut parameter = 1;
+    for track in batch {
+        let cid = track.canonical_id();
+        let payload = serde_json::to_string(track)?;
+        let title_s = to_simplified(&track.title);
+        let artist_s = to_simplified(&track.artist);
+        let album_s = to_simplified(&track.album);
+        let title_lower = title_s.to_lowercase();
+        let artist_lower = artist_s.to_lowercase();
+        let album_lower = album_s.to_lowercase();
+        let title_py = to_pinyin_full(&title_s);
+        let title_init = to_pinyin_initials(&title_s);
+        let artist_py = to_pinyin_full(&artist_s);
+        let artist_init = to_pinyin_initials(&artist_s);
+        let album_py = to_pinyin_full(&album_s);
+        let album_init = to_pinyin_initials(&album_s);
+
+        for value in params![
+            cid,
+            track.title,
+            track.artist,
+            track.artist_id,
+            track.album,
+            track.album_id,
+            track.disc_number as i64,
+            track.track_number as i64,
+            track.added_ms,
+            title_lower,
+            artist_lower,
+            album_lower,
+            title_py,
+            title_init,
+            artist_py,
+            artist_init,
+            album_py,
+            album_init,
+            payload,
+        ] {
+            upsert.raw_bind_parameter(parameter, *value)?;
+            parameter += 1;
+        }
+        pending.insert(cid, [title_lower, artist_lower, album_lower]);
+    }
+
+    // 未变化的行不重写短词。同批重复编号以最后一份资料为准，不依赖 RETURNING 的顺序。
+    let mut rows = upsert.raw_query();
+    let mut remove = tx.prepare_cached("DELETE FROM track_short_terms WHERE track_id = ?1")?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        if let Some(fields) = pending.remove(&id) {
+            remove.execute([&id])?;
+            index_short_terms(tx, &id, fields.iter().map(String::as_str))?;
+        }
+    }
+    Ok(())
+}
+
 fn fts_phrase(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
@@ -1278,6 +1308,140 @@ mod tests {
         assert!(store.search_tracks("晴天", 10).unwrap().is_empty());
         assert!(store.search_tracks("香之夜", 10).unwrap().is_empty());
         assert_eq!(store.search_tracks("落雨", 10).unwrap()[0].track.id, "10");
+    }
+
+    #[test]
+    fn repeated_tracks_across_batches_keep_the_last_payload_and_search_terms() {
+        let mut store = LibraryStore::open_in_memory().unwrap();
+        let mut rows: Vec<_> = (0..70)
+            .map(|id| sample_track(&id.to_string(), "远山深处", "小舟", "唱片"))
+            .collect();
+        rows[5] = sample_track("1", "晴天", "小舟", "唱片");
+        rows[6] = rows[5].clone();
+        rows[60] = sample_track("2", "雨后初晴", "夏日", "唱片");
+        let mut delta = LibrarySyncDelta {
+            upsert_tracks: rows,
+            ..Default::default()
+        };
+        store.apply_sync_delta(&delta).unwrap();
+        assert_eq!(store.stats().unwrap().track_count, 67);
+        assert_eq!(store.search_tracks("晴天", 10).unwrap()[0].track.id, "1");
+        assert_eq!(store.search_tracks("雨后初", 10).unwrap()[0].track.id, "2");
+        assert_eq!(store.search_tracks("远山", 100).unwrap().len(), 65);
+        delta.upsert_tracks = vec![
+            sample_track("1", "晴天", "小舟", "唱片"),
+            sample_track("2", "初雪", "夏日", "唱片"),
+        ];
+        store.apply_sync_delta(&delta).unwrap();
+        assert!(store.search_tracks("雨后", 10).unwrap().is_empty());
+        assert!(store.search_tracks("雨后初", 10).unwrap().is_empty());
+        assert_eq!(store.search_tracks("初雪", 10).unwrap()[0].track.id, "2");
+        assert_eq!(store.search_tracks("晴天", 10).unwrap()[0].track.id, "1");
+    }
+
+    #[test]
+    fn late_write_failure_rolls_back_the_page_and_both_search_indices() {
+        let mut store = LibraryStore::open_in_memory().unwrap();
+        let mut delta = LibrarySyncDelta {
+            library_version: 1,
+            upsert_tracks: vec![sample_track("1", "山海之间", "旧歌手", "旧唱片")],
+            ..Default::default()
+        };
+        store.apply_sync_delta(&delta).unwrap();
+        store
+            .conn
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_track BEFORE INSERT ON tracks WHEN new.id = '66'
+             BEGIN SELECT RAISE(ABORT, 'test write failure'); END;",
+            )
+            .unwrap();
+        delta.library_version = 2;
+        delta.full_reset = true;
+        delta.upsert_tracks = (1..=70)
+            .map(|id| sample_track(&id.to_string(), "风吹麦浪", "新歌手", "新唱片"))
+            .collect();
+        assert!(store.apply_sync_delta(&delta).is_err());
+        assert_eq!(store.stats().unwrap().track_count, 1);
+        assert_eq!(store.library_version().unwrap(), 1);
+        for query in ["山海", "山海之"] {
+            assert_eq!(store.search_tracks(query, 10).unwrap()[0].track.id, "1");
+        }
+        for query in ["麦浪", "风吹麦"] {
+            assert!(store.search_tracks(query, 10).unwrap().is_empty());
+        }
+        store
+            .conn
+            .execute_batch("DROP TRIGGER reject_track")
+            .unwrap();
+        store.apply_sync_delta(&delta).unwrap();
+        assert_eq!(store.stats().unwrap().track_count, 70);
+        assert_eq!(store.search_tracks("风吹麦", 100).unwrap().len(), 70);
+    }
+
+    #[test]
+    fn tied_artist_tracks_follow_the_original_scan_order() {
+        let mut store = LibraryStore::open_in_memory().unwrap();
+        let ids = ["40", "7", "100", "2"];
+        store
+            .apply_sync_delta(&LibrarySyncDelta {
+                upsert_tracks: ids
+                    .iter()
+                    .map(|id| sample_track(id, "海岸", "林舟远 / 小安", "归途"))
+                    .collect(),
+                ..Default::default()
+            })
+            .unwrap();
+        // 旧查询按 rowid 扫表，同名同序的版本保持插入顺序。分别走全文索引和短名查询。
+        let old = "SELECT artist, payload_json FROM tracks WHERE artist_lower LIKE ?1
+                   ORDER BY album, disc_number, track_number, title";
+        for name in ["林舟远", "小安"] {
+            let mut stmt = store.conn.prepare(old).unwrap();
+            let scanned = stmt
+                .query_map([format!("%{name}%")], |row| row.get::<_, String>(1))
+                .unwrap()
+                .map(|row| serde_json::from_str::<Track>(&row.unwrap()).unwrap().id)
+                .collect::<Vec<_>>();
+            assert_eq!(scanned, ids);
+            let got = store
+                .tracks_by_artist(name)
+                .unwrap()
+                .into_iter()
+                .map(|track| track.id)
+                .collect::<Vec<_>>();
+            assert_eq!(got, scanned);
+        }
+    }
+
+    #[test]
+    fn artist_page_keeps_credit_matching_and_album_order() {
+        let mut store = LibraryStore::open_in_memory().unwrap();
+        let mut delta = LibrarySyncDelta {
+            upsert_tracks: vec![
+                sample_track("1", "合唱", "陳奕迅 / 林舟", "B"),
+                sample_track("2", "独唱", "陈奕迅", "A"),
+                sample_track("3", "陈奕迅", "小陈奕迅", "A"),
+                sample_track("4", "引用", "a\"Bc", "C"),
+                sample_track("5", "符号", "A-B", "D"),
+            ],
+            ..Default::default()
+        };
+        store.apply_sync_delta(&delta).unwrap();
+        let ids = |db: &LibraryStore, name| {
+            db.tracks_by_artist(name)
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&store, " 陈奕迅 "), ["2", "1"]);
+        assert_eq!(ids(&store, "林舟"), ["1"]);
+        assert_eq!(ids(&store, "A\"bc"), ["4"]);
+        assert_eq!(ids(&store, "a_b"), ["5"]);
+        delta.upsert_tracks = vec![sample_track("1", "合唱", "合唱团", "B")];
+        delta.delete_track_ids = vec!["2".into()];
+        store.apply_sync_delta(&delta).unwrap();
+        assert!(ids(&store, "陳奕迅").is_empty());
+        assert_eq!(ids(&store, "合唱团"), ["1"]);
     }
 
     #[test]

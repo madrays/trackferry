@@ -243,7 +243,7 @@ func TestFolderMountIdentity(t *testing.T) {
 	if err := l.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	l.idx.folders = func() *folderTree { t.Fatal("availability built the tree"); return nil }
+	l.idx.folders = func(*index) *folderTree { t.Fatal("availability built the tree"); return nil }
 	if _, _, ok := l.TrackFolderInfo(first.Tracks[0].ID); !ok {
 		t.Fatal("missing path without tree")
 	}

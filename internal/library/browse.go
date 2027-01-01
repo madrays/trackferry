@@ -71,10 +71,14 @@ func (x *index) group() {
 		for _, i := range ids {
 			t := x.rows[i]
 			// Show the credit as written, from a song this artist sings alone.
-			if as := names.Artists(t.Artist); len(as) == 1 && (a.Name == "" || t.Cover != "" && a.Cover == "") {
+			if a.Name != "" && t.Cover == "" {
+				continue
+			}
+			if as := names.Artists(t.Artist); len(as) == 1 {
 				a.Name, key = t.Artist, as[0]
 				if t.Cover != "" {
 					a.Cover = t.Cover
+					break
 				}
 			}
 		}
@@ -308,9 +312,8 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 	}
 	t.Favorite = on
 	l.mu.Lock()
-	x := *l.idx
-	if i, ok := x.byID[id]; ok {
-		x.rows = slices.Clone(x.rows)
+	if i, ok := l.idx.byID[id]; ok {
+		x := l.copyForMarks()
 		x.rows[i].Favorite = on
 		if o, read := x.stored[i]; read {
 			x.stored = maps.Clone(x.stored)
@@ -327,7 +330,7 @@ func (l *Library) SetFavorite(ctx context.Context, id int64, on bool) (store.Tra
 			}
 			x.twins[x.rows[i].ID] = ts
 		}
-		l.idx = &x
+		l.idx = x
 	}
 	l.mu.Unlock()
 	for _, w := range written {

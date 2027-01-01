@@ -161,6 +161,14 @@ internal class AudioPreloadCache(
         }
     }
 
+    /** 只借给同一播放器的下一项。收到真正的自动切换事件前仍属待播，不释放在播文件。 */
+    @Synchronized
+    fun prepared(key: PreloadKey): File? {
+        trim(Long.MAX_VALUE)
+        return (playing?.takeIf { it.key == key && it.reusable && it.intact }
+            ?: waiting?.takeIf { it.key == key })?.file
+    }
+
     /** 重选当前曲也会重建播放项。先核对在播文件，再释放没有移交给新播放项的文件。 */
     @Synchronized
     fun startPlayback(key: PreloadKey?): File? {

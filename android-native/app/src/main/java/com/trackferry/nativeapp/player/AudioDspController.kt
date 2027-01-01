@@ -190,6 +190,8 @@ internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : Bas
     private var previous: EqState? = null
     private val stats = FloatArray(7)
     private var format = ""
+    private var latencyBytes = 0
+    private var leadingBytes = 0
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (inputAudioFormat.encoding == C.ENCODING_PCM_16BIT && inputAudioFormat.channelCount in 1..32)
@@ -198,6 +200,8 @@ internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : Bas
     override fun onFlush() {
         if (handle != 0L) TfCoreBridge.closeDsp(handle)
         handle = 0L
+        latencyBytes = 0
+        leadingBytes = 0
         failed = false
         previous = null
         dsp.resetStream()
@@ -214,6 +218,9 @@ internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : Bas
         if (handle == 0L) {
             format = "PCM16 · ${inputAudioFormat.sampleRate} Hz · ${inputAudioFormat.channelCount} 声道"
             handle = TfCoreBridge.openDsp(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+            // 与 tf_dsp::PeakLimiter::latency 一致。每次 flush 后前视窗口都从零开始。
+            latencyBytes = (inputAudioFormat.sampleRate * 2 / 1000 - 1) * inputAudioFormat.bytesPerFrame
+            leadingBytes = latencyBytes
         }
         val requested = dsp.eqState.value
         val parameters = if (previous === requested) null else requested.parameters()
@@ -223,7 +230,22 @@ internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : Bas
             DiagLog.e("音效", "Rust 处理失败 · $format · $length 字节 · 已切回原声")
             return
         }
+        val skip = minOf(length, leadingBytes)
+        output.position(skip)
+        leadingBytes -= skip
         previous = requested
         dsp.accept(requested, format, stats)
+    }
+
+    override fun onQueueEndOfStream() {
+        if (failed || handle == 0L || latencyBytes == 0) return
+        // 只在自然排空时送出窗口里尚未返回的原样本。拖动与换源直接 flush，不能带上旧声音。
+        val tail = replaceOutputBuffer(latencyBytes)
+        tail.limit(latencyBytes)
+        while (tail.hasRemaining()) tail.putShort(0)
+        tail.flip()
+        if (TfCoreBridge.processDsp(handle, tail, latencyBytes, null, stats)) {
+            tail.position(leadingBytes) // 整首短于窗口时仍只交付实际帧
+        } else tail.limit(0)
     }
 }

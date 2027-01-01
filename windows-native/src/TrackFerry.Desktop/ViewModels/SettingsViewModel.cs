@@ -8,7 +8,7 @@ using TrackFerry.Desktop.Services;
 namespace TrackFerry.Desktop.ViewModels;
 
 /// <summary>
-/// 设置页本机状态视图模型：主题外观、WASAPI 输出与位完美采样率、ReplayGain、切歌淡化与托盘行为。
+/// 设置页本机状态视图模型：主题外观、WASAPI 输出与采样率切换、ReplayGain、切歌淡化与托盘行为。
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
@@ -53,6 +53,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var mode = IsExclusiveMode ? WasapiOutputMode.ExclusiveBitPerfect : WasapiOutputMode.Shared;
         var device = SelectedDevice;
+        _services.PlaybackStore.OutputChanging();
         var engine = _services.AudioEngine;
         var ok = false;
         try { ok = await engine.ConfigureOutputAsync(device?.DeviceId, mode, AutoSampleRateSwitch); }

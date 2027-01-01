@@ -184,13 +184,13 @@ class NativePolicyContractTest {
             val source = ByteBuffer.allocateDirect(4096 * channels).order(ByteOrder.nativeOrder())
             repeat(2048 * channels) { source.putShort(if (it % channels % 2 == 0) 31000 else -31000) }
             source.flip()
-            // 限幅器前视 2 ms：48 kHz 下输出整体晚 95 帧，开头补静音
+            // 限幅器前视仍是 95 帧，但不能再把开头补的零交给声卡；末尾的帧在排空时补回。
             val delayBytes = (48000 * 2 / 1000 - 1) * channels * 2
             dsp.selectPreset("flat")
             processor.queueInput(source.duplicate())
             val first = processor.output
-            repeat(delayBytes) { assertEquals(0.toByte(), first.get(it)) }
-            assertEquals(source.duplicate().limit(source.limit() - delayBytes), first.duplicate().position(delayBytes))
+            assertEquals(source.limit() - delayBytes, first.remaining())
+            assertEquals(source.duplicate().limit(source.limit() - delayBytes), first)
             dsp.setPreampDb(6f)
             processor.queueInput(source.duplicate())
             val boosted = processor.output
@@ -205,6 +205,9 @@ class NativePolicyContractTest {
                 val output = processor.output
                 if (it == 39) assertEquals(source, output)
             }
+            processor.queueEndOfStream()
+            assertEquals(source.duplicate().position(source.limit() - delayBytes), processor.output)
+            assertTrue(processor.isEnded)
             processor.reset()
             assertEquals(false, dsp.eqState.value.hardwareAttached)
         }
