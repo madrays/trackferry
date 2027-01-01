@@ -22,6 +22,7 @@ struct Chunk {
 
 pub(crate) struct BufferedPcm {
     format: AudioFormatInfo,
+    gain: crate::tags::ReplayGain,
     commands: mpsc::Sender<SeekCommand>,
     chunks: Receiver<Chunk>,
     generation: u64,
@@ -40,6 +41,7 @@ impl BufferedPcm {
         read_generation: Arc<ReadGeneration>,
     ) -> AudioResult<Self> {
         let format = source.format_info().clone();
+        let gain = source.replay_gain();
         let capacity = (format.sample_rate as usize * 3)
             .div_ceil(FRAMES_PER_CHUNK)
             .max(1);
@@ -51,6 +53,7 @@ impl BufferedPcm {
             .spawn(move || decode(source, command_rx, chunk_tx, &worker_generation))?;
         Ok(Self {
             format,
+            gain,
             commands,
             chunks,
             generation: 0,
@@ -122,6 +125,9 @@ fn decode(
 }
 
 impl PcmSource for BufferedPcm {
+    fn replay_gain(&self) -> crate::tags::ReplayGain {
+        self.gain
+    }
     fn format_info(&self) -> &AudioFormatInfo {
         &self.format
     }

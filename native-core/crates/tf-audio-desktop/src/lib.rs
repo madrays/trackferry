@@ -12,3 +12,4 @@ pub mod ffi;
 pub mod output;
 mod pcm_buffer;
 mod range_source;
+pub mod tags;
