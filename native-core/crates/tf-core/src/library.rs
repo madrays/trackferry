@@ -677,7 +677,7 @@ impl LibraryStore {
             };
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT artist, payload_json FROM tracks WHERE {filter} AND artist_lower LIKE ?1
-             ORDER BY album, disc_number, track_number, title"
+             ORDER BY album, disc_number, track_number, title, rowid"
         ))?;
         let rows = stmt.query_map(params![like_pat, phrase], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -1376,6 +1376,40 @@ mod tests {
         store.apply_sync_delta(&delta).unwrap();
         assert_eq!(store.stats().unwrap().track_count, 70);
         assert_eq!(store.search_tracks("风吹麦", 100).unwrap().len(), 70);
+    }
+
+    #[test]
+    fn tied_artist_tracks_follow_the_original_scan_order() {
+        let mut store = LibraryStore::open_in_memory().unwrap();
+        let ids = ["40", "7", "100", "2"];
+        store
+            .apply_sync_delta(&LibrarySyncDelta {
+                upsert_tracks: ids
+                    .iter()
+                    .map(|id| sample_track(id, "海岸", "林舟远 / 小安", "归途"))
+                    .collect(),
+                ..Default::default()
+            })
+            .unwrap();
+        // 旧查询按 rowid 扫表，同名同序的版本保持插入顺序。分别走全文索引和短名查询。
+        let old = "SELECT artist, payload_json FROM tracks WHERE artist_lower LIKE ?1
+                   ORDER BY album, disc_number, track_number, title";
+        for name in ["林舟远", "小安"] {
+            let mut stmt = store.conn.prepare(old).unwrap();
+            let scanned = stmt
+                .query_map([format!("%{name}%")], |row| row.get::<_, String>(1))
+                .unwrap()
+                .map(|row| serde_json::from_str::<Track>(&row.unwrap()).unwrap().id)
+                .collect::<Vec<_>>();
+            assert_eq!(scanned, ids);
+            let got = store
+                .tracks_by_artist(name)
+                .unwrap()
+                .into_iter()
+                .map(|track| track.id)
+                .collect::<Vec<_>>();
+            assert_eq!(got, scanned);
+        }
     }
 
     #[test]
