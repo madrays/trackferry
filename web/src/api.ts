@@ -916,7 +916,7 @@ export interface ImportCommitResult {
     warning?: string;
   }[];
 }
-export interface NonMusicWords { builtin: string[]; custom: string[]; max: number }
+export interface NonMusicWords { builtin: string[]; off?: string[]; custom: string[]; max: number }
 export interface Example { say: string; then: string; kind: string }
 export type Reading = Intent & { verb?: string; word?: string; why: 'song' | 'artist' | 'random' | 'control' | 'version' | 'favorite' | 'list' | 'no_verb' | 'not_music' | 'empty' };
 
@@ -1484,7 +1484,7 @@ export const api = {
   guide: () => request<Guide>('GET', '/api/intent'),
   explain: (text: string) => request<Reading>('POST', '/api/intent', { text }),
   nonMusicWords: () => request<NonMusicWords>('GET', '/api/intent/non-music'),
-  saveNonMusicWords: (words: string[]) => request<NonMusicWords>('PUT', '/api/intent/non-music', { words }),
+  saveNonMusicWords: (words: string[], off?: string[]) => request<NonMusicWords>('PUT', '/api/intent/non-music', { words, off }),
   previewPlaylistImport: (body: { format?: string; filename?: string; content: string; playlist_name?: string }) =>
     request<ImportPreviewResult>('POST', '/api/lists/import/preview', body),
   commitPlaylistImport: (body: { conflict: 'merge' | 'copy' | 'replace'; include_fallback: boolean; playlists: ImportCommitPlaylist[] }) =>

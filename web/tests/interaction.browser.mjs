@@ -535,3 +535,53 @@ test('在线单曲排队后能直接进入转存进度，关闭自动扫描时�
   await result.getByRole('button', { name: '看进度' }).tap();
   await page.locator('#set-acquire.open #acq-g0').waitFor();
 });
+
+test('放行词按保存结果重试，关预设、单独加回、输入加回和恢复均保留自定义词', async (t) => {
+  const { page } = await settingsPage(t, 'account/non-music');
+  const state = { builtin: ['故事', '睡前'], off: [], custom: ['小熊'], max: 200 };
+  const writes = [];
+  await page.route('**/api/intent/non-music', (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      state.custom = body.words;
+      state.off = body.off;
+    }
+    return route.fulfill({ json: state });
+  });
+  await page.route('**/api/intent', (route) => {
+    const { text } = route.request().postDataJSON();
+    const word = state.builtin.find((w) => !state.off.includes(w) && text.includes(w));
+    return route.fulfill({ json: word ? { why: 'not_music', word } : { why: 'song', kind: 'song' } });
+  });
+  await page.reload();
+  const card = page.locator('#set-non-music');
+  const preset = (word) => card.locator('.nm-chips button').filter({ hasText: word });
+  await card.locator('.nm-try input').fill('播放睡前故事');
+  await card.locator('.nm-try button').click();
+  await card.locator('.nm-verdict').filter({ hasText: '故事' }).waitFor();
+  await preset('故事').click();
+  await card.locator('.nm-verdict').filter({ hasText: '睡前' }).waitFor();
+  assert.equal(await preset('故事').getAttribute('aria-pressed'), 'false');
+  await preset('故事').click();
+  await card.locator('.nm-verdict').filter({ hasText: '故事' }).waitFor();
+  await preset('故事').click();
+  await card.locator('.nm-add input').fill('故事，树叶');
+  await card.locator('.nm-add button').click();
+  await preset('树叶').waitFor();
+  await preset('睡前').click();
+  await preset('故事').click();
+  await card.locator('.nm-head button').first().click();
+  await card.locator('.nm-verdict').filter({ hasText: '故事' }).waitFor();
+  assert.deepEqual(writes.map((w) => w.off), [['故事'], [], ['故事'], [], ['睡前'], ['睡前', '故事'], []]);
+  assert.deepEqual(state.custom, ['小熊', '树叶']);
+
+  // 旧服拒收不认识的字段，仍可编辑自定义词。
+  delete state.off;
+  await page.reload();
+  await preset('故事').waitFor();
+  assert.ok(await preset('故事').isDisabled());
+  await preset('树叶').click();
+  await preset('树叶').waitFor({ state: 'detached' });
+  assert.deepEqual(writes.at(-1), { words: ['小熊'] });
+});

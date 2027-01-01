@@ -951,21 +951,24 @@
 .nm-add, .nm-try { display: flex; gap: 8px; align-items: center; }
 .nm-add .btn, .nm-try .btn { white-space: nowrap; flex-shrink: 0; }
 .nm-suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
-.nm-label { font-size: 12px; color: var(--mute); white-space: nowrap; }
-.nm-list-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
-.nm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mute); margin-bottom: 8px; }
+.nm-label { font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.nm-list-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--st-hair); }
+.nm-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink2); margin-bottom: 8px; }
 .nm-chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 7px; }
-.nm-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow-wrap: anywhere; padding: 4px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--ink) 6%, transparent); border: 1px solid var(--hairline); color: var(--ink); }
+.nm-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow-wrap: anywhere; padding: 4px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--ink) 6%, transparent); border: 1px solid var(--st-hair); color: var(--ink); }
 .nm-chip-add { cursor: pointer; font-size: 12px; padding: 3px 9px; white-space: nowrap; background: transparent; transition: background .15s ease, border-color .15s ease; }
-.nm-chip-add:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent); }
+.nm-chip-add:hover:not(:disabled) { background: color-mix(in srgb, var(--stone) 10%, transparent); border-color: color-mix(in srgb, var(--stone) 35%, transparent); color: var(--stone); }
 .nm-chip-add.is-added { opacity: .55; cursor: default; }
-.nm-del { border: none; background: transparent; color: var(--mute); font-size: 15px; line-height: 1; padding: 0 2px; cursor: pointer; }
-.nm-del:hover { color: var(--bad); }
+.nm-chips li { display: flex; max-width: 100%; }
+.nm-chips .nm-chip { cursor: pointer; line-height: 1.45; }
+.nm-chips .nm-chip:disabled { cursor: default; }
+.nm-chip.is-off { color: var(--ink3); background: transparent; border: 1px dashed var(--line); }
+.nm-del { flex: none; color: inherit; font-size: 15px; line-height: 1; padding: 0 2px; }
+.nm-chip:hover:not(:disabled) .nm-del { color: var(--bad); }
+.nm-chip.is-off:hover:not(:disabled) .nm-del { color: var(--stone); }
 .nm-empty { margin: 4px 0 0; }
 .nm-ok { margin-top: 8px; color: var(--ok); }
-.nm-try { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline); }
-.nm-verdict { margin: 8px 0 0; font-size: 13px; color: var(--mute); }
+.nm-try { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--st-hair); }
+.nm-verdict { margin: 8px 0 0; font-size: 13px; color: var(--ink2); }
 .nm-verdict.is-pass { color: var(--ok); }
-.nm-builtin { margin-top: 10px; }
-.nm-builtin-words { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--mute); }
 @media (max-width: 600px) { .nm-add, .nm-try { flex-direction: column; align-items: stretch; } }

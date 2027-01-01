@@ -124,13 +124,12 @@ function Openers({ guide, song }: { guide: Guide; song: Song }) {
 }
 
 interface Cut { key: string; say: string; who: string; after: 'same' | 'next' | 'stop' | 'out'; then: string }
-const cuts: Cut[] = [
+const commonCuts: Cut[] = [
   { key: 'chat', say: '今天天气怎么样', who: '小爱回答', after: 'same', then: '从断开的地方接着放' },
   { key: 'fav', say: '收藏这首歌', who: '报一声结果', after: 'same', then: '压住小爱的回答，报完结果歌接着放' },
   { key: 'ver', say: '换个版本', who: '找另一位歌手', after: 'next', then: '同一首歌，换人唱。也可以说“放某某的”' },
   { key: 'song', say: '再点一首', who: '去找新歌', after: 'next', then: '换成新的这首' },
   { key: 'stop', say: '停止', who: '小爱停下', after: 'stop', then: '安静下来，连播也结束。只想停一会儿就说“暂停”，用“继续播放”回来' },
-  { key: 'news', say: '播放新闻', who: '让给小爱', after: 'out', then: '音箱归小爱' },
 ];
 
 const heart = 'M10 16.6S1.4 11.6 1.4 5.9C1.4 3.3 3.4 1.4 5.8 1.4c1.8 0 3.3 1 4.2 2.6.9-1.6 2.4-2.6 4.2-2.6 2.4 0 4.4 1.9 4.4 4.5 0 5.7-8.6 10.7-8.6 10.7z';
@@ -142,7 +141,8 @@ const loud = (i: number, seed: number) => {
 const BARS = 112, CUT = 40, BACK = 60;
 
 /** What happens to a song when someone speaks over it: the sound itself, left to right. */
-function Over({ songs }: { songs: Song[] }) {
+function Over({ songs, word }: { songs: Song[]; word?: string }) {
+  const cuts: Cut[] = word ? [...commonCuts, { key: 'pass', say: `播放${word}`, who: '让给小爱', after: 'out', then: '音箱归小爱' }] : commonCuts;
   const [k, setK] = useState('chat');
   const c = cuts.find((x) => x.key === k)!;
   const a = songs[0] ?? plain, b = songs[1] ?? { title: '稻香', artist: '周杰伦' };
@@ -250,14 +250,15 @@ function Remote({ guide }: { guide: Guide }) {
 /** What stays with the speaker's own assistant. */
 function Kept({ guide }: { guide: Guide }) {
   const { canSettings } = useSession();
+  const known = new Set(shelves.flatMap((y) => y.words));
   const list = shelves.map((x, i) => {
-    const known = new Set(shelves.flatMap((y) => y.words));
     return { ...x, words: [...x.words.filter((w) => guide.not_music.includes(w)), ...(i === 0 ? guide.not_music.filter((w) => !known.has(w)) : [])] };
   }).filter((x) => x.words.length);
   const [at, setAt] = useState<Record<string, number>>({});
   return (
     <section className="kept">
       <h2><SourceIcon name="xiaomi" />这些还是小爱来</h2>
+      {!list.length && !guide.custom_not_music?.length && <p className="hint">当前没有生效的放行词。</p>}
       <ul>{list.map((x) => {
         const n = (at[x.key] ?? 0) % x.words.length;
         return (
@@ -359,7 +360,7 @@ export function Say({ navigate }: { navigate: (p: Place) => void }) {
       </section>
 
       <section className="log say-more">
-        {guide && <><Talk guide={guide} /><Over songs={songs ?? []} /><Openers guide={guide} song={songs?.[0] ?? plain} /></>}
+        {guide && <><Talk guide={guide} /><Over songs={songs ?? []} word={guide.not_music[0]} /><Openers guide={guide} song={songs?.[0] ?? plain} /></>}
         <Where />
         <Taps navigate={navigate} />
         {guide && <><Remote guide={guide} /><Kept guide={guide} /></>}
