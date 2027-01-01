@@ -368,7 +368,8 @@ internal fun TvFoldersScreen(
     // 每次进入独立持有状态。即使立即返回同一目录，旧任务的 finally 也不会结束新任务的预览。
     val target = state.activeId
     val page = state.pages[target] ?: FolderPage()
-    val scope = key(nas, target, reload, page) { rememberCoroutineScope() }
+    // 翻页或查找只重读可见内容，正在取的播放队列属于目录。离开目录或重试才取消。
+    val scope = key(nas, target, reload) { rememberCoroutineScope() }
     var detail by remember(nas, target, reload, page) { mutableStateOf<TvFolderDetail?>(null) }
     var loading by remember(nas, target, reload, page) { mutableStateOf(true) }
     var error by remember(nas, target, reload, page) { mutableStateOf("") }
@@ -383,10 +384,10 @@ internal fun TvFoldersScreen(
     val crumbListState = rememberLazyListState()
     val listState = key(nas, target, reload, page) { rememberLazyListState() }
 
-    var playbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var playbackJob by remember(nas, target, reload) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // 放不了和读不出目录分开说：放不了的「重试」要按原样再放一次，不是重读目录。
-    var playError by remember(nas, target, reload, page) { mutableStateOf("") }
-    var lastPlay by remember(nas, target, reload, page) { mutableStateOf<(() -> Unit)?>(null) }
+    var playError by remember(nas, target, reload) { mutableStateOf("") }
+    var lastPlay by remember(nas, target, reload) { mutableStateOf<(() -> Unit)?>(null) }
     // 遥控器焦点：换目录时旧卡片随旧目录一起离开，读完新目录要主动落到一个按钮上。
     // 记住每个目录里上次点进去的子文件夹，返回时回到那张卡片。
     val heroFocus = remember { FocusRequester() }
@@ -435,8 +436,6 @@ internal fun TvFoldersScreen(
     }
 
     LaunchedEffect(nas, target, reload, page) {
-        playbackJob?.cancel()
-        playError = ""
         try {
             detail = nas.folderDetail(target, page = page, onPreview = { first ->
                 launch {
@@ -749,7 +748,7 @@ internal fun TvFoldersScreen(
                                     state.clearMedia(folder.id)
                                     state.pages[target] = page.copy(offset = it)
                                 }
-                                if (d.videos.isNotEmpty() || filtering) {
+                                if (d.videos.isNotEmpty() || filtering || folder.directTracks > MAX_QUEUE) {
                                     val search = Modifier.focusProperties { down = downTarget }
                                     TvButton("查找本层", search.focusRequester(filterFocus), glyph = TvGlyph.Search) { finding = true }
                                     if (filtering) TvButton("清除筛选", search, glyph = TvGlyph.Close) { filter(folder.id, "") }
