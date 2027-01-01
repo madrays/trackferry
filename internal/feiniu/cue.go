@@ -148,9 +148,12 @@ func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSo
 	if err != nil {
 		return CueResult{}, err
 	}
-	// A complete, per-GUID playlist is stronger evidence than the catalogue's
-	// estimate. A known whole album, however, is never a valid single cut.
-	if !src.DTS && src.AlbumMS > 0 && (result.Duration+short).Milliseconds() >= src.AlbumMS-min(250, src.AlbumMS/100) {
+	// A 14/16-bit DTS packing assumption alone can shift a bitrate
+	// estimate by 14.3%. Allow half-second catalogue rounding, but never
+	// let that floor validate a tiny fragment. A missing declaration leaves
+	// only the per-GUID start, playlist, segment and frame checks.
+	tolerance := min(declared/3, max(500*time.Millisecond, declared/100*15))
+	if declared > 0 && (result.Duration+short-declared).Abs() > tolerance {
 		return CueResult{}, ErrCueLength
 	}
 	result.MissingTail = short

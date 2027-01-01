@@ -639,12 +639,9 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	}
 	var changes store.FeiniuCueChanges
 	if uncertain {
-		// A duplicate page can hide a single cut or the entire file, even twice.
-		// Do not change the selected GUID or the eligibility of the remaining cuts.
-		cueRows = slices.DeleteFunc(cueRows, func(r Row) bool {
-			return r.Track.Cue == nil || scope != "" && !r.Track.Cue.Source.DTS
-		})
-		// A partial listing cannot retire old reservations.
+		// An incomplete listing cannot establish file identity or retire
+		// reservations. Leave all protected GUIDs untouched until stable.
+		cueRows = nil
 		hearts = nil
 	} else if scope != "" {
 		changes, err = l.resolveCueFiles(ctx, srv, cueRows, files, known, seen, fresh, hearts)
@@ -770,7 +767,7 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 		if _, ok := seen[p]; ok {
 			continue
 		}
-		if uncertain && scope != "" && (t.Cue != nil && !t.Cue.Source.DTS || files[t.FilePath].SongPath == p) {
+		if uncertain && scope != "" && (t.Cue != nil || files[t.FilePath].SongPath == p) {
 			continue
 		}
 		if uncertain && !previous[t.ID] {

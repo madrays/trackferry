@@ -117,23 +117,21 @@ func STRMFormat(name, target string) string {
 	return "strm"
 }
 
-// STRMInnerExt 从 "歌曲.flac.strm" 或目标链接/路径末尾推断内层音频扩展名（带点号，小写）。
+// STRMInnerExt trusts a known target suffix. Only an opaque HTTP link (or
+// a remote listing without a target) needs the pointer filename as a hint.
 func STRMInnerExt(name, target string) string {
-	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
-	if strings.EqualFold(path.Ext(base), ".strm") {
-		inner := strings.TrimSuffix(base, path.Ext(base))
-		if ext := strings.ToLower(path.Ext(inner)); knownFormat(ext) != "" {
+	if target != "" {
+		u, err := url.Parse(target)
+		if err != nil || !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+			return strings.ToLower(filepath.Ext(target))
+		}
+		if ext := strings.ToLower(path.Ext(u.Path)); knownFormat(ext) != "" {
 			return ext
 		}
 	}
-	if target != "" {
-		p := target
-		if u, err := url.Parse(target); err == nil && u.Path != "" {
-			p = u.Path
-		}
-		if ext := strings.ToLower(path.Ext(p)); knownFormat(ext) != "" {
-			return ext
-		}
+	inner := strings.TrimSuffix(name, path.Ext(name))
+	if ext := strings.ToLower(path.Ext(inner)); strings.EqualFold(path.Ext(name), ".strm") && knownFormat(ext) != "" {
+		return ext
 	}
 	return ""
 }

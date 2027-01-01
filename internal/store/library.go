@@ -648,9 +648,7 @@ func (t TrackRow) CueFingerprint() string {
 	if t.Cue == nil {
 		return ""
 	}
-	src := t.Cue.Source
-	src.AlbumMS = 0 // group evidence was not part of the old reservation
-	raw, _ := json.Marshal([]any{t.GUID, src, t.FilePath, t.AddedMS})
+	raw, _ := json.Marshal([]any{t.GUID, t.Cue.Source, t.FilePath, t.AddedMS})
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
@@ -682,51 +680,6 @@ func (s *Store) CueRejectionsForScope(ctx context.Context, scope string) (map[st
 		out[key] = r
 	}
 	return out, rows.Err()
-}
-
-type CueChecks struct {
-	Verified       []TrackRow
-	Drop           []int64
-	Reject, Forget map[string]CueRejection
-}
-
-// Commit the song and its rejection together, even if the worker is stopped
-// mid-batch. A complete listing also forgets source versions that disappeared.
-func (s *Store) SaveCueChecks(ctx context.Context, scanID int64, c CueChecks) error {
-	if len(c.Verified)+len(c.Drop)+len(c.Reject)+len(c.Forget) == 0 {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	ids, err := reservedCueIDs(ctx, tx, c.Verified, c.Forget)
-	if err != nil {
-		return err
-	}
-	if err := saveTracks(ctx, tx, scanID, c.Verified, nil, ids); err != nil {
-		return err
-	}
-	if len(c.Drop) > 0 {
-		if err := dropTracks(ctx, tx, c.Drop); err != nil {
-			return err
-		}
-	}
-	for key, r := range c.Reject {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)
-			ON CONFLICT(fingerprint) DO UPDATE SET reason=excluded.reason, retry_after_ms=excluded.retry_after_ms,
-			scope=excluded.scope, track_id=excluded.track_id WHERE cue_rejections.scope IN ('', excluded.scope)`,
-			key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID); err != nil {
-			return err
-		}
-	}
-	for key, r := range c.Forget {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM cue_rejections WHERE fingerprint=? AND scope=?", key, r.Scope); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 // Restore only IDs reserved for this exact source by pre-upgrade scans.

@@ -2,7 +2,10 @@ package library
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -59,9 +62,30 @@ func measureCuts(t *testing.T, l *Library, want int) {
 	}
 }
 
+// Populate a pre-upgrade database without retaining its writer in production.
+func legacyCueLibrary(t *testing.T, old map[string]store.CueRejection) *Library {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "old.db")
+	st, err := store.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for key, r := range old {
+		if _, err = db.Exec("INSERT INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)", key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return New(t.TempDir(), st, slog.Default())
+}
+
 func TestCueUpgradeAndRetry(t *testing.T) {
 	ctx := t.Context()
-	l, dir := newLib(t, nil)
 	songs := makeSongs(40)
 	c := &retryCueCache{scope: "one"}
 	old := map[string]store.CueRejection{"other": {Scope: "two", Reason: "unrelated"}}
@@ -74,9 +98,7 @@ func TestCueUpgradeAndRetry(t *testing.T) {
 		s.Duration = 3960
 		old[listedCueKey(*s, c.scope)] = store.CueRejection{Scope: c.scope, Reason: "old", RetryAfterMS: time.Now().Add(time.Hour).UnixMilli(), TrackID: int64(i + 200)}
 	}
-	if err := l.st.SaveCueChecks(ctx, 0, store.CueChecks{Reject: old}); err != nil {
-		t.Fatal(err)
-	}
+	l := legacyCueLibrary(t, old)
 	f := &fakeRemote{linked: true, songs: songs, total: len(songs)}
 	l.Servers, l.CueCache = []Server{Feiniu{f}}, c
 	legacy, _ := remoteRow(songs[1])
@@ -104,7 +126,7 @@ func TestCueUpgradeAndRetry(t *testing.T) {
 		t.Fatal(err, kept)
 	}
 	refs.check(t, nas, 0, legacy.Path)
-	again := New(dir, l.st, l.log)
+	again := New(l.Dir(), l.st, l.log)
 	again.Servers, again.CueCache = l.Servers, c
 	if err := again.Load(ctx); err != nil {
 		t.Fatal(err)

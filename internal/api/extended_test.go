@@ -237,7 +237,7 @@ func TestFirstRequestForEachFeiniuCut(t *testing.T) {
 	s, _, _ := setupClientTestServer(t)
 	var songs []feiniu.Song
 	for i, name := range []string{"first", "middle", "last"} {
-		sg := feiniu.Song{GUID: name, Title: name, Cue: true, TrackNo: i + 1, Duration: 4000}
+		sg := feiniu.Song{GUID: name, Title: name, Cue: true, TrackNo: i + 1, Duration: 2000}
 		sg.Audio.Path = "all.ape"
 		sg.Audio.Size = 100000000
 		sg.Audio.SampleRate = 48000
@@ -247,7 +247,7 @@ func TestFirstRequestForEachFeiniuCut(t *testing.T) {
 		songs = append(songs, sg)
 	}
 	var calls atomic.Int32
-	var wrong atomic.Bool
+	var wrong, partial atomic.Bool
 	nas := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply := func(data any) { json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data}) }
 		p := strings.TrimPrefix(r.URL.Path, "/music/api/v1")
@@ -274,13 +274,22 @@ func TestFirstRequestForEachFeiniuCut(t *testing.T) {
 				base := "/cuts/" + sg.GUID + "/"
 				switch p {
 				case base + "index.m3u8":
-					fmt.Fprint(w, "#EXTM3U\n#EXTINF:1.92,\npart.m4s\n#EXT-X-ENDLIST\n")
+					seconds := 1.92
+					if partial.Load() {
+						seconds = .192
+					}
+					fmt.Fprintf(w, "#EXTM3U\n#EXTINF:%.3f,\npart.m4s\n#EXT-X-ENDLIST\n", seconds)
 					return
 				case base + "part.m4s":
 					frame := make([]byte, 960)
 					copy(frame, []byte{0xff, 0xfb, 0xe4, 0x64, byte(i + 1)})
 					b := binary.BigEndian.AppendUint32(nil, 76808)
-					w.Write(append(append(b, "mdat"...), bytes.Repeat(frame, 80)...))
+					if partial.Load() {
+						frame = bytes.Repeat(frame, 8)
+						w.Write(append(append(binary.BigEndian.AppendUint32(nil, uint32(8+len(frame))), "mdat"...), frame...))
+					} else {
+						w.Write(append(append(b, "mdat"...), bytes.Repeat(frame, 80)...))
+					}
 					return
 				}
 			}
@@ -321,6 +330,13 @@ func TestFirstRequestForEachFeiniuCut(t *testing.T) {
 				t.Fatal(w.Code, w.Header())
 			}
 			wrong.Store(false)
+			partial.Store(true)
+			w = clientCall(h, "GET", path, token, "", nil, "")
+			pending, present := s.Library.Track(row.ID)
+			if w.Code != 502 || !present || s.Stream.PushError(pending) != stream.ErrPending || !strings.Contains(w.Body.String(), feiniu.ErrCueLength.Error()) {
+				t.Fatal(w.Code, w.Body, pending)
+			}
+			partial.Store(false)
 		}
 		w := clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=4-7"}, "")
 		next, _ := s.Library.Track(row.ID)
@@ -328,7 +344,7 @@ func TestFirstRequestForEachFeiniuCut(t *testing.T) {
 			t.Fatal(i, w.Code, w.Header(), next)
 		}
 	}
-	if calls.Load() != 4 {
+	if calls.Load() != 5 {
 		t.Fatal(calls.Load())
 	}
 }

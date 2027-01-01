@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -70,7 +71,11 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusBadGateway)
-		io.WriteString(w, `{"error":"no_audio","message":"暂时取不到这首单曲，请稍后再试"}`)
+		reason := "暂时取不到这首单曲，请稍后再试"
+		if errors.Is(err, media.ErrCueLength) {
+			reason = media.ErrCueLength.Error()
+		}
+		json.NewEncoder(w).Encode(map[string]string{"error": "no_audio", "message": reason})
 		return
 	}
 	defer f.Close()

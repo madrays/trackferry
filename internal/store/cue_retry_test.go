@@ -9,6 +9,14 @@ import (
 	"trackferry/internal/media"
 )
 
+func insertOldRejections(t *testing.T, st *Store, rejected map[string]CueRejection) {
+	t.Helper()
+	for key, r := range rejected {
+		_, err := st.db.Exec("INSERT OR REPLACE INTO cue_rejections(fingerprint,reason,retry_after_ms,scope,track_id) VALUES(?,?,?,?,?)", key, r.Reason, r.RetryAfterMS, r.Scope, r.TrackID)
+		must(t, err)
+	}
+}
+
 func TestCueRetryUpgradePreservesRejectionsAndReport(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "old.db")
@@ -44,7 +52,7 @@ func TestCueRetryUpgradePreservesRejectionsAndReport(t *testing.T) {
 		t.Fatal(rows)
 	}
 	after := CueRejection{Reason: reason, RetryAfterMS: time.Now().Add(time.Hour).UnixMilli(), Scope: "one", TrackID: 17}
-	must(t, st.SaveCueChecks(ctx, id, CueChecks{Reject: map[string]CueRejection{"first": after}}))
+	insertOldRejections(t, st, map[string]CueRejection{"first": after})
 	// The previous version can still read and write the two original columns.
 	var text string
 	must(t, st.rd.QueryRow("SELECT reason FROM cue_rejections WHERE fingerprint='first'").Scan(&text))
@@ -92,7 +100,8 @@ func TestCueRetryRestoresOnlyItsOwnFreeID(t *testing.T) {
 			if mode == "another reservation" {
 				rejected["other"] = CueRejection{Reason: r.Reason, Scope: "two", TrackID: old}
 			}
-			must(t, st.SaveCueChecks(ctx, 2, CueChecks{Drop: []int64{old}, Reject: rejected}))
+			must(t, st.DropTracks(ctx, []int64{old}))
+			insertOldRejections(t, st, rejected)
 			track.Cue.CacheID, track.Cue.Version = "new", "new"
 			switch mode {
 			case "changed file":
@@ -100,9 +109,7 @@ func TestCueRetryRestoresOnlyItsOwnFreeID(t *testing.T) {
 			case "changed account":
 				track.Cue.Source.Scope = "two"
 			}
-			must(t, st.SaveCueChecks(ctx, 3, CueChecks{
-				Verified: []TrackRow{track}, Forget: map[string]CueRejection{key: r},
-			}))
+			must(t, st.SaveFeiniuCues(ctx, 3, "one", FeiniuCueChanges{Retire: map[string]CueRejection{key: r}}, []TrackRow{track}, nil))
 			got, err := st.ServerTracks(ctx, "fn:")
 			must(t, err)
 			a := got[track.Path]
@@ -128,14 +135,10 @@ func TestCueRetryPublicationRollsBackTogether(t *testing.T) {
 	rows, version, err := st.TrackSnapshot(ctx)
 	must(t, err)
 	old := map[string]CueRejection{"retry": {Reason: "原拒绝"}}
-	must(t, st.SaveCueChecks(ctx, 1, CueChecks{Reject: old}))
+	insertOldRejections(t, st, old)
 	_, err = st.db.Exec(`CREATE TRIGGER fail_forget BEFORE DELETE ON cue_rejections BEGIN SELECT RAISE(ABORT,'stop'); END`)
 	must(t, err)
-	err = st.SaveCueChecks(ctx, 2, CueChecks{
-		Verified: []TrackRow{{Path: "fn:new", GUID: "new"}},
-		Drop:     []int64{rows[0].ID},
-		Forget:   old,
-	})
+	err = st.SaveFeiniuCues(ctx, 2, "one", FeiniuCueChanges{Retire: old}, []TrackRow{{Path: "fn:new", GUID: "new"}}, []int64{rows[0].ID})
 	if err == nil {
 		t.Fatal("expected the rejection write to fail")
 	}

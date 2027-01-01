@@ -383,9 +383,9 @@ func TestStandaloneDTSVerifiedMP3(t *testing.T) {
 	}
 }
 
-func TestCueUsesMeasuredDurationAndRejectsWholeAlbum(t *testing.T) {
+func TestCueUsesMeasuredDurationWithinTolerance(t *testing.T) {
 	for _, dts := range []bool{false, true} {
-		for _, ms := range []int64{0, 1500, 2171, 230000} {
+		for _, ms := range []int64{0, 1500, 2171} {
 			f := &converter{rate: 48000, pieces: []int{80}}
 			c, src := testCueCache(t, f, ms)
 			src.DTS = dts
@@ -395,10 +395,17 @@ func TestCueUsesMeasuredDurationAndRejectsWholeAlbum(t *testing.T) {
 			}
 		}
 	}
-	f := &converter{rate: 48000, pieces: []int{80, 80}}
-	c, src := testCueCache(t, f, 1920)
-	src.AlbumMS = 3840
-	if _, _, _, err := c.Verify(t.Context(), "song", src); !errors.Is(err, ErrCueLength) {
-		t.Fatal(err)
+
+}
+
+func TestGrossCueDurationMismatch(t *testing.T) {
+	for _, dts := range []bool{false, true} {
+		for _, ms := range []int64{230000, 720, 4000, 960} {
+			c, src := testCueCache(t, &converter{rate: 48000, pieces: []int{80}}, ms)
+			src.DTS = dts
+			if cue, _, _, err := c.Verify(t.Context(), "cut", src); !errors.Is(err, ErrCueLength) || cue != nil {
+				t.Errorf("DTS=%v listed=%d actual=1920: %v", dts, ms, err)
+			}
+		}
 	}
 }

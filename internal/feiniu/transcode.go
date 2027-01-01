@@ -62,7 +62,7 @@ type CueResult struct {
 }
 
 var (
-	ErrCueLength = errors.New("飞牛返回了整轨，无法播放这首单曲")
+	ErrCueLength = media.ErrCueLength
 	ErrCueStart  = errors.New("飞牛无法从这首歌的起点转码")
 )
 
