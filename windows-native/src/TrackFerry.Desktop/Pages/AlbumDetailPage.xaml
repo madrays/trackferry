@@ -29,7 +29,7 @@
                     <Ellipse Width="11" Height="11" Fill="#16191D" />
                 </Grid>
                 <Border Width="168" Height="168" HorizontalAlignment="Left" CornerRadius="16" Background="{ThemeResource TfFillBrush}">
-                    <Image x:Name="AlbumCoverImage" Stretch="UniformToFill" />
+                    <controls:CoverImageView x:Name="AlbumCoverImage" />
                 </Border>
             </Grid>
 
@@ -49,23 +49,25 @@
                 <TextBlock x:Name="AlbumDescText" FontSize="13" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" MaxLines="2" />
                 <controls:ListAboutView x:Name="AboutView" />
 
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                    <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayAlbumClick">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:MorphIcon Kind="Play" Size="11" />
-                            <TextBlock x:Name="PlayAlbumText" Text="播放整张专辑" FontSize="13" FontWeight="SemiBold" />
-                        </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushAlbumBtn" Click="OnPushAlbumClick">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <controls:MorphIcon Kind="Speaker" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
-                            <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
-                        </StackPanel>
-                    </Button>
-                    <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnDownloadAlbumClick" Padding="15,8">
-                        <TextBlock Text="离线缓存" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
-                    </Button>
-                </StackPanel>
+                <ScrollViewer Style="{StaticResource TfActionScroll}">
+                    <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                        <Button Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayAlbumClick">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <controls:MorphIcon Kind="Play" Size="11" />
+                                <TextBlock x:Name="PlayAlbumText" Text="播放整张专辑" FontSize="13" FontWeight="SemiBold" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="PushAlbumBtn" Click="OnPushAlbumClick">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <controls:MorphIcon Kind="Speaker" Size="12" Foreground="{ThemeResource TfStoneHiBrush}" />
+                                <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnDownloadAlbumClick">
+                            <TextBlock Text="离线缓存" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
             </StackPanel>
         </Grid>
 

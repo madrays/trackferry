@@ -37,7 +37,7 @@ internal sealed class StageSpectrum
     /// <summary>每踩中一次加一，效果据此生成涟漪。</summary>
     public int BeatSerial { get; private set; }
     /// <summary>封面累计转过的角度。</summary>
-    public double SpinDegrees { get; private set; }
+    public double SpinDegrees { get; set; }
     /// <summary>唱臂：0 抬起离盘，1 落在盘上。</summary>
     public float Arm { get; private set; }
     /// <summary>转到满速时每秒多少度；由当前显示方式决定。</summary>

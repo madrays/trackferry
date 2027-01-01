@@ -185,8 +185,7 @@ public sealed partial class PlaylistSheetControl : UserControl
             var btn = new Button
             {
                 Content = target.Name,
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(11, 4, 11, 4),
+                Padding = new Thickness(11, 3, 11, 3),
                 FontSize = 12,
                 Background = new SolidColorBrush(active ? p.Stone : p.Bg),
                 Foreground = new SolidColorBrush(active ? p.Bg : p.Ink2),

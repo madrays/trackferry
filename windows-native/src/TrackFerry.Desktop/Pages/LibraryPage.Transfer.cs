@@ -117,7 +117,7 @@ public sealed partial class LibraryPage
         });
 
         var fileBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var pickFileBtn = new Button { Content = "选择本地文件", CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 6, 14, 6) };
+        var pickFileBtn = new Button { Content = "选择本地文件", Padding = new Thickness(14, 3, 14, 3) };
         var pickedFileLabel = new TextBlock
         {
             Text = "或直接粘贴歌单内容到下方",
@@ -152,8 +152,7 @@ public sealed partial class LibraryPage
         var analyzeBtn = new Button
         {
             Content = "解析并匹配曲库",
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(16, 7, 16, 7),
+            Padding = new Thickness(16, 3, 16, 3),
             Background = new SolidColorBrush(palette.Stone),
             Foreground = new SolidColorBrush(palette.Bg)
         };
@@ -170,7 +169,7 @@ public sealed partial class LibraryPage
 
         // Step 2：预检结果
         var step2Panel = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
-        var backBtn = new Button { Content = "← 重新选择内容", CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        var backBtn = new Button { Content = "← 重新选择内容", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"], FontSize = 12 };
         var summaryStrip = new Grid { ColumnSpacing = 8 };
         for (var i = 0; i < 4; i++) summaryStrip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -215,8 +214,7 @@ public sealed partial class LibraryPage
         var commitBtn = new Button
         {
             Content = "确认导入",
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(18, 7, 18, 7),
+            Padding = new Thickness(18, 3, 18, 3),
             Background = new SolidColorBrush(palette.Stone),
             Foreground = new SolidColorBrush(palette.Bg)
         };

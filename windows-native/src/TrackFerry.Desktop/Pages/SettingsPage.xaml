@@ -71,8 +71,8 @@
                             </Grid.ColumnDefinitions>
                             <ToggleSwitch x:Name="FeiniuEnableSwitch" Header="启用飞牛音乐" OnContent="开" OffContent="关" Toggled="OnFeiniuEnableToggled" />
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
-                                <Button Content="局域网发现" Click="OnDiscoverFeiniuClick" CornerRadius="10" Padding="12,6" />
-                                <Button x:Name="FeiniuUnlinkBtn" Content="断开连接" Click="OnUnlinkFeiniuClick" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
+                                <Button Content="局域网发现" Click="OnDiscoverFeiniuClick" Padding="12,3" />
+                                <Button x:Name="FeiniuUnlinkBtn" Content="断开连接" Click="OnUnlinkFeiniuClick" Padding="12,3" Visibility="Collapsed" />
                             </StackPanel>
                         </Grid>
                         <Grid ColumnSpacing="10">
@@ -105,7 +105,7 @@
                             </ComboBox>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="连接并保存" Click="OnSaveFeiniuClick" />
-                                <Button Content="立即扫描" Click="OnTriggerLibrarySyncClick" CornerRadius="10" Padding="14,7" />
+                                <Button Content="立即扫描" Click="OnTriggerLibrarySyncClick" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
@@ -139,7 +139,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ToggleSwitch x:Name="NavidromeEnableSwitch" Header="启用 Navidrome" Tag="navidrome" OnContent="开" OffContent="关" Toggled="OnMediaServerEnableToggled" />
-                            <Button x:Name="NavidromeUnlinkBtn" Grid.Column="2" Content="断开连接" Tag="navidrome" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
+                            <Button x:Name="NavidromeUnlinkBtn" Grid.Column="2" Content="断开连接" Tag="navidrome" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" Padding="12,3" Visibility="Collapsed" />
                         </Grid>
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -190,7 +190,7 @@
                                 <ComboBoxItem Content="账号密码" Tag="password" />
                                 <ComboBoxItem Content="API 密钥" Tag="key" />
                             </ComboBox>
-                            <Button x:Name="JellyfinUnlinkBtn" Grid.Column="3" Content="断开连接" Tag="jellyfin" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
+                            <Button x:Name="JellyfinUnlinkBtn" Grid.Column="3" Content="断开连接" Tag="jellyfin" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" Padding="12,3" Visibility="Collapsed" />
                         </Grid>
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -242,7 +242,7 @@
                                 <ComboBoxItem Content="账号密码" Tag="password" />
                                 <ComboBoxItem Content="API 密钥" Tag="key" />
                             </ComboBox>
-                            <Button x:Name="EmbyUnlinkBtn" Grid.Column="3" Content="断开连接" Tag="emby" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
+                            <Button x:Name="EmbyUnlinkBtn" Grid.Column="3" Content="断开连接" Tag="emby" Click="OnUnlinkMediaLibClick" VerticalAlignment="Bottom" Padding="12,3" Visibility="Collapsed" />
                         </Grid>
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
@@ -305,7 +305,7 @@
                             </ComboBox>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="立即扫描" Click="OnTriggerLibrarySyncClick" />
-                                <Button x:Name="ForgetFolderBtn" Content="清空文件夹记录" Click="OnForgetFolderClick" Visibility="Collapsed" CornerRadius="10" Padding="12,7" />
+                                <Button x:Name="ForgetFolderBtn" Content="清空文件夹记录" Click="OnForgetFolderClick" Visibility="Collapsed" Padding="12,3" />
                             </StackPanel>
                         </Grid>
                     </StackPanel>
@@ -337,7 +337,7 @@
                     <StackPanel Spacing="12" Padding="4,4">
                         <TextBlock x:Name="MvFolderAutoNoteText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <StackPanel x:Name="MvFolderRows" Spacing="8" />
-                        <Button x:Name="MvFolderAddBtn" Content="添加文件夹" Click="OnAddMvFolderClick" CornerRadius="10" Padding="12,7" HorizontalAlignment="Left" />
+                        <Button x:Name="MvFolderAddBtn" Content="添加文件夹" Click="OnAddMvFolderClick" Padding="12,3" HorizontalAlignment="Left" />
                         <TextBlock x:Name="MvFolderDeployNoteText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock x:Name="MvFolderNoteText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
                         <TextBlock x:Name="MvFolderErrorText" Text="" FontSize="12" Foreground="{ThemeResource TfBadBrush}" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
@@ -395,7 +395,7 @@
                             <ComboBoxItem Content="TrackFerry — 存在这台 NAS 上，曲库的歌、在线的歌都能放；榜单存成歌单也用它" Tag="local" />
                             <ComboBoxItem x:Name="FavServerItem" Content="曲库服务器 — 语音点歌单找服务器上的，只放得进服务器自己有的歌" Tag="server" />
                         </ComboBox>
-                        <Button x:Name="CopyListsFromServerBtn" Content="把曲库服务器上的复制一份过来" Click="OnCopyListsFromServerClick" CornerRadius="10" />
+                        <Button x:Name="CopyListsFromServerBtn" Content="把曲库服务器上的复制一份过来" Click="OnCopyListsFromServerClick" />
                     </StackPanel>
                 </Expander>
                 <Button x:Name="MoreLibraries" Visibility="Collapsed" Click="OnMoreLibrariesClick"
@@ -495,7 +495,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <ComboBox x:Name="AudioDeviceCombo" Header="本机输出设备（Windows 原生）" HorizontalAlignment="Stretch" DisplayMemberPath="FriendlyName" SelectionChanged="OnAudioOutputChanged" />
-                            <Button Grid.Column="1" Content="刷新" VerticalAlignment="Bottom" Click="OnRefreshDevicesClick" CornerRadius="10" />
+                            <Button Grid.Column="1" Content="刷新" VerticalAlignment="Bottom" Click="OnRefreshDevicesClick" />
                         </Grid>
                         <Grid ColumnSpacing="20">
                             <Grid.ColumnDefinitions>
@@ -566,7 +566,7 @@
                                 <TextBlock x:Name="PreloadUsage" TextWrapping="Wrap" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock Text="清理会停止本次预加载，保留正在播放的文件和永久下载。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <Button Grid.Column="1" Content="清理预缓存" Click="OnClearPreload" VerticalAlignment="Center" CornerRadius="10" />
+                            <Button Grid.Column="1" Content="清理预缓存" Click="OnClearPreload" VerticalAlignment="Center" />
                         </Grid>
                     </StackPanel>
                 </Expander>
@@ -587,7 +587,7 @@
                             </StackPanel>
                         </StackPanel>
                         <TextBlock x:Name="EqSummaryText" Grid.Column="1" Text="原声" VerticalAlignment="Center" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
-                        <Button Grid.Column="2" Content="调整" Click="OnOpenEqualizerClick" CornerRadius="10" Padding="14,6" />
+                        <Button Grid.Column="2" Content="调整" Click="OnOpenEqualizerClick" Padding="14,3" />
                     </Grid>
                 </Border>
 
@@ -611,8 +611,8 @@
                     </Expander.Header>
                     <StackPanel Spacing="12" Padding="4,4">
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Content="开启 / 关闭" Click="OnToggleDesktopLyricsClick" CornerRadius="10" />
-                            <Button Content="锁定 / 解锁穿透" Click="OnToggleDesktopLyricsLockClick" CornerRadius="10" />
+                            <Button Content="开启 / 关闭" Click="OnToggleDesktopLyricsClick" />
+                            <Button Content="锁定 / 解锁穿透" Click="OnToggleDesktopLyricsLockClick" />
                         </StackPanel>
                         <Slider x:Name="DesktopLyricsFontSlider" Header="字号" Minimum="18" Maximum="46" Value="28" Foreground="{ThemeResource TfStoneBrush}" ValueChanged="OnDesktopLyricsFontChanged" />
                     </StackPanel>
@@ -647,12 +647,14 @@
                         <ContentPresenter x:Name="LoginDiagnosis" />
                         <TextBlock x:Name="XiaomiMetaText" Text="尚未关联小米账号" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" />
                         <TextBlock Text="解除后会删除 NAS 上的小米登录凭据，不再读取口令。音箱设置会保留，下次关联后恢复。" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Spacing="10">
-                            <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="扫码登录" Click="OnXiaomiQrLoginClick" />
-                            <Button Content="账号密码登录" Click="OnXiaomiPasswordLoginClick" CornerRadius="10" Padding="12,6" />
-                            <Button Content="刷新音箱" Click="OnRefreshServerClick" CornerRadius="10" />
-                            <Button x:Name="XiaomiUnlinkBtn" Content="解除关联" Click="OnUnlinkXiaomiClick" CornerRadius="10" Visibility="Collapsed" />
-                        </StackPanel>
+                        <ScrollViewer Style="{StaticResource TfActionScroll}">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="扫码登录" Click="OnXiaomiQrLoginClick" />
+                                <Button Content="账号密码登录" Click="OnXiaomiPasswordLoginClick" Padding="12,3" />
+                                <Button Content="刷新音箱" Click="OnRefreshServerClick" />
+                                <Button x:Name="XiaomiUnlinkBtn" Content="解除关联" Click="OnUnlinkXiaomiClick" Visibility="Collapsed" />
+                            </StackPanel>
+                        </ScrollViewer>
                     </StackPanel>
                 </Expander>
 
@@ -683,7 +685,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="PublicBaseUrlBox" PlaceholderText="http://192.168.1.10:18561" />
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="保存并试一下" Click="OnSavePublicUrlClick" />
-                            <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" CornerRadius="10" Padding="12,6" />
+                            <Button Grid.Column="2" Content="恢复安装地址" Click="OnClearPublicUrlClick" Padding="12,3" />
                         </Grid>
                         <ContentPresenter x:Name="AddressDiagnosis" />
                         <TextBlock x:Name="PublicUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -698,7 +700,7 @@
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="AwayBaseUrlBox" PlaceholderText="https://music.example.com" />
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Grid.Column="1" Content="检测并保存" Click="OnSaveAwayUrlClick" />
-                            <Button x:Name="DeleteAwayUrlBtn" Grid.Column="2" Content="删除在外地址" Click="OnDeleteAwayUrlClick" CornerRadius="10" Padding="12,6" Visibility="Collapsed" />
+                            <Button x:Name="DeleteAwayUrlBtn" Grid.Column="2" Content="删除在外地址" Click="OnDeleteAwayUrlClick" Padding="12,3" Visibility="Collapsed" />
                         </Grid>
                         <TextBlock x:Name="AwayUrlCheckText" Text="" FontSize="12" Foreground="{ThemeResource TfInkBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         <TextBlock x:Name="AwayStateText" Text="" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -835,7 +837,7 @@
                                     <TextBox x:Name="SleepFromBox" Grid.Column="1" Text="00:00" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="到" VerticalAlignment="Center" Foreground="{ThemeResource TfInk2Brush}" />
                                     <TextBox x:Name="SleepToBox" Grid.Column="3" Text="07:00" VerticalAlignment="Center" />
-                                    <Button Grid.Column="4" Content="保存时段" Click="OnSaveListeningSettingsClick" CornerRadius="10" VerticalAlignment="Center" />
+                                    <Button Grid.Column="4" Content="保存时段" Click="OnSaveListeningSettingsClick" VerticalAlignment="Center" />
                                 </Grid>
                                 <TextBlock x:Name="NasClockText" Text="" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
                             </StackPanel>
@@ -959,7 +961,7 @@
                         <StackPanel Spacing="6">
                             <Grid>
                                 <TextBlock x:Name="NonMusicCustomHeaderText" Text="已添加（0）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                <Button x:Name="NonMusicClearBtn" HorizontalAlignment="Right" Content="清空自定义" Click="OnNonMusicClearClick" FontSize="11.5" Padding="10,3" CornerRadius="8" Visibility="Collapsed" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="NonMusicClearBtn" HorizontalAlignment="Right" Content="清空自定义" Click="OnNonMusicClearClick" FontSize="11.5" Visibility="Collapsed" />
                             </Grid>
                             <StackPanel x:Name="NonMusicCustomRows" Spacing="6" />
                         </StackPanel>
@@ -974,7 +976,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="NonMusicTestBox" PlaceholderText="例如：播放米小圈上学记" KeyDown="OnNonMusicTestKeyDown" />
-                                <Button Grid.Column="1" Content="测试" Click="OnNonMusicTestClick" CornerRadius="10" Padding="14,6" />
+                                <Button Grid.Column="1" Content="测试" Click="OnNonMusicTestClick" Padding="14,3" />
                             </Grid>
                             <TextBlock x:Name="NonMusicTestResultText" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
@@ -1017,9 +1019,9 @@
                         <StackPanel Spacing="6">
                             <TextBlock x:Name="NeteaseAccountText" Text="网易云：未登录" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Content="网易云扫码登录" Click="OnNeteaseQrLoginClick" CornerRadius="10" />
-                                <Button Content="Cookie 登录" Click="OnNeteaseCookieLoginClick" CornerRadius="10" />
-                                <Button x:Name="NeteaseLogoutBtn" Content="退出网易云" Click="OnNeteaseLogoutClick" CornerRadius="10" Visibility="Collapsed" />
+                                <Button Content="网易云扫码登录" Click="OnNeteaseQrLoginClick" />
+                                <Button Content="Cookie 登录" Click="OnNeteaseCookieLoginClick" />
+                                <Button x:Name="NeteaseLogoutBtn" Content="退出网易云" Click="OnNeteaseLogoutClick" Visibility="Collapsed" />
                             </StackPanel>
                             <Grid x:Name="NeteasePreferRow" ColumnSpacing="16" Visibility="Collapsed">
                                 <Grid.ColumnDefinitions>
@@ -1081,14 +1083,16 @@
                     </Expander.Header>
                     <StackPanel Spacing="12" Padding="4,4">
                         <StackPanel x:Name="SubsonicListStack" Spacing="8" />
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="快捷端口：" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
-                            <Button Content="Navidrome :4533" Tag="Navidrome|4533" Click="OnSubsonicQuickKindClick" FontSize="11" Padding="8,3" CornerRadius="6" />
-                            <Button Content="Gonic :4747" Tag="Gonic|4747" Click="OnSubsonicQuickKindClick" FontSize="11" Padding="8,3" CornerRadius="6" />
-                            <Button Content="Airsonic :4040" Tag="Airsonic|4040" Click="OnSubsonicQuickKindClick" FontSize="11" Padding="8,3" CornerRadius="6" />
-                            <Button Content="Funkwhale :5000" Tag="Funkwhale|5000" Click="OnSubsonicQuickKindClick" FontSize="11" Padding="8,3" CornerRadius="6" />
-                            <Button Content="LMS :5082" Tag="LMS|5082" Click="OnSubsonicQuickKindClick" FontSize="11" Padding="8,3" CornerRadius="6" />
-                        </StackPanel>
+                        <ScrollViewer Style="{StaticResource TfActionScroll}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="快捷端口：" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="Navidrome :4533" Tag="Navidrome|4533" Click="OnSubsonicQuickKindClick" FontSize="11" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="Gonic :4747" Tag="Gonic|4747" Click="OnSubsonicQuickKindClick" FontSize="11" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="Airsonic :4040" Tag="Airsonic|4040" Click="OnSubsonicQuickKindClick" FontSize="11" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="Funkwhale :5000" Tag="Funkwhale|5000" Click="OnSubsonicQuickKindClick" FontSize="11" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="LMS :5082" Tag="LMS|5082" Click="OnSubsonicQuickKindClick" FontSize="11" />
+                            </StackPanel>
+                        </ScrollViewer>
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="120" />
@@ -1102,9 +1106,9 @@
                             <TextBox x:Name="SubsonicUserBox" Grid.Column="2" Header="用户名" PlaceholderText="admin" />
                             <PasswordBox x:Name="SubsonicPassBox" Grid.Column="3" Header="密码" PlaceholderText="编辑留空保持原密码" />
                             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
-                                <Button Content="探测测试" Click="OnTrySubsonicClick" CornerRadius="10" Padding="10,7" />
+                                <Button Content="探测测试" Click="OnTrySubsonicClick" Padding="10,3" />
                                 <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="SubsonicSubmitBtn" Content="连接并添加" Click="OnAddSubsonicClick" />
-                                <Button x:Name="SubsonicCancelEditBtn" Content="取消" Click="OnCancelEditSubsonicClick" Visibility="Collapsed" CornerRadius="10" Padding="10,7" />
+                                <Button x:Name="SubsonicCancelEditBtn" Content="取消" Click="OnCancelEditSubsonicClick" Visibility="Collapsed" Padding="10,3" />
                             </StackPanel>
                         </Grid>
                         <TextBlock x:Name="SubsonicProbeResultText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -1185,8 +1189,8 @@
 
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button x:Name="SaveAcquireBtn" IsEnabled="False" Style="{StaticResource TfPrimaryButtonStyle}" Content="保存转存设置" Click="OnSaveAcquireSettingsClick" />
-                            <Button Content="通知曲库服务器扫描" Click="OnNotifyAcquireScanClick" CornerRadius="10" />
-                            <Button Content="刷新转存队列" Click="OnRefreshAcquireTasksClick" CornerRadius="10" />
+                            <Button Content="通知曲库服务器扫描" Click="OnNotifyAcquireScanClick" />
+                            <Button Content="刷新转存队列" Click="OnRefreshAcquireTasksClick" />
                         </StackPanel>
 
                         <Border CornerRadius="10" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="12">
@@ -1198,8 +1202,8 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="AcquireQueueTitleText" Text="转存任务队列（0 条）" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button Content="全部重试" Click="OnRetryAllAcquireTasksClick" CornerRadius="8" Padding="10,3" FontSize="11.5" />
-                                        <Button Content="清空记录" Click="OnClearAcquireTasksClick" CornerRadius="8" Padding="10,3" FontSize="11.5" />
+                                        <Button Style="{StaticResource TfCompactButtonStyle}" Content="全部重试" Click="OnRetryAllAcquireTasksClick" FontSize="11.5" />
+                                        <Button Style="{StaticResource TfCompactButtonStyle}" Content="清空记录" Click="OnClearAcquireTasksClick" FontSize="11.5" />
                                     </StackPanel>
                                 </Grid>
                                 <StackPanel x:Name="AcquireTasksStack" Spacing="6" />
@@ -1323,7 +1327,7 @@
                                     <TextBlock x:Name="StorageSongsBySourceText" Text="" FontSize="11" Foreground="{ThemeResource TfInk2Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                     <TextBlock x:Name="StorageSongsPruneText" Text="" FontSize="11" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" Visibility="Collapsed" />
                                 </StackPanel>
-                                <Button x:Name="ClearStorageSongsBtn" Grid.Column="1" Content="清空" Tag="songs" Click="OnClearStoragePartClick" CornerRadius="8" VerticalAlignment="Center" />
+                                <Button x:Name="ClearStorageSongsBtn" Grid.Column="1" Content="清空" Tag="songs" Click="OnClearStoragePartClick" VerticalAlignment="Center" />
                             </Grid>
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -1331,7 +1335,7 @@
                                     <TextBlock x:Name="StorageMp3Title" Text="转码的文件" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="无损歌转成的 MP3 / AAC，下次直接用；清掉只是要重新转" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                                 </StackPanel>
-                                <Button x:Name="ClearStorageMp3Btn" Grid.Column="1" Content="清空" Tag="mp3" Click="OnClearStoragePartClick" CornerRadius="8" VerticalAlignment="Center" />
+                                <Button x:Name="ClearStorageMp3Btn" Grid.Column="1" Content="清空" Tag="mp3" Click="OnClearStoragePartClick" VerticalAlignment="Center" />
                             </Grid>
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -1339,7 +1343,7 @@
                                     <TextBlock x:Name="StorageCoversTitle" Text="线上封面" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="线上的歌、补全来的专辑封面图片，原图存一份，页面和音箱都从这里取" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                                 </StackPanel>
-                                <Button x:Name="ClearStorageCoversBtn" Grid.Column="1" Content="清空" Tag="covers" Click="OnClearStoragePartClick" CornerRadius="8" VerticalAlignment="Center" />
+                                <Button x:Name="ClearStorageCoversBtn" Grid.Column="1" Content="清空" Tag="covers" Click="OnClearStoragePartClick" VerticalAlignment="Center" />
                             </Grid>
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -1347,7 +1351,7 @@
                                     <TextBlock x:Name="StorageThumbsTitle" Text="曲库小封面" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                                     <TextBlock Text="曲库页列表用的缩小图，从歌曲文件里的封面做出来；清掉后翻到时再做" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                                 </StackPanel>
-                                <Button x:Name="ClearStorageThumbsBtn" Grid.Column="1" Content="清空" Tag="thumbs" Click="OnClearStoragePartClick" CornerRadius="8" VerticalAlignment="Center" />
+                                <Button x:Name="ClearStorageThumbsBtn" Grid.Column="1" Content="清空" Tag="thumbs" Click="OnClearStoragePartClick" VerticalAlignment="Center" />
                             </Grid>
                             <StackPanel Spacing="1">
                                 <TextBlock x:Name="StorageDbTitle" Text="数据库" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -1386,7 +1390,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="DeviceNameBox" Header="名字（最多 20 个字）" PlaceholderText="比如：客厅 Windows" MaxLength="20" />
-                            <Button Grid.Column="1" Content="保存" Click="OnSaveDeviceNameClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" />
+                            <Button Grid.Column="1" Content="保存" Click="OnSaveDeviceNameClick" VerticalAlignment="Bottom" />
                         </Grid>
                     </StackPanel>
                 </Expander>
@@ -1655,8 +1659,8 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" x:Name="HookSubmitBtn" Content="保存并添加推送" Click="OnAddWebhookClick" />
-                            <Button x:Name="HookCancelEditBtn" Content="取消编辑" Click="OnCancelEditWebhookClick" Visibility="Collapsed" CornerRadius="10" Padding="12,6" />
-                            <Button Content="编辑与预览模板" Click="OnPreviewHookTemplateClick" CornerRadius="10" Padding="12,6" />
+                            <Button x:Name="HookCancelEditBtn" Content="取消编辑" Click="OnCancelEditWebhookClick" Visibility="Collapsed" Padding="12,3" />
+                            <Button Content="编辑与预览模板" Click="OnPreviewHookTemplateClick" Padding="12,3" />
                         </StackPanel>
                         <Expander x:Name="HookHistoryExpander" Header="最近 20 条推送发送历史" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" CornerRadius="10" Background="{ThemeResource TfBgBrush}" Visibility="Collapsed">
                             <StackPanel x:Name="HookHistoryStack" Spacing="4" Padding="4" />
@@ -1679,8 +1683,8 @@
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Content="查看" Click="OnOpenLocalDiagClick" CornerRadius="10" />
-                            <Button Content="导出文件" Click="OnExportLocalDiagClick" CornerRadius="10" />
+                            <Button Content="查看" Click="OnOpenLocalDiagClick" />
+                            <Button Content="导出文件" Click="OnExportLocalDiagClick" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -1721,7 +1725,7 @@
                                 <ComboBoxItem Content="全部模块" Tag="" />
                             </ComboBox>
                             <TextBox x:Name="LogQueryBox" Grid.Column="2" PlaceholderText="按关键字筛选服务端日志…" />
-                            <Button Grid.Column="3" Content="查询" Click="OnRefreshLogsClick" CornerRadius="10" />
+                            <Button Grid.Column="3" Content="查询" Click="OnRefreshLogsClick" />
                         </Grid>
                         <Border CornerRadius="10" Background="{ThemeResource TfBgBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" Padding="10" MaxHeight="360">
                             <ScrollViewer x:Name="RuntimeLogsScroll" VerticalScrollBarVisibility="Auto">
@@ -1730,12 +1734,14 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </Border>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Content="刷新日志" Click="OnRefreshLogsClick" CornerRadius="10" />
-                            <Button x:Name="LogStreamToggleBtn" Content="实时跟随" Click="OnToggleLogStreamClick" CornerRadius="10" />
-                            <Button Content="复制全部" Click="OnCopyLogsClick" CornerRadius="10" />
-                            <Button Content="导出诊断包 (.json)" Click="OnDownloadDiagClick" CornerRadius="10" />
-                        </StackPanel>
+                        <ScrollViewer Style="{StaticResource TfActionScroll}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="刷新日志" Click="OnRefreshLogsClick" />
+                                <Button x:Name="LogStreamToggleBtn" Content="实时跟随" Click="OnToggleLogStreamClick" />
+                                <Button Content="复制全部" Click="OnCopyLogsClick" />
+                                <Button Content="导出诊断包 (.json)" Click="OnDownloadDiagClick" />
+                            </StackPanel>
+                        </ScrollViewer>
                     </StackPanel>
                 </Expander>
 
@@ -1768,7 +1774,7 @@
                         <CheckBox x:Name="ExportCredentialsCheck" Content="同时包含账号与服务器凭据（换机迁移用，文件含敏感令牌请妥善保管）" IsChecked="False" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="导出配置备份" Click="OnExportBackupClick" />
-                            <Button Content="从 JSON 导入恢复" Click="OnImportBackupClick" CornerRadius="10" Padding="14,6" />
+                            <Button Content="从 JSON 导入恢复" Click="OnImportBackupClick" Padding="14,3" />
                         </StackPanel>
                     </StackPanel>
                 </Expander>
@@ -1802,7 +1808,7 @@
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="10">
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="保存" Click="OnChangePasswordClick" />
-                            <Button Content="退出登录" Click="OnLogoutServerClick" CornerRadius="10" />
+                            <Button Content="退出登录" Click="OnLogoutServerClick" />
                         </StackPanel>
                     </StackPanel>
                 </Expander>
@@ -1823,7 +1829,7 @@
                             <TextBlock x:Name="VersionSummaryText" Text="小爱点歌，曲库优先" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Content="同路人" Click="OnOpenPartnersClick" CornerRadius="10" />
+                            <Button Content="同路人" Click="OnOpenPartnersClick" />
                         </StackPanel>
                     </Grid>
 
@@ -1925,8 +1931,8 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="UpdateProxyBox" Header="连不上 GitHub 时可以设置代理，只用于检查和下载更新" PlaceholderText="http://192.168.1.2:7890" />
-                        <Button Grid.Column="1" Content="不用代理" Click="OnClearUpdateProxyClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="12,7" />
-                        <Button Grid.Column="2" Content="保存并测试" Click="OnSaveUpdateProxyClick" VerticalAlignment="Bottom" CornerRadius="10" Padding="14,7" />
+                        <Button Grid.Column="1" Content="不用代理" Click="OnClearUpdateProxyClick" VerticalAlignment="Bottom" Padding="12,3" />
+                        <Button Grid.Column="2" Content="保存并测试" Click="OnSaveUpdateProxyClick" VerticalAlignment="Bottom" />
                     </Grid>
 
                     <Grid ColumnSpacing="12">

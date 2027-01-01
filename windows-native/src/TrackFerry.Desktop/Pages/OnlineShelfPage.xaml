@@ -22,7 +22,7 @@
             </Grid.ColumnDefinitions>
 
             <Border x:Name="CoverFrame" Width="168" Height="168" CornerRadius="16" Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfLineBrush}" BorderThickness="1" VerticalAlignment="Top">
-                <Image x:Name="CoverImage" Stretch="UniformToFill" />
+                <controls:CoverImageView x:Name="CoverImage" />
             </Border>
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="8">
@@ -65,10 +65,10 @@
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OnlyLibraryBtn" Click="OnOnlyLibraryClick" Padding="15,8" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfActionIconStyle}" x:Name="OnlyLibraryBtn" Padding="15,3" Click="OnOnlyLibraryClick" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
                         <TextBlock x:Name="OnlyLibraryLabel" Text="只看曲库有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
-                    <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ExportMissingBtn" Click="OnExportMissingClick" Padding="15,8" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
+                    <Button Style="{StaticResource TfActionIconStyle}" x:Name="ExportMissingBtn" Padding="15,3" Click="OnExportMissingClick" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
                         <TextBlock Text="导出曲库没有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
                 </StackPanel>
@@ -97,7 +97,7 @@
             <TextBlock x:Name="HotSongsTitle" Text="热门歌曲" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" Visibility="Collapsed" />
             <InfoBar x:Name="DeadBar" Severity="Informational" IsClosable="False" IsOpen="False"
                      Message="多是会员歌，或者平台下架了，别家也找不到。半天后会再试；点那一首可以去搜别的版本，补进曲库也能放。" />
-            <TextBox x:Name="FilterBox" PlaceholderText="在这里面找" CornerRadius="12" MaxWidth="360" HorizontalAlignment="Left" Width="360" Visibility="Collapsed" TextChanged="OnFilterChanged" />
+            <TextBox x:Name="FilterBox" PlaceholderText="在这里面找" MaxWidth="360" HorizontalAlignment="Left" Width="360" Visibility="Collapsed" TextChanged="OnFilterChanged" />
         </StackPanel>
 
         <pages:TrackTableView x:Name="EntriesTable" Grid.Row="2" />

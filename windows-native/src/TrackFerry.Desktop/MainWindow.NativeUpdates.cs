@@ -22,6 +22,8 @@ public sealed partial class MainWindow
         var signedIn = _services.LiveApiClient is not null && LoginGateHost.Visibility != Visibility.Visible;
         var required = signedIn && _services.RouteManager.MinClientProtocol > 1;
         NativeUpdateGate.Visibility = required ? Visibility.Visible : Visibility.Collapsed;
+        if (required) ArtworkLayer.Visibility = Visibility.Collapsed;
+        else QueueArtworkLayout();
         if (required)
         {
             var p = _services.ThemeManager.CurrentPalette;

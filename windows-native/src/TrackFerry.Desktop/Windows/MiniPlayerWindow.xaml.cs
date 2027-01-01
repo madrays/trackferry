@@ -108,7 +108,9 @@ public sealed partial class MiniPlayerWindow : Window
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
         var appWindow = AppWindow.GetFromWindowId(windowId);
 
-        appWindow.Resize(new SizeInt32(396, 114));
+        var scale = SystemIntegration.Win32Interop.GetDpiForWindow(hwnd) / 96.0;
+        var work = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        appWindow.Resize(new SizeInt32((int)Math.Round(396 * scale), Math.Min(work.Height, (int)Math.Round(114 * scale))));
         BrandAssets.ApplyWindowIcon(appWindow, hwnd);
         if (appWindow.Presenter is OverlappedPresenter presenter)
         {

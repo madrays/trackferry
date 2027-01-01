@@ -527,8 +527,7 @@ public sealed partial class SettingsPage : Page
             Background = new SolidColorBrush(Colors.Transparent),
             Foreground = new SolidColorBrush(palette.Ink),
             BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 11, 12, 11),
-            CornerRadius = new CornerRadius(10)
+            Padding = new Thickness(6, 11, 12, 11)
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, $"{title}，{count}");
         return button;
@@ -1363,11 +1362,11 @@ public sealed partial class SettingsPage : Page
             head.Children.Add(title);
 
             var actBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            var editBtn = new Button { Content = "编辑", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var editBtn = new Button { Content = "编辑", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             editBtn.Click += (_, _) => BeginEditSubsonic(cur);
-            var badgeBtn = new Button { Content = string.IsNullOrWhiteSpace(cur.BadgeDataUrl) ? "自选角标" : "换/清角标", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var badgeBtn = new Button { Content = string.IsNullOrWhiteSpace(cur.BadgeDataUrl) ? "自选角标" : "换/清角标", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             badgeBtn.Click += async (_, _) => await PickOrClearSubsonicBadgeAsync(cur);
-            var delBtn = new Button { Content = "移除", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var delBtn = new Button { Content = "移除", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             delBtn.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync("移除 Subsonic 服务器", $"确定移除「{cur.Name}」吗？")) return;
@@ -1619,9 +1618,9 @@ public sealed partial class SettingsPage : Page
                 NotifyFeedback(res.Message);
                 await RefreshServerAdminAsync();
             };
-            var editBtn = new Button { Content = "编辑", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var editBtn = new Button { Content = "编辑", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             editBtn.Click += (_, _) => BeginEditWebhook(item);
-            var testBtn = new Button { Content = "测试", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var testBtn = new Button { Content = "测试", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             testBtn.Click += async (_, _) =>
             {
                 var res = await _services.ApiClient.TestWebhookAsync(item.Id);
@@ -1633,7 +1632,7 @@ public sealed partial class SettingsPage : Page
             btns.Children.Add(testBtn);
             if (string.Equals(item.Provider, "generic", StringComparison.OrdinalIgnoreCase))
             {
-                var secBtn = new Button { Content = "换密钥", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+                var secBtn = new Button { Content = "换密钥", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
                 secBtn.Click += async (_, _) =>
                 {
                     if (!await ConfirmAsync("轮换通用 Webhook 签名密钥", "更换后旧签名密钥立即失效，接收端需更新 HMAC 密钥，确定继续？")) return;
@@ -1644,7 +1643,7 @@ public sealed partial class SettingsPage : Page
                 };
                 btns.Children.Add(secBtn);
             }
-            var delBtn = new Button { Content = "删除", CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 4, 9, 4) };
+            var delBtn = new Button { Content = "删除", Style = (Style)Application.Current.Resources["TfCompactButtonStyle"] };
             delBtn.Click += async (_, _) =>
             {
                 if (!await ConfirmAsync("删除推送目标", $"确定删除推送目标「{item.Name}」吗？")) return;

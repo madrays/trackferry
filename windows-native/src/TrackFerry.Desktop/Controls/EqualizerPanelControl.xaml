@@ -42,9 +42,9 @@
                                 VerticalAlignment="Center"
                                 ToolTipService.ToolTip="均衡器总开关"
                                 Toggled="OnEnableToggled" />
-                            <Button x:Name="CompareButton" Content="原声对比" Click="OnCompareClick" Padding="12,5" FontSize="12"
+                            <Button x:Name="CompareButton" Content="原声对比" Click="OnCompareClick" Padding="12,3" FontSize="12"
                                     ToolTipService.ToolTip="临时听未调音的原声，再点一次回到调音效果" />
-                            <Button Content="重置" Click="OnResetClick" Padding="12,5" FontSize="12"
+                            <Button Content="重置" Click="OnResetClick" Padding="12,3" FontSize="12"
                                     ToolTipService.ToolTip="回到原声：频段归零，前级、低音、声场、平衡复位" />
                             <Button Click="OnCloseClick" Width="32" Height="32" Padding="0" ToolTipService.ToolTip="关闭 (Esc)">
                                 <controls:MorphIcon Kind="Close" Size="12" />
@@ -78,7 +78,7 @@
                             HorizontalContentAlignment="Stretch"
                             Background="Transparent"
                             BorderThickness="0"
-                            Padding="0,6"
+                            Padding="0,3"
                             Click="OnAdvancedToggleClick">
                             <Grid>
                                 <TextBlock Text="专业音频调校（前级 · 防削波 · 声场 · 平衡）" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />

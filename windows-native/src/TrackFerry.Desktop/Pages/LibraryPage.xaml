@@ -15,45 +15,61 @@
         </Grid.RowDefinitions>
 
         <!-- 顶部标题、筛选框与全部播放 -->
-        <Grid ColumnSpacing="12">
-            <StackPanel Orientation="Horizontal" Spacing="12">
-                <Grid x:Name="LibraryEmblem" Width="40" Height="40" VerticalAlignment="Center">
+        <Grid ColumnSpacing="12" SizeChanged="OnLibraryHeaderSizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="HeadingGroup">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="LibraryEmblem" Margin="0,0,12,0" Width="40" Height="40" VerticalAlignment="Center">
                     <Image x:Name="LibraryFish" Width="38" Height="38" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" />
                 </Grid>
-                <StackPanel Spacing="2" VerticalAlignment="Center">
-                <TextBlock x:Name="PageHeading" Text="全部曲库" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
-                <TextBlock x:Name="PageSubHeading" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="PageHeading" Text="全部曲库" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                    <TextBlock x:Name="PageSubHeading" TextWrapping="Wrap" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                 </StackPanel>
-            </StackPanel>
+            </Grid>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="10">
-                <TextBox
-                    x:Name="LocalFilterBox"
-                    Visibility="Collapsed"
-                    Width="220"
-                    Foreground="{ThemeResource TfInkBrush}"
-                    PlaceholderForeground="{ThemeResource TfInk2Brush}"
-                    PlaceholderText="筛选歌名、歌手或拼音首字母"
-                    TextChanged="OnFilterTextChanged" />
-                <Button x:Name="ImportPlaylistTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导入歌单" Click="OnImportPlaylistClick" Visibility="Collapsed" />
-                <Button x:Name="ExportFavoritesTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导出收藏" Click="OnExportFavoritesClick" Visibility="Collapsed" />
-                <Button x:Name="RandomAllButton" Style="{StaticResource TfSecondaryButtonStyle}" Content="随机播放" Click="OnRandomLibraryClick" Visibility="Collapsed" />
-                <Button x:Name="PlayAllButton" Style="{StaticResource TfPrimaryButtonStyle}" Content="播放全部" Click="OnPlayAllClick" />
-            </StackPanel>
+            <ScrollViewer x:Name="LibraryActions" Grid.Column="1" Style="{StaticResource TfActionScroll}" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBox
+                        x:Name="LocalFilterBox"
+                        Visibility="Collapsed"
+                        Width="220"
+                        Foreground="{ThemeResource TfInkBrush}"
+                        PlaceholderForeground="{ThemeResource TfInk2Brush}"
+                        PlaceholderText="筛选歌名、歌手或拼音首字母"
+                        TextChanged="OnFilterTextChanged" />
+                    <Button x:Name="ImportPlaylistTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导入歌单" Click="OnImportPlaylistClick" Visibility="Collapsed" />
+                    <Button x:Name="ExportFavoritesTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导出收藏" Click="OnExportFavoritesClick" Visibility="Collapsed" />
+                    <Button x:Name="RandomAllButton" Style="{StaticResource TfSecondaryButtonStyle}" Content="随机播放" Click="OnRandomLibraryClick" Visibility="Collapsed" />
+                    <Button x:Name="PlayAllButton" Style="{StaticResource TfPrimaryButtonStyle}" Content="播放全部" Click="OnPlayAllClick" />
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
         <!-- 分段选择（与网页端 .segmented 一致：浅底槽，选中项墨色实底） -->
         <Border x:Name="SubTabWell" Grid.Row="1" HorizontalAlignment="Left" CornerRadius="8" Padding="4">
-            <StackPanel x:Name="SubTabRow" Orientation="Horizontal" Spacing="2">
-                <Button x:Name="TabWallBtn" Content="曲库" Tag="wall" Click="OnSubTabClick" />
-                <Button x:Name="TabAllBtn" Content="全部歌曲" Tag="tracks" Click="OnSubTabClick" />
-                <Button x:Name="TabFoldersBtn" Content="文件夹" Tag="folders" Click="OnSubTabClick" Visibility="Collapsed" />
-                <Button x:Name="TabAlbumsBtn" Content="专辑" Tag="albums" Click="OnSubTabClick" />
-                <Button x:Name="TabArtistsBtn" Content="歌手" Tag="artists" Click="OnSubTabClick" />
-                <Button x:Name="TabPlaylistsBtn" Content="歌单" Tag="playlists" Click="OnSubTabClick" />
-                <Button x:Name="TabFavoritesBtn" Content="我的收藏" Tag="favorites" Click="OnSubTabClick" />
-                <Button x:Name="TabMissingBtn" Content="缺歌清单" Tag="missing" Click="OnSubTabClick" />
-            </StackPanel>
+            <ScrollViewer Style="{StaticResource TfActionScroll}">
+                <StackPanel x:Name="SubTabRow" Orientation="Horizontal" Spacing="2">
+                    <Button x:Name="TabWallBtn" Content="曲库" Tag="wall" Click="OnSubTabClick" />
+                    <Button x:Name="TabAllBtn" Content="全部歌曲" Tag="tracks" Click="OnSubTabClick" />
+                    <Button x:Name="TabFoldersBtn" Content="文件夹" Tag="folders" Click="OnSubTabClick" Visibility="Collapsed" />
+                    <Button x:Name="TabAlbumsBtn" Content="专辑" Tag="albums" Click="OnSubTabClick" />
+                    <Button x:Name="TabArtistsBtn" Content="歌手" Tag="artists" Click="OnSubTabClick" />
+                    <Button x:Name="TabPlaylistsBtn" Content="歌单" Tag="playlists" Click="OnSubTabClick" />
+                    <Button x:Name="TabFavoritesBtn" Content="我的收藏" Tag="favorites" Click="OnSubTabClick" />
+                    <Button x:Name="TabMissingBtn" Content="缺歌清单" Tag="missing" Click="OnSubTabClick" />
+                </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- 主内容切换：特色唱片墙首屏 / 曲目表格 / 专辑 / 歌手 / 歌单 / 缺歌清单 -->
@@ -161,7 +177,7 @@
                                 <TextBlock x:Name="AllSongsCountText" FontSize="13" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                <Border x:Name="AllSongsSortWell" CornerRadius="8" Padding="3">
+                                <Border x:Name="AllSongsSortWell" CornerRadius="{StaticResource TfControlRadius}" Padding="3">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
                                         <Button x:Name="AllSongsSortAddedBtn" Content="最近收录" Tag="added" Click="OnAllSongsSortClick" />
                                         <Button x:Name="AllSongsSortNameBtn" Content="歌名" Tag="name" Click="OnAllSongsSortClick" />
@@ -349,9 +365,9 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="FolderTreeSummaryText" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4">
-                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="展开" FontSize="11.5" Padding="8,3" Click="OnExpandAllFoldersClick" />
-                                <Button Style="{StaticResource TfSecondaryButtonStyle}" Content="收起" FontSize="11.5" Padding="8,3" Click="OnCollapseAllFoldersClick" />
-                                    <Button x:Name="FolderTreeCloseBtn" Visibility="Collapsed" Style="{StaticResource TfSecondaryButtonStyle}" Content="返回" FontSize="11.5" Padding="8,3" Click="OnToggleFolderSidebarClick" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="展开" FontSize="11.5" Click="OnExpandAllFoldersClick" />
+                                <Button Style="{StaticResource TfCompactButtonStyle}" Content="收起" FontSize="11.5" Click="OnCollapseAllFoldersClick" />
+                                    <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="FolderTreeCloseBtn" Visibility="Collapsed" Content="返回" FontSize="11.5" Click="OnToggleFolderSidebarClick" />
                             </StackPanel>
                         </Grid>
                         <TextBox
@@ -482,9 +498,9 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="FolderChildrenHeader" FontSize="16.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                 <StackPanel Grid.Column="1" x:Name="FolderChildSortPanel" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-                                    <Button x:Name="FolderChildSortNameBtn" Tag="name" Content="名称" FontSize="12" Padding="10,4" Click="OnFolderChildSortClick" />
-                                    <Button x:Name="FolderChildSortAddedBtn" Tag="added" Content="最新" FontSize="12" Padding="10,4" Click="OnFolderChildSortClick" />
-                                    <Button x:Name="FolderChildSortTracksBtn" Tag="tracks" Content="曲目数" FontSize="12" Padding="10,4" Click="OnFolderChildSortClick" />
+                                    <Button x:Name="FolderChildSortNameBtn" Tag="name" Content="名称" FontSize="12" Click="OnFolderChildSortClick" />
+                                    <Button x:Name="FolderChildSortAddedBtn" Tag="added" Content="最新" FontSize="12" Click="OnFolderChildSortClick" />
+                                    <Button x:Name="FolderChildSortTracksBtn" Tag="tracks" Content="曲目数" FontSize="12" Click="OnFolderChildSortClick" />
                                 </StackPanel>
                             </Grid>
                             <StackPanel x:Name="FolderChildrenStack" Spacing="16" SizeChanged="OnFolderChildrenSizeChanged" />
@@ -531,18 +547,26 @@
                         <StackPanel x:Name="FolderTracksSection" Spacing="10" Visibility="Collapsed">
                             <StackPanel Spacing="8">
                                 <TextBlock x:Name="FolderTracksHeader" FontSize="16.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                <StackPanel x:Name="FolderTrackTools" Orientation="Horizontal" Spacing="8">
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
                                     <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="FolderPickBtn" Content="多选" Click="OnFolderPickClick" />
-                                        <Button x:Name="FolderPickAllBtn" Content="全选" Visibility="Collapsed" Click="OnFolderPickAllClick" />
-                                        <Button x:Name="FolderAddBtn" Content="加入歌单" Visibility="Collapsed" Click="OnFolderAddClick" />
+                                        <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="FolderPickBtn" Content="多选" Click="OnFolderPickClick" />
+                                        <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="FolderPickAllBtn" Content="全选" Visibility="Collapsed" Click="OnFolderPickAllClick" />
+                                        <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="FolderAddBtn" Content="加入歌单" Visibility="Collapsed" Click="OnFolderAddClick" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="FolderTrackSortSourceBtn" Tag="source" Content="原序" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />
-                                        <Button x:Name="FolderTrackSortTitleBtn" Tag="title" Content="名称" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />
-                                        <Button x:Name="FolderTrackSortAddedBtn" Tag="added" Content="最新" FontSize="12" Padding="10,4" Click="OnFolderTrackSortClick" />
+                                    <StackPanel x:Name="FolderTrackSort" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="FolderTrackSortSourceBtn" Tag="source" Content="原序" FontSize="12" Click="OnFolderTrackSortClick" />
+                                        <Button x:Name="FolderTrackSortTitleBtn" Tag="title" Content="名称" FontSize="12" Click="OnFolderTrackSortClick" />
+                                        <Button x:Name="FolderTrackSortAddedBtn" Tag="added" Content="最新" FontSize="12" Click="OnFolderTrackSortClick" />
                                     </StackPanel>
-                                </StackPanel>
+                                </Grid>
                             </StackPanel>
                             <ListView x:Name="FolderTracksList" MaxHeight="540" SelectionMode="None" IsItemClickEnabled="True"
                                       ItemClick="OnFolderTrackClicked" ContainerContentChanging="OnFolderTrackChanging" RightTapped="OnFolderTrackRightTapped">

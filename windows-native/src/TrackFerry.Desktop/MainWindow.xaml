@@ -54,7 +54,6 @@
                         AutomationProperties.Name="搜索曲库和线上音乐"
                         Foreground="{ThemeResource TfInkBrush}"
                         PlaceholderForeground="{ThemeResource TfInk2Brush}"
-                        CornerRadius="8"
                         BorderThickness="0"
                         Background="{ThemeResource TfBgBrush}"
                         KeyDown="OnSearchBoxKeyDown" />
@@ -110,7 +109,6 @@
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch"
                         Padding="11,9"
-                        CornerRadius="9"
                         Background="{ThemeResource TfBgBrush}"
                         BorderThickness="0"
                         ToolTipService.ToolTip="管理音箱、怎么说、流转与完整服务端设置">
@@ -252,9 +250,7 @@
                                     Click="OnOpenImmersiveClick"
                                     Padding="0"
                                     ToolTipService.ToolTip="展开沉浸播放页">
-                                    <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}">
-                                        <Image x:Name="BarCoverImage" Stretch="UniformToFill" />
-                                    </Border>
+                                    <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}" />
                                 </Button>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -285,21 +281,21 @@
                                     </Grid>
                                 </StackPanel>
 
-                                <Button Grid.Column="2" Margin="4,0,0,0" Style="{StaticResource TfIconButtonStyle}" Click="OnToggleFavoriteClick" Padding="6" ToolTipService.ToolTip="收藏当前歌曲">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Grid.Column="2" Click="OnToggleFavoriteClick" ToolTipService.ToolTip="收藏当前歌曲">
                                     <controls:MorphIcon x:Name="BarFavIcon" Kind="Favorite" Active="False" Size="14" Foreground="{ThemeResource TfHeartBrush}" />
                                 </Button>
 
-                                <Button Grid.Column="3" Style="{StaticResource TfIconButtonStyle}" x:Name="BarAddToPlaylistBtn" Click="OnOpenAddToPlaylistClick" Padding="6" ToolTipService.ToolTip="加入歌单（在线曲目将自动先下载转存入库）">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Grid.Column="3" x:Name="BarAddToPlaylistBtn" Click="OnOpenAddToPlaylistClick" ToolTipService.ToolTip="加入歌单（在线曲目将自动先下载转存入库）">
                                     <controls:MorphIcon Kind="Add" Size="14" />
                                 </Button>
                             </Grid>
 
                             <!-- 中段：核心播控键 -->
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCyclePlayModeClick" Padding="6" ToolTipService.ToolTip="切换播放模式">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnCyclePlayModeClick" ToolTipService.ToolTip="切换播放模式">
                                     <controls:MorphIcon x:Name="PlayModeIcon" Kind="Sequential" Size="14" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="6" ToolTipService.ToolTip="上一首">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnPrevClick" ToolTipService.ToolTip="上一首">
                                     <controls:MorphIcon Kind="Previous" Size="15.5" Foreground="{ThemeResource TfInkBrush}" />
                                 </Button>
                                 <Button Style="{StaticResource TfPlayButtonStyle}"
@@ -310,24 +306,22 @@
                                     ToolTipService.ToolTip="播放 / 暂停 (Space)">
                                     <controls:PlayOrb x:Name="BarPlayPauseIcon" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="6" ToolTipService.ToolTip="下一首">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一首">
                                     <controls:MorphIcon Kind="Next" Size="15.5" Foreground="{ThemeResource TfInkBrush}" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarLyricsBtn" Click="OnToggleDesktopLyricsClick" RightTapped="OnDesktopLyricsRightTapped" Padding="6,4" ToolTipService.ToolTip="桌面歌词，右键查看更多选项">
+                                <Button Style="{StaticResource TfCompactIconStyle}" x:Name="BarLyricsBtn" Click="OnToggleDesktopLyricsClick" RightTapped="OnDesktopLyricsRightTapped" ToolTipService.ToolTip="桌面歌词，右键查看更多选项">
                                     <TextBlock x:Name="BarLyricsText" Text="词" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                                 </Button>
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenImmersiveCommentsClick" Padding="6,4" ToolTipService.ToolTip="查看当前歌曲热评">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnOpenImmersiveCommentsClick" ToolTipService.ToolTip="查看当前歌曲热评">
                                     <controls:MorphIcon Kind="Comments" Size="13.5" />
                                 </Button>
                             </StackPanel>
 
                             <!-- 右段：推送音箱 + EQ + 睡眠定时 + 音量 + 队列 -->
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                <Button
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                <Button Style="{StaticResource TfCompactButtonStyle}"
                                     x:Name="OutputTargetChip"
                                     Click="OnOpenOutputTargetMenuClick"
-                                    Padding="9,5"
-                                    CornerRadius="12"
                                     Background="{ThemeResource TfFillBrush}"
                                     BorderThickness="0"
                                     ToolTipService.ToolTip="一键切换或推送到本机 / 小爱音箱 / 电视">
@@ -337,18 +331,18 @@
                                     </StackPanel>
                                 </Button>
 
-                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarEqBtn" Click="OnOpenEqQuickMenuClick" Padding="6,5" ToolTipService.ToolTip="EQ 音效快选">
+                                <Button Style="{StaticResource TfCompactIconStyle}" x:Name="BarEqBtn" Click="OnOpenEqQuickMenuClick" ToolTipService.ToolTip="EQ 音效快选">
                                     <TextBlock Text="EQ" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                                 </Button>
 
-                                <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BarTimerBtn" Click="OnOpenSleepTimerMenuClick" Padding="6" AutomationProperties.Name="睡眠定时" ToolTipService.ToolTip="睡眠定时">
+                                <Button Style="{StaticResource TfCompactIconStyle}" x:Name="BarTimerBtn" Click="OnOpenSleepTimerMenuClick" AutomationProperties.Name="睡眠定时" ToolTipService.ToolTip="睡眠定时">
                                     <StackPanel Orientation="Horizontal" Spacing="3">
                                         <controls:MorphIcon Kind="Clock" Size="13" />
                                         <TextBlock x:Name="BarTimerLabel" Text="" FontSize="10.5" Foreground="{ThemeResource TfStoneBrush}" Visibility="Collapsed" />
                                     </StackPanel>
                                 </Button>
 
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnToggleMuteClick" Padding="5" ToolTipService.ToolTip="静音">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnToggleMuteClick" ToolTipService.ToolTip="静音">
                                     <controls:MorphIcon x:Name="VolumeIcon" Kind="Volume" Active="False" Size="13" />
                                 </Button>
                                 <Slider
@@ -364,7 +358,7 @@
                                     VerticalAlignment="Center">
                                 </Slider>
 
-                                <Button Style="{StaticResource TfIconButtonStyle}" Click="OnToggleQueueDrawerClick" Padding="6" ToolTipService.ToolTip="播放队列">
+                                <Button Style="{StaticResource TfCompactIconStyle}" Click="OnToggleQueueDrawerClick" ToolTipService.ToolTip="播放队列">
                                     <controls:MorphIcon Kind="Queue" Size="14" />
                                 </Button>
                             </StackPanel>
@@ -413,6 +407,8 @@
 
         <!-- 覆盖式全屏渡口沉浸播放页（按需懒加载，收起即释放） -->
         <Grid x:Name="ImmersiveOverlayHost" Visibility="Collapsed" />
+        <Canvas x:Name="ArtworkLayer" IsHitTestVisible="False" />
+        <Grid x:Name="StageOverlays" />
 
         <!-- 右侧 1:1 对齐 Web Queue.tsx 的高质感播放列表抽屉（置于沉浸页之上，主页与沉浸页通用） -->
         <Border Background="Transparent" Visibility="{Binding Visibility, ElementName=RightDrawerBorder}" Tapped="OnDismissDrawers" />
@@ -439,19 +435,19 @@
                         <TextBlock x:Name="QueueCountText" Text="本机 · 顺序播放 · 0 首" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="4" VerticalAlignment="Top">
-                        <Button Content="管理" Click="OnQueueActions" Padding="8,3" ToolTipService.ToolTip="搜索、移出、存歌单与播放存档" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDetachDrawerClick" Padding="6" ToolTipService.ToolTip="拆分为独立窗口">
+                        <Button Style="{StaticResource TfCompactButtonStyle}" Content="管理" Click="OnQueueActions" ToolTipService.ToolTip="搜索、移出、存歌单与播放存档" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Click="OnDetachDrawerClick" ToolTipService.ToolTip="拆分为独立窗口">
                             <controls:MorphIcon Kind="Detach" Size="13" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCloseDrawerClick" Padding="6" ToolTipService.ToolTip="关闭">
+                        <Button Style="{StaticResource TfCompactIconStyle}" Click="OnCloseDrawerClick" ToolTipService.ToolTip="关闭">
                             <controls:MorphIcon Kind="Close" Size="13" />
                         </Button>
                     </StackPanel>
                 </Grid>
 
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="QueueReorderBtn" Content="调整顺序" Click="OnToggleQueueReorderClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
-                    <Button Content="仅保留当前曲目" Click="OnClearUpcomingQueueClick" CornerRadius="10" Padding="11,4" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
+                    <Button Style="{StaticResource TfCompactButtonStyle}" x:Name="QueueReorderBtn" Content="调整顺序" Click="OnToggleQueueReorderClick" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
+                    <Button Style="{StaticResource TfCompactButtonStyle}" Content="仅保留当前曲目" Click="OnClearUpcomingQueueClick" FontSize="12" Background="{ThemeResource TfFillBrush}" BorderThickness="0" />
                 </StackPanel>
 
                 <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
@@ -459,7 +455,7 @@
                 </ScrollViewer>
 
                 <StackPanel Grid.Row="3" Spacing="6">
-                    <Button Click="OnStopPlaybackFromQueueClick" HorizontalAlignment="Stretch" CornerRadius="11" Padding="12,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0">
+                    <Button Click="OnStopPlaybackFromQueueClick" HorizontalAlignment="Stretch" Padding="12,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                             <controls:MorphIcon Kind="Stop" Size="11" Foreground="{ThemeResource TfInk2Brush}" />
                             <TextBlock Text="停止播放" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
@@ -508,8 +504,8 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Button Content="音箱与闹钟" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
-                    <Button Grid.Column="1" Content="实时点歌流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" CornerRadius="10" Padding="10,7" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
+                    <Button Content="音箱与闹钟" Click="OnGoSpeakersFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
+                    <Button Grid.Column="1" Content="实时点歌流转" Click="OnGoFlowFromDrawerClick" HorizontalAlignment="Stretch" Padding="10,3" Background="{ThemeResource TfFillBrush}" BorderThickness="0" FontSize="12" />
                 </Grid>
             </Grid>
         </Border>

@@ -35,6 +35,7 @@ public sealed partial class LibraryPage : Page
     {
         InitializeComponent();
         LibraryFish.Source = BrandAssets.FishMark();
+        Motion.FadeVisibility(FolderPickAllBtn, FolderAddBtn);
         FeaturedAlbumWall.AlbumClicked += (_, album) => Frame.Navigate(typeof(AlbumDetailPage), album);
         Loaded += (_, _) =>
         {
@@ -825,6 +826,15 @@ public sealed partial class LibraryPage : Page
         {
             await LoadModeAsync(tag);
         }
+    }
+
+    private void OnLibraryHeaderSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var narrow = e.NewSize.Width < 650;
+        Grid.SetColumnSpan(HeadingGroup, narrow ? 2 : 1);
+        Grid.SetRow(LibraryActions, narrow ? 1 : 0);
+        Grid.SetColumn(LibraryActions, narrow ? 0 : 1);
+        Grid.SetColumnSpan(LibraryActions, narrow ? 2 : 1);
     }
 
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e) => TrackTable.SetFilter(LocalFilterBox.Text);

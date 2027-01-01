@@ -7,7 +7,7 @@
     xmlns:models="using:TrackFerry.CoreBridge.Models"
     Background="{ThemeResource TfBgBrush}">
 
-    <Grid>
+    <Grid x:Name="StageRoot">
         <Image x:Name="Landscape" Stretch="UniformToFill" IsHitTestVisible="False" />
         <controls:WaterStageCanvas x:Name="StageWaterCanvas" IsHitTestVisible="False" />
 
@@ -30,10 +30,9 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Button Style="{StaticResource TfIconButtonStyle}"
+                <Button Style="{StaticResource TfActionIconStyle}"
                     Click="OnCollapseClick"
                     HorizontalAlignment="Left"
-                    Padding="10,7"
                     ToolTipService.ToolTip="收起播放页 (Esc)">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <controls:MorphIcon Kind="Down" Size="13" />
@@ -41,7 +40,7 @@
                     </StackPanel>
                 </Button>
 
-                <Border x:Name="ModeTabWell" Grid.Column="1" CornerRadius="8" Padding="3" VerticalAlignment="Center">
+                <Border x:Name="ModeTabWell" Grid.Column="1" CornerRadius="{StaticResource TfControlRadius}" Padding="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="2">
                         <Button x:Name="ModeSplitBtn" Content="封面" Click="OnModeSplitClick" MinWidth="64" ToolTipService.ToolTip="封面和歌词并排" />
                         <Button x:Name="ModePureLyricsBtn" Content="歌词" Click="OnModePureLyricsClick" MinWidth="64" ToolTipService.ToolTip="只看歌词，字更大" />
@@ -49,13 +48,13 @@
                     </StackPanel>
                 </Border>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6">
-                    <Button x:Name="StagePanelButton" Style="{StaticResource TfIconButtonStyle}" Click="OnOpenStagePanelClick" Padding="12,7" ToolTipService.ToolTip="舞台外观">
+                    <Button Style="{StaticResource TfActionIconStyle}" x:Name="StagePanelButton" Click="OnOpenStagePanelClick" ToolTipService.ToolTip="舞台外观">
                         <StackPanel Orientation="Horizontal" Spacing="7">
                             <controls:MorphIcon Kind="Settings" Size="14" Foreground="{ThemeResource TfStoneBrush}" />
                             <TextBlock Text="舞台" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="FullScreenButton" Style="{StaticResource TfIconButtonStyle}" Click="OnFullScreenClick" Padding="9,6" ToolTipService.ToolTip="全屏播放">
+                    <Button Style="{StaticResource TfActionIconStyle}" x:Name="FullScreenButton" Click="OnFullScreenClick" ToolTipService.ToolTip="全屏播放">
                         <controls:MorphIcon Kind="Expand" Size="15" />
                     </Button>
                 </StackPanel>
@@ -74,27 +73,11 @@
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <Viewbox Stretch="Uniform" MaxHeight="560" MaxWidth="560">
+                    <Viewbox x:Name="CoverViewport" Stretch="Uniform" MaxHeight="560" MaxWidth="560">
                     <Grid Width="380" Height="380">
                         <!-- 封面后面：封面取色的柔光与轻微律动 -->
                         <controls:StageVisualizer x:Name="CoverBackView" Width="380" Height="380" IsHitTestVisible="False" />
 
-                        <!-- 纯净高清浮水大封面（立体投影 + 镜面微边） -->
-                        <Border
-                            x:Name="AlbumArtBorder"
-                            Width="308"
-                            Height="308"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            CornerRadius="22"
-                            BorderBrush="{ThemeResource TfLineBrush}"
-                            BorderThickness="1"
-                            Background="{ThemeResource TfElevatedBrush}">
-                            <Image x:Name="AlbumArtImage" Stretch="UniformToFill" ImageOpened="OnAlbumArtOpened" />
-                        </Border>
-
-                        <!-- 封面前面：克制的柔光边缘 -->
-                        <controls:StageVisualizer x:Name="CoverFrontView" Width="380" Height="380" IsHitTestVisible="False" />
                     </Grid>
 
                     </Viewbox>
@@ -161,13 +144,13 @@
 
                     <!-- 歌词校准 -->
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
-                        <Button x:Name="LyricPickerBtn" Style="{StaticResource TfIconButtonStyle}" Content="词源" Click="OnOpenLyricsPickerClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="切换或重搜歌词来源" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="-0.1s" Click="OnLyricOffsetMinusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词延后 0.1 秒，按住 Shift 调整 0.5 秒" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="+0.1s" Click="OnLyricOffsetPlusClick" Padding="7,4" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词提前 0.1 秒，按住 Shift 调整 0.5 秒" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="还原" Click="OnResetOffset" Padding="5,4" ToolTipService.ToolTip="将歌词校准还原为零" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="LyricTransToggleBtn" Content="译" Click="OnToggleLyricTranslationClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="显示 / 隐藏双语翻译" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="A-" Click="OnDecreaseLyricFontClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="减小歌词字号" />
-                        <Button Style="{StaticResource TfIconButtonStyle}" Content="A+" Click="OnIncreaseLyricFontClick" Padding="8,4" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="增大歌词字号" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" x:Name="LyricPickerBtn" Content="词源" Click="OnOpenLyricsPickerClick" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="切换或重搜歌词来源" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Content="-0.1s" Click="OnLyricOffsetMinusClick" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词延后 0.1 秒，按住 Shift 调整 0.5 秒" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Content="+0.1s" Click="OnLyricOffsetPlusClick" FontSize="11.5" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="歌词提前 0.1 秒，按住 Shift 调整 0.5 秒" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Content="还原" Click="OnResetOffset" ToolTipService.ToolTip="将歌词校准还原为零" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" x:Name="LyricTransToggleBtn" Content="译" Click="OnToggleLyricTranslationClick" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="显示 / 隐藏双语翻译" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Content="A-" Click="OnDecreaseLyricFontClick" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="减小歌词字号" />
+                        <Button Style="{StaticResource TfCompactIconStyle}" Content="A+" Click="OnIncreaseLyricFontClick" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" ToolTipService.ToolTip="增大歌词字号" />
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -188,7 +171,7 @@
                 </Grid>
 
                 <!-- 一行满血极简底栏：左(设备查看/推歌/收藏/加歌单/转存) | 中(模式/上/播/下) | 右(气泡/热评/EQ/频谱/桌面歌词/音量) -->
-                <Grid Margin="0,2,0,0">
+                <Grid Margin="0,2,0,0" SizeChanged="OnStageControlsSizeChanged">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -197,32 +180,32 @@
 
                     <!-- 左段：设备查看、接力推歌、收藏、加入歌单、转存 -->
                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveLookAtBtn" Click="OnOpenLookAtMenuClick" Padding="8,6" ToolTipService.ToolTip="看哪台设备（仅切换查看与遥控，不推送）">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="ImmersiveLookAtBtn" Click="OnOpenLookAtMenuClick" ToolTipService.ToolTip="看哪台设备（仅切换查看与遥控，不推送）">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <controls:MorphIcon x:Name="StageOutputIcon" Kind="Monitor" Size="14" Foreground="{ThemeResource TfStoneHiBrush}" />
                                 <TextBlock x:Name="ImmersiveOutputLabel" Text="本机" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveHandoffBtn" Click="OnOpenHandoffMenuClick" Padding="8,6" ToolTipService.ToolTip="切换输出（把这首歌接力推到其他设备）">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="ImmersiveHandoffBtn" Click="OnOpenHandoffMenuClick" ToolTipService.ToolTip="切换输出（把这首歌接力推到其他设备）">
                             <controls:MorphIcon Kind="Handoff" Size="14" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnFavoriteClick" Padding="8,6" ToolTipService.ToolTip="收藏">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnFavoriteClick" ToolTipService.ToolTip="收藏">
                             <controls:MorphIcon x:Name="FavIcon" Kind="Favorite" Active="False" Size="15" Foreground="{ThemeResource TfHeartBrush}" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="ImmersiveAddToBtn" Click="OnImmersiveAddToPlaylistClick" Padding="8,6" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="ImmersiveAddToBtn" Click="OnImmersiveAddToPlaylistClick" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
                             <controls:MorphIcon Kind="Add" Size="14" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" Padding="8,6" ToolTipService.ToolTip="转存当前歌曲到曲库">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" ToolTipService.ToolTip="转存当前歌曲到曲库">
                             <controls:MorphIcon Kind="Download" Size="14" />
                         </Button>
                     </StackPanel>
 
                     <!-- 中段：播放模式 + 上一曲 + 圆形播放主钮 + 下一曲 -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnCycleModeClick" Padding="8" ToolTipService.ToolTip="切换播放模式">
+                    <StackPanel x:Name="StageTransport" Grid.Column="1" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnCycleModeClick" ToolTipService.ToolTip="切换播放模式">
                             <controls:MorphIcon x:Name="ModeIcon" Kind="Sequential" Size="15" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnPrevClick" Padding="8" ToolTipService.ToolTip="上一曲">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnPrevClick" ToolTipService.ToolTip="上一曲">
                             <controls:MorphIcon Kind="Previous" Size="19" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
                         <Button Style="{StaticResource TfPlayButtonStyle}"
@@ -232,37 +215,37 @@
                             ToolTipService.ToolTip="播放 / 暂停">
                             <controls:PlayOrb x:Name="PlayPauseIcon" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnNextClick" Padding="8" ToolTipService.ToolTip="下一曲">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnNextClick" ToolTipService.ToolTip="下一曲">
                             <controls:MorphIcon Kind="Next" Size="19" Foreground="{ThemeResource TfInkBrush}" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenEqualizerClick" Padding="8,6" ToolTipService.ToolTip="均衡器">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnOpenEqualizerClick" ToolTipService.ToolTip="均衡器">
                             <TextBlock Text="EQ" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TfStoneBrush}" />
                         </Button>
                     </StackPanel>
 
                     <!-- 右段：气泡热评开关 + 全部热评 + 桌面歌词 + 静音与音量条 + 播放列表 -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="BubbleToggleBtn" Click="OnToggleBubblesClick" Padding="8,6" ToolTipService.ToolTip="水面热评气泡：开">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="BubbleToggleBtn" Click="OnToggleBubblesClick" ToolTipService.ToolTip="水面热评气泡：开">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <controls:MorphIcon x:Name="BubbleToggleIcon" Kind="Notes" Size="13" Foreground="{ThemeResource TfStoneBrush}" />
                                 <TextBlock x:Name="BubbleToggleText" Text="气泡" FontSize="11.5" Foreground="{ThemeResource TfStoneBrush}" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" x:Name="OpenTalkSheetBtn" Click="OnOpenCommentsDrawerClick" Padding="8,6" ToolTipService.ToolTip="全部网易云热评">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="OpenTalkSheetBtn" Click="OnOpenCommentsDrawerClick" ToolTipService.ToolTip="全部网易云热评">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <controls:MorphIcon Kind="Comments" Size="14" />
                                 <TextBlock x:Name="CommentsBadgeText" Text="" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" Visibility="Collapsed" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnDesktopLyricsClick" Padding="8,6" ToolTipService.ToolTip="桌面悬浮歌词">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnDesktopLyricsClick" ToolTipService.ToolTip="桌面悬浮歌词">
                             <TextBlock x:Name="DesktopLyricsToggleText" Text="词" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnStageToggleMuteClick" Padding="6" ToolTipService.ToolTip="静音">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnStageToggleMuteClick" ToolTipService.ToolTip="静音">
                             <controls:MorphIcon x:Name="StageVolumeIcon" Kind="Volume" Active="False" Size="13" />
                         </Button>
                         <Slider x:Name="StageVolumeSlider" Width="84" services:SliderWheel.Step="5" Minimum="0" Maximum="100" Value="80" ValueChanged="OnVolumeChanged" VerticalAlignment="Center">
                         </Slider>
-                        <Button Style="{StaticResource TfIconButtonStyle}" Click="OnOpenQueueDrawerClick" Padding="8,6" ToolTipService.ToolTip="播放列表">
+                        <Button Style="{StaticResource TfActionIconStyle}" Click="OnOpenQueueDrawerClick" ToolTipService.ToolTip="播放列表">
                             <controls:MorphIcon Kind="Queue" Size="14" />
                         </Button>
                     </StackPanel>
@@ -270,55 +253,57 @@
             </StackPanel>
         </Grid>
 
-        <!-- 全局水面热评气泡层（置于封面之上，对齐 Web z-index: 3；空白处透明穿透，仅气泡本身响应悬停与点击） -->
-        <Canvas
-            x:Name="BubblesCanvas"
-            Width="400"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Stretch"
-            Margin="28,88,0,296"
-            Background="{x:Null}"
-            PointerEntered="OnBubblesPointerEntered"
-            PointerExited="OnBubblesPointerExited"
-            Tapped="OnBubblesBackgroundTapped" />
-        <Grid x:Name="StageOptions" Visibility="Collapsed" UseLayoutRounding="True" XYFocusKeyboardNavigation="Enabled">
-            <Border Background="Transparent" Tapped="OnStageDismiss" />
-            <Border x:Name="StageSurface" HorizontalAlignment="Right" VerticalAlignment="Top"
-                    Margin="16,84,28,16" MaxWidth="384" Style="{StaticResource TfSheetSurface}">
-                <Grid RowSpacing="6" Padding="18,14,18,16">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid ColumnSpacing="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="舞台" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Ellipse x:Name="PrimarySwatch" Width="10" Height="10" />
-                            <Ellipse x:Name="AccentSwatch" Width="10" Height="10" />
-                        </StackPanel>
-                        <Button x:Name="CloseStageOptions" Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Width="32" Height="32"
-                                CornerRadius="16" Click="OnCloseStagePanelClick" AutomationProperties.Name="关闭舞台面板">
-                            <controls:MorphIcon Kind="Close" Size="13" />
-                        </Button>
+        <Grid x:Name="StageForeground">
+            <!-- 全局水面热评气泡层（置于封面之上，对齐 Web z-index: 3；空白处透明穿透，仅气泡本身响应悬停与点击） -->
+            <Canvas
+                x:Name="BubblesCanvas"
+                Width="400"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Stretch"
+                Margin="28,88,0,296"
+                Background="{x:Null}"
+                PointerEntered="OnBubblesPointerEntered"
+                PointerExited="OnBubblesPointerExited"
+                Tapped="OnBubblesBackgroundTapped" />
+            <Grid x:Name="StageOptions" Visibility="Collapsed" UseLayoutRounding="True" XYFocusKeyboardNavigation="Enabled">
+                <Border Background="Transparent" Tapped="OnStageDismiss" />
+                <Border x:Name="StageSurface" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="16,84,28,16" MaxWidth="384" Style="{StaticResource TfSheetSurface}">
+                    <Grid RowSpacing="6" Padding="18,14,18,16">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="舞台" FontSize="18" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Ellipse x:Name="PrimarySwatch" Width="10" Height="10" />
+                                <Ellipse x:Name="AccentSwatch" Width="10" Height="10" />
+                            </StackPanel>
+                            <Button x:Name="CloseStageOptions" Grid.Column="2" Style="{StaticResource TfIconButtonStyle}" Width="32" Height="32"
+                                    CornerRadius="16" Click="OnCloseStagePanelClick" AutomationProperties.Name="关闭舞台面板">
+                                <controls:MorphIcon Kind="Close" Size="13" />
+                            </Button>
+                        </Grid>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+                                      HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="16" Padding="0,2,6,0">
+                                <StackPanel x:Name="StageChoices" Spacing="16" />
+                                <Grid>
+                                    <TextBlock Text="动态效果" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
+                                    <ToggleSwitch x:Name="MotionSwitch" HorizontalAlignment="Right" OnContent="" OffContent=""
+                                                  MinWidth="0" Toggled="OnMotionSwitchToggled" AutomationProperties.Name="动态效果" />
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Grid>
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
-                                  HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-                        <StackPanel Spacing="16" Padding="0,2,6,0">
-                            <StackPanel x:Name="StageChoices" Spacing="16" />
-                            <Grid>
-                                <TextBlock Text="动态效果" VerticalAlignment="Center" Foreground="{ThemeResource TfInkBrush}" />
-                                <ToggleSwitch x:Name="MotionSwitch" HorizontalAlignment="Right" OnContent="" OffContent=""
-                                              MinWidth="0" Toggled="OnMotionSwitchToggled" AutomationProperties.Name="动态效果" />
-                            </Grid>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
-            </Border>
+                </Border>
+            </Grid>
         </Grid>
         <!-- 看 MV 时盖在最上面，其余几层都收起 -->
         <controls:MvView x:Name="MvLayer" Visibility="Collapsed" />

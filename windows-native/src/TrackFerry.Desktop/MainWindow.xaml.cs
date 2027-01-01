@@ -49,6 +49,13 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         _sidebarWidth = SidebarCol.Width;
+        ArtworkLayer.Children.Add(_artwork);
+        RootShell.SizeChanged += (_, _) => QueueArtworkLayout();
+        BarCoverBox.Loaded += (_, _) => PositionArtwork();
+        FloatingPlayerCapsule.SizeChanged += (_, _) => QueueArtworkLayout();
+        ConfigurePanelMotion();
+        Motion.Settings.AnimationsEnabledChanged += OnPanelMotionChanged;
+        Closed += (_, _) => Motion.Settings.AnimationsEnabledChanged -= OnPanelMotionChanged;
 
         _hwnd = WindowNative.GetWindowHandle(this);
         var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(_hwnd);
@@ -104,7 +111,7 @@ public sealed partial class MainWindow : Window
 
         ApplyThemePreset(_services.ThemeManager.CurrentPreset);
         SidebarCard.Visibility = Visibility.Collapsed;
-        FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
+        FloatingPlayerCapsule.Visibility = ArtworkLayer.Visibility = Visibility.Collapsed;
         _services.Mv.Changed += OnMvChanged;
         Closed += (_, _) => _services.Mv.Changed -= OnMvChanged;
         GlobalCommentsDrawer.IsOpenChanged += (_, open) => _immersiveOverlayPage?.SetCommentsDrawerOpen(open);
@@ -446,6 +453,7 @@ public sealed partial class MainWindow : Window
     public void ShowLoginGate()
     {
         SidebarCard.Visibility = FloatingPlayerCapsule.Visibility = Visibility.Collapsed;
+        ArtworkLayer.Visibility = Visibility.Collapsed;
         DeviceSwitchDrawer.Visibility = RightDrawerBorder.Visibility = Visibility.Collapsed;
         GlobalPlaylistSheet.Close();
         GlobalCommentsDrawer.Close();
@@ -469,6 +477,7 @@ public sealed partial class MainWindow : Window
     {
         SidebarCard.Visibility = _isSidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
         FloatingPlayerCapsule.Visibility = Visibility.Visible;
+        QueueArtworkLayout();
         LoginGateHost.Visibility = Visibility.Collapsed;
         LoginGateFrame.Content = null;
         NavigateToSection("home");
@@ -540,15 +549,22 @@ public sealed partial class MainWindow : Window
         if (_immersiveOverlayPage is null)
         {
             _immersiveOverlayPage = new NowPlayingImmersivePage();
+            _immersiveOverlayPage.AttachArtwork(_artwork, StageOverlays);
+            ArtworkLayer.Children.Add(_immersiveOverlayPage.Front);
+            _immersiveOverlayPage.Loaded += (_, _) => QueueArtworkLayout();
             _immersiveOverlayPage.CollapseRequested += (_, _) => CloseImmersiveOverlay();
             ImmersiveOverlayHost.Children.Clear();
             ImmersiveOverlayHost.Children.Add(_immersiveOverlayPage);
         }
 
+        var opening = !_stageOpen;
+        _stageOpen = true;
+        StageOverlays.IsHitTestVisible = ImmersiveOverlayHost.IsHitTestVisible = true;
         _immersiveOverlayPage.ApplyThemePreset(_services.ThemeManager.CurrentPreset);
         _immersiveOverlayPage.SelectViewMode(initialTab);
         ImmersiveOverlayHost.Visibility = Visibility.Visible;
         _immersiveOverlayPage.SetRenderPaused(false);
+        if (opening) ShowStage(true);
     }
 
     /// <summary>看一首歌的 MV。从列表点开的，看完回到列表。</summary>
@@ -560,7 +576,7 @@ public sealed partial class MainWindow : Window
     private void OpenMv(Action open, Action? back = null)
     {
         if (_services.Mv.Show is not null || LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
-        _mvFromList = ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        _mvFromList = !_stageOpen;
         _returnFromMv = _mvFromList ? back : null;
         if (_mvFromList) OpenImmersiveOverlay();
         RightDrawerBorder.Visibility = DeviceSwitchDrawer.Visibility = Visibility.Collapsed;
@@ -591,13 +607,11 @@ public sealed partial class MainWindow : Window
         _services.Mv.Close(); // 播放页收起，MV 也一起关
         SyncMvChrome(mvActive: false, dragRegion: null, highContrast: false);
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
-        ImmersiveOverlayHost.Visibility = Visibility.Collapsed;
-        if (_immersiveOverlayPage is not null)
-        {
-            _immersiveOverlayPage.SetRenderPaused(true);
-            ImmersiveOverlayHost.Children.Clear();
-            _immersiveOverlayPage = null;
-        }
+        if (!_stageOpen || _immersiveOverlayPage == null) return;
+        _stageOpen = false;
+        StageOverlays.IsHitTestVisible = ImmersiveOverlayHost.IsHitTestVisible = false;
+        _immersiveOverlayPage.SetRenderPaused(true);
+        ShowStage(false);
     }
 
     public void ToggleImmersiveFullScreen(bool allDisplays = false)
@@ -605,7 +619,7 @@ public sealed partial class MainWindow : Window
         if (!IsStageFullScreen)
         {
             if (LoginGateHost.Visibility == Visibility.Visible || NativeUpdateGate.Visibility == Visibility.Visible) return;
-            if (_immersiveOverlayPage == null) OpenImmersiveOverlay();
+            if (!_stageOpen) OpenImmersiveOverlay();
             _appWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
             _vm.IsImmersiveFullScreen = true;
             _immersiveOverlayPage?.SetFullScreen(true);
@@ -701,7 +715,7 @@ public sealed partial class MainWindow : Window
             BarTrackTitle.Text = track.Title;
             BarTrackSubtitle.Text = track.ArtistName;
             BarQualityBox.Visibility = Visibility.Visible;
-            BarCoverImage.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
+            _artwork.Image.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             _services.TrayIcon?.UpdateTooltip($"TrackFerry · {track.Title} — {track.ArtistName}");
         }
         else if (track is null && _lastTrackId != null)
@@ -709,7 +723,7 @@ public sealed partial class MainWindow : Window
             _lastTrackId = null;
             BarTrackTitle.Text = "未在播放";
             BarTrackSubtitle.Text = "选一首歌播放";
-            BarCoverImage.Source = null;
+            _artwork.Image.Source = null;
             BarQualityBox.Visibility = Visibility.Collapsed;
         }
 
@@ -777,7 +791,7 @@ public sealed partial class MainWindow : Window
     private void UpdateRenderState()
     {
         var minimized = _appWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized;
-        var paused = minimized || !_appWindow.IsVisible || ImmersiveOverlayHost.Visibility != Visibility.Visible;
+        var paused = minimized || !_appWindow.IsVisible || !_stageOpen;
         _immersiveOverlayPage?.SetRenderPaused(paused);
         _services.SetWindowShown(!minimized && _appWindow.IsVisible);
         UpdateSleepTimerVisibility();
@@ -1008,6 +1022,7 @@ public sealed partial class MainWindow : Window
     private void OnToggleSidebarClick(object sender, RoutedEventArgs e)
     {
         _isSidebarCollapsed = !_isSidebarCollapsed;
+        QueueArtworkLayout();
         SidebarCol.Width = _isSidebarCollapsed ? new GridLength(0) : _sidebarWidth;
         SidebarCard.Visibility = _isSidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
         ExpandSidebarBtn.Visibility = _isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
@@ -1532,8 +1547,7 @@ public sealed partial class MainWindow : Window
             {
                 var ctrlBtn = new Button
                 {
-                    Style = (Style)Application.Current.Resources["TfIconButtonStyle"],
-                    Padding = new Thickness(8),
+                    Style = (Style)Application.Current.Resources["TfCompactIconStyle"],
                     CornerRadius = new CornerRadius(999),
                     Content = new MorphIcon { Kind = IconKind.Playback, Active = isPlayingNow, ActionSubject = t.Name, Size = 13, Foreground = new SolidColorBrush(palette.Ink2) }
                 };
@@ -1552,7 +1566,7 @@ public sealed partial class MainWindow : Window
                 // 把当前这首接力过去：小号文字钮，石黄字、浅底，不再是整排大色块
                 var handoffBtn = new Button
                 {
-                    Padding = new Thickness(11, 5, 11, 5),
+                    Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
                     CornerRadius = new CornerRadius(999),
                     Background = new SolidColorBrush(WithAlpha(palette.Stone, 0.14)),
                     Foreground = new SolidColorBrush(palette.Stone),
@@ -1808,7 +1822,7 @@ public sealed partial class MainWindow : Window
         if (_queueReorderMode && !isCurrent && _services.PlaybackStore.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop)
         {
             var store = _services.PlaybackStore;
-            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index - 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var up = new Button { Content = new MorphIcon { Kind = IconKind.MoveUp, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index - 1), Style = (Style)Application.Current.Resources["TfCompactIconStyle"] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(up, $"上移《{track.Title}》");
             ToolTipService.SetToolTip(up, "上移");
             up.Click += (_, _) =>
@@ -1816,7 +1830,7 @@ public sealed partial class MainWindow : Window
                 store.MoveUpcoming(index, index - 1);
                 RenderQueueDrawer();
             };
-            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index + 1), Padding = new Thickness(6, 2, 6, 2), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+            var down = new Button { Content = new MorphIcon { Kind = IconKind.MoveDown, Size = 11 }, IsEnabled = store.CanMoveUpcoming(index, index + 1), Style = (Style)Application.Current.Resources["TfCompactIconStyle"] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(down, $"下移《{track.Title}》");
             ToolTipService.SetToolTip(down, "下移");
             down.Click += (_, _) =>
@@ -1830,10 +1844,7 @@ public sealed partial class MainWindow : Window
 
         var rm = new Button
         {
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 4, 6, 4),
-            CornerRadius = new CornerRadius(7),
+            Style = (Style)Application.Current.Resources["TfCompactIconStyle"],
             Content = new MorphIcon { Kind = IconKind.Close, Size = 11, Foreground = new SolidColorBrush(palette.Ink3) }
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(rm, $"从队列移出《{track.Title}》");
@@ -1920,7 +1931,7 @@ public sealed partial class MainWindow : Window
 
     private void OnToggleImmersiveAccelerator(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (ImmersiveOverlayHost.Visibility == Visibility.Visible) CloseImmersiveOverlay();
+        if (_stageOpen) CloseImmersiveOverlay();
         else OpenImmersiveOverlay();
         args.Handled = true;
     }
@@ -2041,7 +2052,7 @@ public sealed partial class MainWindow : Window
             _services.Mv.Close();
             args.Handled = true;
         }
-        else if (ImmersiveOverlayHost.Visibility == Visibility.Visible)
+        else if (_stageOpen)
         {
             CloseImmersiveOverlay();
             args.Handled = true;

@@ -68,7 +68,9 @@ public sealed partial class DetachedQueueWindow : Window
         ExtendsContentIntoTitleBar = true;
         var hwnd = WindowNative.GetWindowHandle(this);
         var appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd));
-        appWindow.Resize(new SizeInt32(396, 690));
+        var scale = SystemIntegration.Win32Interop.GetDpiForWindow(hwnd) / 96.0;
+        var work = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        appWindow.Resize(new SizeInt32((int)Math.Round(396 * scale), Math.Min(work.Height, (int)Math.Round(690 * scale))));
         BrandAssets.ApplyWindowIcon(appWindow, hwnd);
         _services.ThemeManager.ApplyPreset(_services.ThemeManager.CurrentPreset, RootGrid, appWindow, persistPreset: false);
         ApplyWindowSurface(refreshQueue: false);

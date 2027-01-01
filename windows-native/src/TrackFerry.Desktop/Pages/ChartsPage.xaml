@@ -13,8 +13,12 @@
         </Grid.RowDefinitions>
             <!-- 1:1 Web bd-head：第一行平台切换（带真实原厂图标） + 第二行榜单切换（带曲库命中数） -->
             <StackPanel Spacing="10">
-                <StackPanel x:Name="PlatformsBar" Orientation="Horizontal" Spacing="8" />
-                <StackPanel x:Name="ChartsBar" Orientation="Horizontal" Spacing="8" />
+                <ScrollViewer Style="{StaticResource TfActionScroll}">
+                    <StackPanel x:Name="PlatformsBar" Orientation="Horizontal" Spacing="8" />
+                </ScrollViewer>
+                <ScrollViewer Style="{StaticResource TfActionScroll}">
+                    <StackPanel x:Name="ChartsBar" Orientation="Horizontal" Spacing="8" />
+                </ScrollViewer>
             </StackPanel>
 
             <!-- 1:1 Web bd-sheet：左焦（bd-side） + 右榜（bd-main） -->
@@ -35,7 +39,7 @@
                             BorderBrush="{ThemeResource TfLineBrush}"
                             BorderThickness="1">
                             <Grid CornerRadius="19">
-                                <Image x:Name="FocusCoverImage" Stretch="UniformToFill" />
+                                <controls:CoverImageView x:Name="FocusCoverImage" />
                             </Grid>
                         </Border>
                         <Border
@@ -139,8 +143,8 @@
                 <StackPanel Spacing="12" Padding="0,0,12,112">
                     <!-- 筛选胶囊：全榜 | 只看曲库有的 -->
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="FilterAllBtn" Content="全榜" Click="OnFilterAllClick" CornerRadius="11" Padding="14,5" FontSize="12.5" BorderThickness="1" />
-                        <Button x:Name="FilterLibraryBtn" Content="只看曲库有的" Click="OnFilterLibraryClick" CornerRadius="11" Padding="14,5" FontSize="12.5" BorderThickness="1" />
+                        <Button x:Name="FilterAllBtn" Content="全榜" Click="OnFilterAllClick" Padding="14,3" FontSize="12.5" BorderThickness="1" />
+                        <Button x:Name="FilterLibraryBtn" Content="只看曲库有的" Click="OnFilterLibraryClick" Padding="14,3" FontSize="12.5" BorderThickness="1" />
                     </StackPanel>
 
                     <StackPanel x:Name="ChartRowsStack" Spacing="2" />

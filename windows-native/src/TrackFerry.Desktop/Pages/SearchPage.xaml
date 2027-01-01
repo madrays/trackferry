@@ -30,7 +30,6 @@
                     AutomationProperties.Name="搜索歌曲、歌手或专辑"
                     Foreground="{ThemeResource TfInkBrush}"
                     PlaceholderForeground="{ThemeResource TfInk2Brush}"
-                    CornerRadius="8"
                     KeyDown="OnSearchKeyDown" />
                 <Button Style="{StaticResource TfPrimaryButtonStyle}"
                     Grid.Column="1"
