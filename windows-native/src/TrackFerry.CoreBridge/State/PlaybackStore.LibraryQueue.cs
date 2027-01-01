@@ -286,8 +286,7 @@ public sealed partial class PlaybackStore
         var request = ViewingLocal ? Interlocked.Increment(ref _queueRequest) : Volatile.Read(ref _queueRequest);
         var library = LocalLibrary;
         if (library is null) return;
-        bool Current() => ReferenceEquals(library, LocalLibrary) &&
-            (request == Volatile.Read(ref _queueRequest) || endedGeneration != null && view != _view);
+        bool Current() => ReferenceEquals(library, LocalLibrary) && QueueRequestCurrent(view, request, endedGeneration);
         Volatile.Write(ref _choosingLibrary, request);
         try
         {

@@ -267,6 +267,7 @@ public sealed partial class PlaybackPreloadTests
     [InlineData("return")]
     [InlineData("return-sleep")]
     [InlineData("hide")]
+    [InlineData("speaker-song")]
     public async Task RemoteViewAtEndUsesLocalIntentAfterPageRead(string action)
     {
         using var s = new Scene();
@@ -296,6 +297,7 @@ public sealed partial class PlaybackPreloadTests
             await reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (action.StartsWith("return")) await s.Store.SelectOutputTargetAsync(local);
             if (action == "hide") await s.Store.SelectOutputTargetAsync(remote);
+            if (action == "speaker-song") await s.Store.PlayQueueAsync([Third]);
             if (action.EndsWith("sleep"))
             {
                 s.Store.ScheduleSleep(local, s.Now);
@@ -304,7 +306,7 @@ public sealed partial class PlaybackPreloadTests
         }
         finally { release.Set(); }
         await done.WaitAsync(TimeSpan.FromSeconds(5));
-        var advance = action is "return" or "hide";
+        var advance = action is "return" or "hide" or "speaker-song";
         Assert.Equal(advance, s.Audio.Running);
         Assert.Equal(advance ? 2 : 1, s.Audio.Opened.Count);
         var saved = s.Store.CaptureSessionSnapshot()!;

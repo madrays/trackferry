@@ -470,6 +470,10 @@ public sealed class PlaybackStoreTests
         public TaskCompletionSource<ApiActionResult> Seek = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> Push = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<string>? Stream;
+        public TaskCompletionSource<ApiActionResult>? Pause;
+        public TaskCompletionSource Pausing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ApiActionResult>? Skip;
+        public List<(string Playlist, string Track, TimeSpan Position, long Session, bool Finished)> Progress = [];
         public string? Command;
         public IReadOnlyList<TrackItem>? SentQueue;
         public int SentIndex;
@@ -484,18 +488,24 @@ public sealed class PlaybackStoreTests
                     SentQueue = (IReadOnlyList<TrackItem>)args![2]!;
                     SentIndex = (int)args[3]!;
                     return Push.Task;
+                case nameof(IMusicRepository.ReportPlaylistProgressAsync):
+                    Progress.Add(((string)args![0]!, (string)args[1]!, (TimeSpan)args[2]!, (long)args[3]!, (bool)args[5]!));
+                    return Task.CompletedTask;
                 case nameof(IMusicRepository.GetLyricsAsync):
                     return Task.FromResult(new LyricDocument((string)args![0]!, true, false, 0, []));
                 case nameof(IMusicRepository.ResolveStreamUriAsync):
                     return Stream?.Task ?? Task.FromResult("sandbox://first");
                 case nameof(ITrackFerryApiClient.PauseSourceAsync):
                     Command = "pause:" + ((OutputTarget)args![0]!).Id;
+                    Pausing.TrySetResult();
+                    if (Pause != null) return Pause.Task;
                     break;
                 case nameof(ITrackFerryApiClient.JumpSpeakerQueueAsync): Command = "jump"; break;
                 case nameof(ITrackFerryApiClient.TvQueueCommandAsync):
                 case nameof(ITrackFerryApiClient.SendTvCommandAsync):
                 case nameof(ITrackFerryApiClient.SendSpeakerControlAsync):
                     Command = (string)args![1]!;
+                    if (Command == "next" && Skip != null) return Skip.Task;
                     if (Command == "seek") return Seek.Task;
                     break;
                 default:
@@ -504,6 +514,39 @@ public sealed class PlaybackStoreTests
             }
             return Task.FromResult(new ApiActionResult(true, ""));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LastLocalSongFinishesThePlaylistAndRestartsAtZero(bool remoteView)
+    {
+        var repo = DispatchProxy.Create<IMusicRepository, PlaybackStub>();
+        var calls = (PlaybackStub)repo;
+        using var api = DispatchProxy.Create<ITrackFerryApiClient, PlaybackStub>();
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, repo, new NetworkRouteManager(), api);
+        var local = store.ActiveOutputTarget;
+        await store.PlayQueueAsync([Song], sourcePlaylistId: "album", startPosition: TimeSpan.FromSeconds(60));
+        var session = calls.Progress.Single().Session;
+        if (remoteView) await store.SelectOutputTargetAsync(Speaker);
+        await audio.PauseAsync();
+        await audio.SeekAsync(Song.Duration);
+        await store.HandleLocalEndAsync();
+        var saved = store.CaptureSessionSnapshot()!;
+        Assert.Equal(0, saved.Position);
+        Assert.Equal(("album", Song.Id, Song.Duration, session, true), Assert.Single(calls.Progress, p => p.Finished));
+        if (remoteView)
+        {
+            Assert.True(store.IsPlaying);
+            Assert.Equal(12, store.PositionSeconds);
+            await store.SelectOutputTargetAsync(local);
+        }
+        Assert.False(store.IsPlaying);
+        Assert.Equal(0, store.PositionSeconds);
+        await store.TogglePlayPauseAsync();
+        Assert.True(store.IsPlaying);
+        Assert.InRange(audio.ReadClockSnapshot().PositionSeconds, 0, 1);
     }
 
     [Theory]

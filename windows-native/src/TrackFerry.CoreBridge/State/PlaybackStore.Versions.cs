@@ -27,6 +27,7 @@ public sealed partial class PlaybackStore
             var from = CoreMusicRepository.OutputSource(target, snapshot);
             from["swap"] = long.TryParse(replacement.Id, out var id) ? (object)new { id } :
                 new { online = replacement.Id, title = replacement.Title, artist = replacement.ArtistName };
+            BeginRemoteCommand();
             var ok = await repo.SendRelayAsync(target.Kind, target.Id, from, position, snapshot.Mode ?? PlaybackModeWire,
                 null, snapshot.PlaylistId, repo.AccountGeneration, linked.Token);
             if (ok && view == _view) await RefreshActiveRemoteSnapshotAsync(linked.Token);
