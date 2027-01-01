@@ -518,7 +518,7 @@ public sealed partial class NativeAudioEngine : IAudioEngine, IWmaAudioEngine
         if (IsNativeActiveForCurrentTrack &&
             TfAudioNative.tf_audio_desktop_read_clock_snapshot(_nativeHandle!, out var snap) == TfNativeStatus.Ok)
         {
-            if (snap.OriginalDecodeFailed == 0 && ReachedEnd(snap))
+            if (snap.SourceFlags == AudioSourceFlags.None && ReachedEnd(snap))
             {
                 var generation = Volatile.Read(ref _loadGeneration);
                 ThreadPool.QueueUserWorkItem(_ =>

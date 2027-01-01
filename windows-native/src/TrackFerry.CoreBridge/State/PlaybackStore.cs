@@ -70,7 +70,9 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private long _savedPlaylistSessionMs;
     private CancellationTokenSource? _seekOperation;
     private long _playRequestGeneration; // 只标识本机播放，远端操作跟随当前视角的 _queueRequest。
-    private long _pendingHistory = -1;
+    // A reload gets a new request generation but keeps the same listening event.
+    private sealed record LocalHistory(long Generation, bool Recorded = false);
+    private LocalHistory? _history;
     private bool _engineStopped;
 
     [ObservableProperty] private TrackItem? _currentTrack;
@@ -668,7 +670,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     }
 
     private Task PlayExplicitIndexAsync(int index, TimeSpan? startPosition, CancellationToken ct,
-        Action<TrackItem>? onConfirmed, long? endedGeneration)
+        Action<TrackItem>? onConfirmed, long? endedGeneration, bool resume = false)
     {
         var request = Volatile.Read(ref _queueRequest);
         var view = _view;
@@ -687,7 +689,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             CurrentQueueIndex = selected;
             NotifyQueueChanged(keepPrediction: true);
             return _queue[selected];
-        }, index, startPosition, ct, onConfirmed, endedGeneration);
+        }, index, startPosition, ct, onConfirmed, endedGeneration, resume);
     }
 
     private Task PlayResolvedTrackAsync(TrackItem track, TimeSpan? position, CancellationToken ct) =>
@@ -702,12 +704,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
     // 选位置和发布歌曲只经过一次 UI 调度。曲终读页或排队期间的暂停优先于自动推进。
     private async Task PlaySelectionAsync(Func<TrackItem?> select, int? queueIndex,
-        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null, long? endedGeneration = null)
+        TimeSpan? startPosition, CancellationToken ct, Action<TrackItem>? onConfirmed = null, long? endedGeneration = null, bool resume = false)
     {
         var view = _view;
         var target = ActiveOutputTarget;
         var local = endedGeneration != null || target.Kind == OutputTargetKind.LocalDesktop;
         LocalLoad? load = null;
+        Task? silence = null;
         TrackItem? track = null;
         IReadOnlyList<TrackItem>? queueSnapshot = null;
         long myGen = 0;
@@ -723,10 +726,16 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (local)
             {
                 myGen = Interlocked.Increment(ref _playRequestGeneration);
-                if (_reloadingSameTrack && CurrentTrack?.Id == track.Id)
+                resume &= CurrentTrack?.Id == track.Id;
+                if (resume)
                     Interlocked.CompareExchange(ref _compatibleGeneration, myGen, myGen - 1);
                 _searchChoice = onConfirmed == null ? null : (myGen, onConfirmed);
+                // Manual replacements relinquish output immediately. Keep the cache
+                // lease until the new selection is installed, including a repeated song.
+                if (endedGeneration == null && LocalPlaying) silence = _audioEngine.StopAsync(ct);
                 load = _localLoad = new LocalLoad(myGen) { Seek = startPosition is { TotalSeconds: > 0.1 } ? startPosition : null };
+                var heard = resume && Volatile.Read(ref _history) is { Recorded: true } prior && prior.Generation == myGen - 1;
+                Volatile.Write(ref _history, new LocalHistory(myGen, heard));
                 if (!ViewingLocal)
                 {
                     _savedLocalTrack = track;
@@ -742,7 +751,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 if (queueIndex != null) queueSnapshot = _queue.ToList();
             }
             lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
-            if (ViewingLocal && PauseAtEnd && !_reloadingSameTrack) CancelSleep();
+            if (ViewingLocal && PauseAtEnd && !resume) CancelSleep();
             _mvHolds = false;
             CancelSeek();
             if (ShowingOfflineHint) StatusBanner = "";
@@ -783,7 +792,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         {
             if (load != null)
             {
-                await OpenLocalSelectionAsync(track, quality, load, ct).ConfigureAwait(false);
+                await OpenLocalSelectionAsync(track, quality, load, silence, ct).ConfigureAwait(false);
             }
             else
             {
@@ -993,20 +1002,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
     }
 
-    private bool _reloadingSameTrack;
-    private async Task ResumeSameTrackAsync(double position, CancellationToken ct)
-    {
-        _reloadingSameTrack = true;
-        try { await ReloadCurrentAsync(position, ct).ConfigureAwait(false); }
-        finally { _reloadingSameTrack = false; }
-    }
-
-    private Task ReloadCurrentAsync(double resumePos, CancellationToken ct)
+    private Task ResumeSameTrackAsync(double resumePos, CancellationToken ct)
     {
         TimeSpan? position = resumePos > 0.2 && resumePos < DurationSeconds - 1.0 ? TimeSpan.FromSeconds(resumePos) : null;
-        return _libraryQueue is null
-            ? PlayQueueIndexAsync(Math.Clamp(CurrentQueueIndex, 0, _queue.Count - 1), position, ct)
-            : PlayLibraryIndexAsync(Math.Clamp(_libraryIndex, 0, _libraryCount - 1), position, ct);
+        if (_libraryQueue != null)
+            return PlayLibraryIndexAsync(Math.Clamp(_libraryIndex, 0, _libraryCount - 1), position, ct, resume: true);
+        if (!KeepQueuePosition()) return Task.CompletedTask;
+        return PlayExplicitIndexAsync(Math.Clamp(CurrentQueueIndex, 0, _queue.Count - 1), position, ct, null, null, resume: true);
     }
 
     public async Task NextAsync(CancellationToken ct = default, bool isManual = true)
@@ -2058,7 +2060,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 ApplyExplicitQueue(rows, index);
                 NotifyQueueChanged();
             }
-            Interlocked.Exchange(ref _pendingHistory, generation);
+            Volatile.Write(ref _history, new LocalHistory(generation));
             if (CurrentLyrics?.TrackId != track.Id) ReloadLyricsFor(track);
             ActivePlaylistId = snapshot?.PlaylistId;
             _playlistSessionMs = _utcNowProvider().ToUnixTimeMilliseconds();
@@ -2220,7 +2222,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             if (_savedLocalPlaying && PendingLocalLoad is null && _savedLocalTrack is { } background)
             {
                 var backgroundClock = _audioEngine.ReadClockSnapshot();
-                if (!RecoverOriginal(backgroundClock)) ObserveLocalStart(background, backgroundClock);
+                if (!HandleSourceFailure(backgroundClock)) ObserveLocalStart(background, backgroundClock);
             }
             var elapsed = (_utcNowProvider() - _remoteSnapshotSyncedUtc).TotalSeconds;
             if (IsPlaying && !_isUserScrubbing && !_hasPendingSeek && elapsed >= 0 && elapsed < 3600)
@@ -2242,7 +2244,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
 
         if (PendingLocalLoad is not null) return;
         var snap = _audioEngine.ReadClockSnapshot();
-        if (AcceptTransition() || RecoverOriginal(snap)) return;
+        if (AcceptTransition() || HandleSourceFailure(snap)) return;
         if (!IsSwitchingTrack) ObserveCodec(snap.PlayedCodec);
         if (CurrentTrack is { } local) ObserveLocalStart(local, snap);
         ConsiderPreload(snap);
@@ -2320,7 +2322,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             var current = Volatile.Read(ref _playRequestGeneration);
             if (_disposed || !LocalPlaying ||
                 (current == _adoptedGeneration ? _audioEngine.ReadClockSnapshot().IsPlaying != 0 : generation != current)) return;
-            if (current == Volatile.Read(ref _pendingHistory) && (ViewingLocal ? CurrentTrack : _savedLocalTrack) is { } song)
+            if ((ViewingLocal ? CurrentTrack : _savedLocalTrack) is { } song)
                 ObserveLocalStart(song, _audioEngine.ReadClockSnapshot());
             if (PauseAtEnd)
             {
@@ -2342,7 +2344,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private LocalLoad? PendingLocalLoad => Volatile.Read(ref _localLoad) is { } load &&
         load.Generation == Volatile.Read(ref _playRequestGeneration) ? load : null;
 
-    private async Task FinishLocalLoadAsync(LocalLoad load, Func<bool> current, bool record, CancellationToken ct)
+    private async Task FinishLocalLoadAsync(LocalLoad load, Func<bool> current, CancellationToken ct)
     {
         // 和切回本机、暂停、拖动在同一线程交接。定位期间又拖过就先用新位置。
         while (PendingLocalLoad == load && current())
@@ -2358,7 +2360,6 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                     return;
                 }
                 _localLoad = null;
-                if (record) Interlocked.Exchange(ref _pendingHistory, load.Generation);
                 command = !_mvHolds && (ViewingLocal ? IsPlaying : _savedLocalPlaying)
                     ? _audioEngine.PlayAsync(ct) : _audioEngine.PauseAsync(ct);
             }).ConfigureAwait(false);
@@ -2367,13 +2368,15 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
     }
 
-    private async Task OpenLocalSelectionAsync(TrackItem track, AudioQuality quality, LocalLoad load, CancellationToken ct)
+    private async Task OpenLocalSelectionAsync(TrackItem track, AudioQuality quality, LocalLoad load, Task? silence, CancellationToken ct)
     {
         bool Current() => !_disposed && PendingLocalLoad == load;
         try
         {
+            if (silence != null) await silence.ConfigureAwait(false);
+            if (!Current()) return;
             await LoadLocalAudioAsync(track, quality, Current, ct).ConfigureAwait(false);
-            await FinishLocalLoadAsync(load, Current, true, ct).ConfigureAwait(false);
+            await FinishLocalLoadAsync(load, Current, ct).ConfigureAwait(false);
         }
         finally { Interlocked.CompareExchange(ref _localLoad, null, load); }
     }

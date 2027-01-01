@@ -55,6 +55,11 @@ pub trait AudioBackend: Send {
     /// 写入一块立体声交错 32-bit float PCM 帧，返回实际消费的帧数。
     fn write_interleaved_f32(&mut self, samples: &[f32]) -> AudioResult<usize>;
 
+    /// 已由后端接收，但还在软件里等待凑成设备整包的帧。
+    fn unsubmitted_frames(&self) -> usize {
+        0
+    }
+
     /// 返回当前输出链路端到端硬件延迟（毫秒），用于频谱与播放时钟的出声时刻对齐。
     fn output_latency_ms(&self) -> u64;
 

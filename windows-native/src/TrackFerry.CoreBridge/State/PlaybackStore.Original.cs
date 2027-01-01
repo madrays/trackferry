@@ -8,11 +8,11 @@ namespace TrackFerry.CoreBridge.State;
 public sealed partial class PlaybackStore
 {
     private long _compatibleGeneration = -1;
-    private long _openingOriginal = -1;
+    private long _openingSource = -1;
     private bool UsingCompatibility => _compatibleGeneration == Volatile.Read(ref _playRequestGeneration);
 
     // Reopen within the same queue occurrence. Both startup and late errors consume this one retry.
-    private async Task LoadOriginalAsync(CoreMusicRepository core, TrackItem track, string uri,
+    private async Task LoadSourceAsync(CoreMusicRepository core, TrackItem track, string uri,
         Func<bool> current, CancellationToken ct)
     {
         var generation = Volatile.Read(ref _playRequestGeneration);
@@ -21,7 +21,7 @@ public sealed partial class PlaybackStore
             && ReferenceEquals(core, _repository) && core.PlaybackCache.WmaScope == scope;
         if (UsingCompatibility) uri = core.CompatibilityStream(track);
         var original = track.IsOriginal(uri) && core.HasLocalDecoder;
-        Volatile.Write(ref _openingOriginal, generation);
+        Volatile.Write(ref _openingSource, generation);
         try
         {
             await core.PlaybackCache.LoadAsync(_audioEngine, track, uri,
@@ -31,7 +31,7 @@ public sealed partial class PlaybackStore
         {
             await OpenCompatibilityAsync(core, track, generation, Valid, ct).ConfigureAwait(false);
         }
-        finally { Interlocked.CompareExchange(ref _openingOriginal, -1, generation); }
+        finally { Interlocked.CompareExchange(ref _openingSource, -1, generation); }
     }
 
     private async Task OpenCompatibilityAsync(CoreMusicRepository core, TrackItem track, long generation,
@@ -44,11 +44,28 @@ public sealed partial class PlaybackStore
         if (valid()) RunOnUi(() => { if (valid()) CurrentQualityChanged?.Invoke(this, CurrentQuality); });
     }
 
-    private bool RecoverOriginal(in TfAudioClockSnapshot clock)
+    private bool HandleSourceFailure(in TfAudioClockSnapshot clock)
     {
-        if (clock.OriginalDecodeFailed == 0) return false;
+        if ((clock.SourceFlags & (AudioSourceFlags.ReadFailed | AudioSourceFlags.OriginalDecodeFailed)) == 0) return false;
         var generation = Volatile.Read(ref _playRequestGeneration);
-        if (UsingCompatibility || Volatile.Read(ref _openingOriginal) == generation || IsSwitchingTrack) return true;
+        if (Volatile.Read(ref _openingSource) == generation || PendingLocalLoad != null) return true;
+        if (clock.SourceFlags.HasFlag(AudioSourceFlags.ReadFailed))
+        {
+            // The decoder has no more input. Keep the local bookmark and let the
+            // normal play command reopen this occurrence on the current route.
+            DiscardPrediction();
+            if (ViewingLocal)
+            {
+                CancelSeek();
+                PositionSeconds = clock.PositionSeconds;
+                OnPropertyChanged(nameof(DisplayedPositionSeconds));
+                UpdateLyricTracking(TimeSpan.FromSeconds(PositionSeconds));
+            }
+            else _savedPosition = clock.PositionSeconds;
+            ReportPlaybackFailure(new IOException("音频读取中断"));
+            return true;
+        }
+        if (UsingCompatibility) return true;
         if (_repository is not CoreMusicRepository core ||
             (ViewingLocal ? CurrentTrack : _savedLocalTrack) is not { } track || track.ExtendedFormat() is null) return false;
         var scope = core.PlaybackCache.WmaScope;
@@ -67,7 +84,7 @@ public sealed partial class PlaybackStore
             {
                 DiscardPrediction();
                 await OpenCompatibilityAsync(core, track, generation, Valid, CancellationToken.None);
-                await FinishLocalLoadAsync(load, Valid, false, CancellationToken.None);
+                await FinishLocalLoadAsync(load, Valid, CancellationToken.None);
             }
             catch (Exception error)
             {

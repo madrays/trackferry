@@ -341,7 +341,7 @@ pub struct TfAudioClockSnapshotC {
     pub bit_depth: u32,
     pub is_playing: u8,
     pub is_exclusive_active: u8,
-    pub reserved0: u8,
+    pub source_flags: u8,
     pub reserved1: u8,
     pub seek_generation: u64,
 }
@@ -823,7 +823,7 @@ pub unsafe extern "C" fn tf_audio_desktop_read_clock_snapshot(
         } else {
             0
         },
-        reserved0: h.engine.original_failed() as u8,
+        source_flags: h.engine.source_flags(),
         reserved1: h.engine.played_codec(),
         seek_generation: h.engine.read_seek_generation(),
     };
@@ -943,4 +943,40 @@ fn staged_replacement_cannot_write_before_resume() {
     }
     assert!(handle.engine.read_clock().0 >= 59_980);
     assert!(handle.engine.read_frame_sequence() > 0);
+}
+
+#[test]
+fn resume_bookmark_is_not_an_output_write() {
+    let mut handle = TfAudioHandle {
+        engine: DesktopAudioEngine::start(true),
+        http: audio_http_agent(),
+    };
+    let mut prepared = TfAudioPreparedSource(Mutex::new(Some(Box::new(
+        crate::decoder::SynthAudioSource::new("test", 44100, 90_000),
+    ))));
+    unsafe {
+        tf_audio_desktop_load_prepared(&mut handle, &mut prepared, f64::NAN, 2);
+    }
+    handle.engine.seek_ms(37_000).unwrap();
+    handle.engine.pause_sync().unwrap();
+    let mut snapshot = std::mem::MaybeUninit::<TfAudioClockSnapshotC>::uninit();
+    let read = |handle: &mut TfAudioHandle,
+                snapshot: &mut std::mem::MaybeUninit<TfAudioClockSnapshotC>| unsafe {
+        tf_audio_desktop_read_clock_snapshot(handle, snapshot.as_mut_ptr());
+        snapshot.assume_init_read()
+    };
+    let before = read(&mut handle, &mut snapshot);
+    assert_eq!(before.position_seconds, 37.0);
+    assert_ne!(before.source_flags & crate::engine::AWAITING_OUTPUT, 0);
+    handle.engine.resume_sync().unwrap();
+    for _ in 0..500 {
+        if read(&mut handle, &mut snapshot).source_flags & crate::engine::AWAITING_OUTPUT == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(
+        read(&mut handle, &mut snapshot).source_flags & crate::engine::AWAITING_OUTPUT,
+        0
+    );
 }

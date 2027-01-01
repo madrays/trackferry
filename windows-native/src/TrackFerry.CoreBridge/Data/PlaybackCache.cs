@@ -376,14 +376,11 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             // 等预取文件也未命中或打不开后再报错，不能把空地址交给播放器。
             if (string.IsNullOrWhiteSpace(address) || NativeAudioEngine.IsSandboxUri(address))
             {
-                if (!wma) await engine.StopAsync(ct).ConfigureAwait(false);
                 throw new OfflinePlaybackException();
             }
             if (!wma)
             {
-                if (track.ExtendedFormat() != null)
-                    await engine.LoadPausedAsync(track, address, ct).ConfigureAwait(false);
-                else await engine.LoadTrackAsync(track, address, false, ct).ConfigureAwait(false);
+                await engine.LoadPausedAsync(track, address, ct).ConfigureAwait(false);
                 return;
             }
             if (engine is not IWmaAudioEngine decoder || wmaFailure is null)
@@ -407,11 +404,6 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         {
             ct.ThrowIfCancellationRequested();
             if (!current()) return;
-            if (wma)
-            {
-                await engine.StopAsync(ct).ConfigureAwait(false);
-                if (!current() || load != Volatile.Read(ref _load)) return;
-            }
             if (hit is not null)
             {
                 try { await OpenAsync(hit.Path).ConfigureAwait(false); }

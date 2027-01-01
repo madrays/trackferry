@@ -1108,6 +1108,105 @@ mod tests {
         assert_eq!(err.to_string(), "此来源无法转换");
     }
 
+    #[test]
+    fn an_exhausted_stream_is_not_a_playable_or_finished_track() {
+        use crate::{
+            decoder::SymphoniaDecoder, engine::DesktopAudioEngine, pcm_buffer::BufferedPcm,
+        };
+        let Some(dir) = std::env::var_os("TF_DECODE_SAMPLES") else {
+            return;
+        };
+        for ext in ["ape", "flac"] {
+            let bytes = std::fs::read(Path::new(&dir).join(format!("long.{ext}"))).unwrap();
+            let total = bytes.len();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let shutdown = stop.clone();
+            let online = Arc::new(AtomicBool::new(false));
+            let recovered = online.clone();
+            let worker = thread::spawn(move || {
+                let mut failures = 0;
+                for next in listener.incoming() {
+                    if shutdown.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let mut socket = next.unwrap();
+                    let request = request_headers(&socket);
+                    let offset: usize = request
+                        .lines()
+                        .find_map(|s| s.strip_prefix("range: bytes="))
+                        .and_then(|s| s.strip_suffix('-'))
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    // Keep the tail available for metadata, lose the next range partway through playback.
+                    let end = if recovered.load(Ordering::Acquire) || offset >= total - 65536 {
+                        total
+                    } else if offset < 1024 * 1024 {
+                        1024 * 1024
+                    } else {
+                        failures += 1;
+                        let _ = write!(socket, "HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                        continue;
+                    };
+                    let _ = write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",end-1,end-offset);
+                    let _ = socket.write_all(&bytes[offset..end]);
+                }
+                failures
+            });
+            let open = || {
+                let (source, generation, seekable) = SymphoniaDecoder::open_http(
+                    audio_http_agent(),
+                    format!("http://{address}/track"),
+                    None,
+                    None,
+                )
+                .unwrap();
+                Box::new(BufferedPcm::start(source, seekable, generation).unwrap())
+            };
+            let engine = DesktopAudioEngine::start(true);
+            engine.load_prepared(open(), None, false).unwrap();
+            for _ in 0..500 {
+                if !engine.read_clock().2 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let (position, duration, playing) = engine.read_clock();
+            assert!(
+                !playing && position > 0 && position < duration,
+                "{ext}: {:?}",
+                engine.snapshot()
+            );
+            assert_ne!(engine.source_flags() & crate::engine::READ_FAILED, 0);
+            assert!(
+                engine.resume_sync().is_err(),
+                "{ext} cannot resume a dead reader"
+            );
+            assert_eq!(engine.read_clock(), (position, duration, false));
+            online.store(true, Ordering::Release);
+            engine.stage(open(), None).unwrap();
+            engine.seek_ms(position).unwrap();
+            engine.resume_sync().unwrap();
+            for _ in 0..500 {
+                if engine.read_clock().0 > position {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            stop.store(true, Ordering::Release);
+            let _ = TcpStream::connect(address);
+            assert!(worker.join().unwrap() > 1);
+            assert!(
+                engine.read_clock().0 > position,
+                "{ext}: {:?}",
+                engine.snapshot()
+            );
+            assert_eq!(engine.source_flags(), 0);
+        }
+    }
+
     fn request_headers(socket: &TcpStream) -> String {
         socket
             .set_read_timeout(Some(Duration::from_secs(2)))

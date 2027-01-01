@@ -66,6 +66,7 @@ def generate(folder):
     (folder / 'gain.ape').write_bytes((folder / 'tone.ape').read_bytes() + wavpack[tag:])
     run(*ff, '-f', 'lavfi', '-i', 'anoisesrc=seed=123:r=44100:d=45', '-ac', '2', 'long.wav')
     run('mac', 'long.wav', 'long.ape', '-c2000')
+    run(*ff, '-i', 'long.wav', 'long.flac')
     for i, (start, end) in enumerate([(0, 12137), (12137, 21804)]):
         run(*ff, '-i', 'tone.wav', '-af', f'atrim=start_sample={start}:end_sample={end}', f'{i}.wav')
         run('mac', f'{i}.wav', f'{i}.ape', '-c2000')

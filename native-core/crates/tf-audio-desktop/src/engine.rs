@@ -6,7 +6,7 @@
 //! - 高频播放时钟与 32 段频谱通过原子快照暴露，供 WinUI 3 / macOS UI 按 60/120fps 直接拉取
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -27,6 +27,12 @@ use crate::output::wasapi::WasapiBackend;
 use crate::output::{AudioBackend, AudioDeviceInfo, OutputShareMode, OutputStreamConfig};
 use crate::tags::ReplayGain;
 use crate::transition::{NextSlot, Overlap};
+
+// Shared with TfAudioClockSnapshot in the desktop bridge. Seeking changes the
+// bookmark only. A successful device write confirms the current source.
+pub(crate) const ORIGINAL_FAILED: u8 = 1;
+pub(crate) const READ_FAILED: u8 = 2;
+pub(crate) const AWAITING_OUTPUT: u8 = 4;
 
 /// 引擎状态快照（粗粒度 JSON 导出）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,7 +134,7 @@ struct SharedAtomics {
     eq_gains: Mutex<[f32; EQ_BAND_COUNT]>,
     stereo_width_bits: AtomicU32,
     played_codec: AtomicU32,
-    original_failed: AtomicBool,
+    source_flags: AtomicU8,
     last_error: Mutex<Option<String>>,
     backend_name: &'static str,
 }
@@ -186,7 +192,7 @@ impl DesktopAudioEngine {
             eq_gains: Mutex::new([0.0; EQ_BAND_COUNT]),
             stereo_width_bits: AtomicU32::new(1.0f32.to_bits()),
             played_codec: AtomicU32::new(0),
-            original_failed: AtomicBool::new(false),
+            source_flags: AtomicU8::new(AWAITING_OUTPUT),
             last_error: Mutex::new(None),
             backend_name,
         });
@@ -486,8 +492,13 @@ impl DesktopAudioEngine {
         self.shared.played_codec.load(Ordering::Acquire) as u8
     }
 
+    pub(crate) fn source_flags(&self) -> u8 {
+        self.shared.source_flags.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
     pub(crate) fn original_failed(&self) -> bool {
-        self.shared.original_failed.load(Ordering::Acquire)
+        self.source_flags() & ORIGINAL_FAILED != 0
     }
 
     pub fn snapshot(&self) -> EngineSnapshot {
@@ -530,6 +541,12 @@ impl Drop for DesktopAudioEngine {
 }
 
 impl SharedAtomics {
+    fn submitted(&self) {
+        self.source_flags
+            .fetch_and(!AWAITING_OUTPUT, Ordering::Release);
+        self.frame_sequence.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn record_codec(&self, info: &crate::decoder::AudioFormatInfo) {
         self.played_codec.store(
             match info.codec_name.as_str() {
@@ -647,7 +664,9 @@ fn run_audio_worker(
                     peak,
                     reply,
                 } => {
-                    shared.original_failed.store(false, Ordering::Release);
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     let res = match source.open() {
                         Ok(dec) => {
                             gain = dec.replay_gain();
@@ -721,6 +740,9 @@ fn run_audio_worker(
                             fade.start_ramp(0.0, 1.0, 20, sample_rate);
                             current_source = Some(Box::new(src));
                             is_playing = true;
+                            shared
+                                .source_flags
+                                .store(AWAITING_OUTPUT, Ordering::Release);
                             shared.position_ms.store(0, Ordering::Relaxed);
                             shared.is_playing.store(true, Ordering::Relaxed);
                             Ok(())
@@ -777,7 +799,9 @@ fn run_audio_worker(
                     }
                 }
                 EngineCommand::Stop => {
-                    shared.original_failed.store(false, Ordering::Release);
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     is_playing = false;
                     current_source = None;
                     shared.is_playing.store(false, Ordering::Relaxed);
@@ -799,7 +823,9 @@ fn run_audio_worker(
                                 // previous output clock, just as for a failed buffered seek.
                                 is_playing = false;
                                 shared.position_ms.store(target_ms, Ordering::Relaxed);
-                                shared.original_failed.store(true, Ordering::Release);
+                                shared
+                                    .source_flags
+                                    .fetch_or(ORIGINAL_FAILED, Ordering::Release);
                                 shared.is_playing.store(false, Ordering::Relaxed);
                                 let _ = backend.flush();
                             }
@@ -945,6 +971,9 @@ fn run_audio_worker(
                     let (token, next) = slot.pending.take().unwrap();
                     let previous = std::mem::replace(src, next);
                     slot.selected = token;
+                    shared
+                        .source_flags
+                        .store(AWAITING_OUTPUT, Ordering::Release);
                     shared.position_ms.store(0, Ordering::Relaxed);
                     shared
                         .duration_ms
@@ -972,8 +1001,12 @@ fn run_audio_worker(
         match block {
             Ok(0) => {
                 // 未准备好或格式不匹配，按实际结束位置交给上层正常切歌。
+                let pending = backend.unsubmitted_frames() != 0;
                 match backend.drain() {
                     Ok(()) => {
+                        if pending {
+                            shared.submitted();
+                        }
                         let position = src.position_ms();
                         shared.position_ms.store(position, Ordering::Relaxed);
                         shared.duration_ms.store(position, Ordering::Relaxed);
@@ -1001,7 +1034,6 @@ fn run_audio_worker(
                 spectrum.push_stereo_pcm(&pcm_buf, playout_clock_ms, latency_ms);
                 playout_clock_ms = playout_clock_ms.saturating_add(chunk_ms.max(1));
                 spectrum.flush_due_frames(playout_clock_ms);
-                shared.frame_sequence.fetch_add(1, Ordering::Relaxed);
 
                 // WASAPI 至少打开两个声道。单声道逐帧复制，避免把相邻采样错当左右声道。
                 if src.format_info().channels == 1
@@ -1017,6 +1049,11 @@ fn run_audio_worker(
                     if written == 0 {
                         Err(AudioError::OutputDevice("输出未接收音频".into()))
                     } else {
+                        // A full exclusive packet may straddle two tracks. Only the
+                        // samples beyond the software tail have reached the device.
+                        if written > backend.unsubmitted_frames() {
+                            shared.submitted();
+                        }
                         Ok(())
                     }
                 }) {
@@ -1040,9 +1077,17 @@ fn run_audio_worker(
                 thread::sleep(Duration::from_millis(2));
             }
             Err(e) => {
-                shared
-                    .original_failed
-                    .store(matches!(e, AudioError::OriginalDecode), Ordering::Release);
+                // The range reader exhausted its retries. Resume must reopen it at
+                // the last clock position, never wait on an already-ended worker.
+                let reason = if matches!(e, AudioError::OriginalDecode) {
+                    ORIGINAL_FAILED
+                } else {
+                    READ_FAILED
+                };
+                shared.source_flags.fetch_or(reason, Ordering::Release);
+                current_source = None;
+                overlap = None;
+                shared.next.lock().unwrap().pending = None;
                 *shared.last_error.lock().unwrap() = Some(e.to_string());
                 is_playing = false;
                 shared.is_playing.store(false, Ordering::Relaxed);
@@ -1092,6 +1137,10 @@ mod tests {
             }
             output.extend_from_slice(buf);
             Ok(buf.len() / 2)
+        }
+        fn unsubmitted_frames(&self) -> usize {
+            self.packet_frames
+                .map_or(0, |packet| self.output.lock().unwrap().len() / 2 % packet)
         }
         fn output_latency_ms(&self) -> u64 {
             // 模拟独占整包输出，最后一段还在软件队列里，下一次写入才可能提交。
@@ -1283,6 +1332,7 @@ mod tests {
         let engine = output_failure_at_seam(true);
         assert!(engine.transitioned(7, true));
         assert_eq!(engine.read_clock(), (0, 8000, false));
+        assert_ne!(engine.source_flags() & AWAITING_OUTPUT, 0);
     }
 
     #[test]
