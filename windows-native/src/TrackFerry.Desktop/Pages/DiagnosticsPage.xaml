@@ -55,9 +55,9 @@
                 Background="{ThemeResource TfElevatedBrush}" BorderBrush="{ThemeResource TfBadBrush}" BorderThickness="1">
             <StackPanel Spacing="8">
                 <Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon Glyph="&#xE7BA;" FontSize="14" Foreground="{ThemeResource TfBadBrush}" />
-                        <TextBlock Text="上次闪退" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock Text="上次闪退" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                         <TextBlock x:Name="CrashHeadText" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520" />
                     </StackPanel>
                     <HyperlinkButton x:Name="CrashToggle" HorizontalAlignment="Right" Padding="6,2" Click="OnCrashToggleClick" Foreground="{ThemeResource TfStoneBrush}">

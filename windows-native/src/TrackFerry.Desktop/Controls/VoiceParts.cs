@@ -40,7 +40,6 @@ internal static class VoiceParts
     {
         var t = Text(text, 12.5, "TfInk2Brush");
         t.TextWrapping = TextWrapping.Wrap;
-        t.Margin = new Thickness(4, 0, 4, 0);
         return t;
     }
 
@@ -171,7 +170,7 @@ internal static class VoiceParts
     {
         var b = new Button
         {
-            Content = label, Tag = label, Style = Named(main ? "TfPrimaryButtonStyle" : "TfButtonStyle"), MinWidth = 62, MinHeight = 36, Padding = new Thickness(14, 5, 14, 6),
+            Content = label, Tag = label, Style = Named(main ? "TfPrimaryButtonStyle" : "TfButtonStyle"), MinWidth = 62, MinHeight = 36, Padding = new Thickness(14, 5.5, 14, 5.5),
             CornerRadius = new CornerRadius(18), VerticalAlignment = VerticalAlignment.Center, FontSize = 13,
         };
         if (bad) b.Foreground = Res("TfBadBrush");
@@ -194,7 +193,7 @@ internal static class VoiceParts
 
     public static Grid Head(string title, FrameworkElement? right = null)
     {
-        var g = new Grid { Margin = new Thickness(4, 0, 4, 0), MinHeight = 28, ColumnSpacing = 10 };
+        var g = new Grid { MinHeight = 28, ColumnSpacing = 10 };
         g.ColumnDefinitions.Add(new ColumnDefinition());
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.Children.Add(Text(title, 14, bold: true));

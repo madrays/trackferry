@@ -28,7 +28,7 @@
                 HorizontalAlignment="Right"
                 Click="OnAlwaysOnTopClick"
                 CornerRadius="{StaticResource TfControlRadius}"
-                MinHeight="{StaticResource TfControlHeight}" VerticalAlignment="Center"
+                MinHeight="{StaticResource TfControlHeight}" VerticalAlignment="Center" VerticalContentAlignment="Center"
                 Padding="9,3"
                 Background="{ThemeResource TfElevatedBrush}"
                 BorderBrush="{ThemeResource TfLineBrush}"

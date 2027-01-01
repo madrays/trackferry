@@ -67,9 +67,9 @@
 
                 <!-- 心意榜前三：最亮的三盏灯 -->
                 <StackPanel Spacing="14">
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
-                        <TextBlock Text="心意榜" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                        <TextBlock Text="最亮的三盏灯" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="心意榜" FontSize="20" VerticalAlignment="Center" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                        <TextBlock Text="最亮的三盏灯" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                     </StackPanel>
 
                     <Grid x:Name="PodiumGrid" ColumnSpacing="16">
@@ -85,8 +85,8 @@
                 <StackPanel Spacing="14">
                     <Grid>
                         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <TextBlock Text="光荣墙" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
-                            <TextBlock x:Name="WallTotalHint" Text="一个不落" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                            <TextBlock Text="光荣墙" VerticalAlignment="Center" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock x:Name="WallTotalHint" Text="一个不落" FontSize="12.5" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" VerticalAlignment="Center">

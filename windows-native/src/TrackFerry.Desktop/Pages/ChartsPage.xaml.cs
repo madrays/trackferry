@@ -179,6 +179,23 @@ public sealed partial class ChartsPage : Page
     private string? _boardTabsFor;
     private List<PlatformSpec>? _platformTabsFor;
 
+    // 底线也占高度。标签上方留出同样的距离，字和图标就能在整个按钮里居中。
+    private static Button ChartTab(FrameworkElement label, double gap, out Border line)
+    {
+        line = new Border { Height = 2, CornerRadius = new CornerRadius(1) };
+        label.Margin = new Thickness(0, gap + line.Height, 0, 0);
+        var content = new StackPanel { Spacing = gap };
+        content.Children.Add(label);
+        content.Children.Add(line);
+        return new Button
+        {
+            Content = content,
+            Padding = new Thickness(6, 2, 14, 2),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0)
+        };
+    }
+
     // 第一行：平台 Tab（原厂图标 + 文字 + 2px 强调色底线）
     private void BuildPlatformTabs()
     {
@@ -189,7 +206,6 @@ public sealed partial class ChartsPage : Page
         foreach (var pl in _platforms)
         {
             var target = pl;
-            var content = new StackPanel { Spacing = 6 };
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, VerticalAlignment = VerticalAlignment.Center };
             var logo = new Border
             {
@@ -198,19 +214,10 @@ public sealed partial class ChartsPage : Page
                 CornerRadius = new CornerRadius(5),
                 Child = new Image { Source = BrandAssets.SourceIcon(target.IconKey), Stretch = Stretch.UniformToFill }
             };
-            var label = new TextBlock { Text = target.Name, FontSize = 14.5 };
-            var line = new Border { Height = 2, CornerRadius = new CornerRadius(1) };
+            var label = new TextBlock { Text = target.Name, FontSize = 14.5, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(logo);
             row.Children.Add(label);
-            content.Children.Add(row);
-            content.Children.Add(line);
-            var btn = new Button
-            {
-                Content = content,
-                Padding = new Thickness(6, 4, 14, 2),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0)
-            };
+            var btn = ChartTab(row, 3, out var line);
             btn.Click += async (_, _) =>
             {
                 if (_platformKey == target.Key) return;
@@ -235,18 +242,8 @@ public sealed partial class ChartsPage : Page
         {
             var board = b;
             var key = board.Key;
-            var wrap = new StackPanel { Spacing = 4 };
             var label = new TextBlock { Text = board.Title, FontSize = 13.5 };
-            var line = new Border { Height = 2, CornerRadius = new CornerRadius(1) };
-            wrap.Children.Add(label);
-            wrap.Children.Add(line);
-            var btn = new Button
-            {
-                Content = wrap,
-                Padding = new Thickness(6, 4, 14, 2),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0)
-            };
+            var btn = ChartTab(label, 2, out var line);
             btn.Click += async (_, _) =>
             {
                 if (_boardKey == key) return;
