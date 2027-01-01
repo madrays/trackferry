@@ -92,9 +92,9 @@ type Outcome struct {
 // Reason is err in words fit for a log or a page: only this package's own reasons are told,
 // other errors may carry the platform's address.
 func Reason(err error) string {
-	for _, e := range []error{ErrFetch, ErrNotAudio, ErrNotMP3, ErrTooSmall, ErrTooBig, ErrShort, ErrDiskFull, ErrWrite} {
+	for _, e := range []error{ErrFetch, ErrTimeout, ErrNotAudio, ErrNotMP3, ErrNotForm, ErrTooSmall, ErrTooBig, ErrShort, ErrDiskFull, ErrWrite} {
 		if errors.Is(err, e) {
-			return err.Error()
+			return e.Error()
 		}
 	}
 	return "原因不明"
@@ -569,7 +569,7 @@ func (c *Cache) Keep(ctx context.Context, f *online.Found, asked string, remote 
 	c.one.Lock()
 	defer c.one.Unlock()
 	c.mu.Lock()
-	on, gen, e := c.on, c.gen, c.songs[key]
+	on, gen, e, dir := c.on, c.gen, c.songs[key], c.audio
 	if e != nil {
 		c.answer(e, asked)
 		c.save()
@@ -581,11 +581,14 @@ func (c *Cache) Keep(ctx context.Context, f *online.Found, asked string, remote 
 	if form == "" {
 		form = "mp3"
 	}
-	tmp := filepath.Join(c.audio, key+".part")
+	tmp := filepath.Join(dir, key+".part")
 	defer os.Remove(tmp)
 	n, ctype, err := c.download(ctx, tmp, maxSong, remote, form)
 	if err != nil {
-		if ctx.Err() == nil && e == nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = ErrTimeout
+		}
+		if !errors.Is(ctx.Err(), context.Canceled) && e == nil {
 			c.note(s.Title, false, Reason(err))
 		}
 		return err
@@ -634,6 +637,7 @@ func (c *Cache) Keep(ctx context.Context, f *online.Found, asked string, remote 
 // Why a song was not kept. None carries the platform's address, so they can be logged.
 var (
 	ErrFetch    = errors.New("从平台取音频失败")
+	ErrTimeout  = errors.New("下载整首歌超时")
 	ErrNotAudio = errors.New("平台没有给出音频")
 	ErrNotMP3   = errors.New("平台给的不是 MP3")
 	ErrNotForm  = errors.New("服务器给的文件和它说的格式对不上")
@@ -672,7 +676,7 @@ func (c *Cache) fetch(ctx context.Context, to string, most int64, remote Opener,
 	if need < 0 {
 		need = 20 << 20
 	}
-	if left, err := c.free(c.audio); err == nil && left < need+keepFree {
+	if left, err := c.free(filepath.Dir(to)); err == nil && left < need+keepFree {
 		return 0, "", ErrDiskFull
 	}
 	var head [12]byte

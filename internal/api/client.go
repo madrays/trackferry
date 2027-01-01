@@ -105,6 +105,7 @@ func (s *Server) mountClientV1(mux *http.ServeMux) {
 	dev("GET "+clientAPI+"/folders/tree", s.clientFoldersTree)
 	dev("GET "+clientAPI+"/folders/{id}", s.clientFolderDetail)
 	dev("GET "+clientAPI+"/stream/{ref}", s.clientStream(false))
+	dev("PUT "+clientAPI+"/online/progress", s.clientOnlineProgress)
 	dev("GET "+clientAPI+"/download/{ref}", s.clientStream(true))
 	dev("GET "+clientAPI+"/cover/{id...}", s.clientCover)
 	dev("GET "+clientAPI+"/mv", s.mvList)

@@ -157,7 +157,7 @@ func localRoute(pattern string) bool {
 		"GET " + clientAPI + "/cover/{id...}", "GET " + clientAPI + "/search", "GET " + clientAPI + "/lyrics",
 		"GET " + clientAPI + "/tracks/{id}/lyrics", "PUT " + clientAPI + "/lyrics/offset", "PUT " + clientAPI + "/tracks/{id}/lyrics/offset",
 		"GET " + clientAPI + "/tracks/{id}/lyrics/candidates", "PUT " + clientAPI + "/tracks/{id}/lyrics/choice",
-		"GET " + clientAPI + "/online/lyrics/candidates", "PUT " + clientAPI + "/online/lyrics/choice",
+		"PUT " + clientAPI + "/online/progress", "GET " + clientAPI + "/online/lyrics/candidates", "PUT " + clientAPI + "/online/lyrics/choice",
 		"GET " + clientAPI + "/favorites", "POST " + clientAPI + "/favorites", "DELETE " + clientAPI + "/favorites",
 		"GET " + clientAPI + "/playlists", "GET " + clientAPI + "/playlists/{id}", "PUT " + clientAPI + "/playlists/{id}/progress",
 		"GET " + clientAPI + "/playlists/export.zip", "GET " + clientAPI + "/playlists/{guid}/export", "POST " + clientAPI + "/playlists/import/preview", "POST " + clientAPI + "/playlists/import/commit",

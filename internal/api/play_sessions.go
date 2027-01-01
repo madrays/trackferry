@@ -17,7 +17,6 @@ import (
 	"trackferry/internal/names"
 	"trackferry/internal/playlist"
 	"trackferry/internal/sessions"
-	"trackferry/internal/store"
 )
 
 // 播放会话：这台设备自己的播放列表，存在服务端，设备只拿眼前一段。
@@ -101,12 +100,8 @@ func (s *Server) sessionOwner(w http.ResponseWriter, r *http.Request) (sessions.
 		writeError(w, http.StatusServiceUnavailable, "no_sessions", "播放列表服务暂不可用")
 		return sessions.Owner{}, false
 	}
-	p, _ := principalFromContext(r.Context())
-	switch {
-	case p.Kind == PrincipalUser && p.DeviceID != "":
-		return store.AppOwner(p.UserID, p.DeviceID), true
-	case p.Kind == PrincipalUser && p.SessionToken != "":
-		return store.WebOwner(p.UserID, p.SessionToken), true
+	if owner := playbackOwner(r); owner.Device != "" {
+		return owner, true
 	}
 	writeError(w, http.StatusForbidden, "forbidden", "只有登录的浏览器或客户端有自己的播放列表")
 	return sessions.Owner{}, false
@@ -768,6 +763,17 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		sessionError(w, err)
 		return
+	}
+	if res.Reported {
+		cur := res.State.Current
+		var key, entry string
+		if cur.Song.Online != nil {
+			key = cur.Song.Online.Key
+		}
+		if strings.HasPrefix(owner.Device, "web:") {
+			entry = fmt.Sprintf("%s:%d:%d", id, cur.Round, cur.Slot)
+		}
+		s.localProgress(owner, key, entry, res.State.PositionMS, !ops[len(ops)-1].Paused)
 	}
 	out := sessionViewOf(res.State)
 	out.Gone, out.Playing, out.Skipped = res.Gone, res.Playing, skipped

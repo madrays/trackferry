@@ -47,6 +47,8 @@
 
 `POST /api/client/v1/update/app` 准备服务端当前版本的安装包，`GET /api/client/v1/update/app/file` 下载。安装包就绪时返回 SHA-256 和签名，下载响应支持 `Range`、`If-Range`，`ETag` 为包的 SHA-256。已登录的网页也可以准备和下载安装包。实时连接携带平台参数时，状态变化通过 `update` 事件发送。细节见 [原生客户端 API](openapi-client-v1.yaml)。
 
+`PUT /api/client/v1/online/progress` 供安卓手机和 Windows 在本机实际播放线上歌时使用，包括没有歌单的单曲。设备令牌鉴权，纯听成员也可用。请求示例为 `{"online":"test:1","play":7,"position_ms":5000}`。曲目键与取流引用去掉 `online:` 后相同，`play` 是客户端每次重新点歌分配的正整数。开始出声时和播放期间约每 5 秒报一次播放器位置。返回 `{"done":true}` 时这次播放可以停止报告。保存异步进行，结果以管理员在 `/api/storage` 看到的 `songs.last` 为准。旧服务端无此接口时播放照常。网页用播放会话的 `at`，电视和车机用 `/api/tv/v1/sync`，无需调用这个接口。
+
 `GET /api/client/v1/playlists/{id}` 的 `entries[].track` 与 `tracks[]` 都使用 `ClientTrack`。曲库歌曲带可选的 `media_version`，在线和暂不可播条目保持原有字段与顺序。
 
 ## 无需登录

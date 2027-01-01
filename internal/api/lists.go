@@ -238,6 +238,9 @@ func (s *Server) playlistProgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "playlist_progress", err.Error())
 		return
 	}
+	if user, _ := principalFromContext(r.Context()); user.DeviceID != "" {
+		s.localProgress(playbackOwner(r), p.Online, "", p.Position, !p.Finished)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

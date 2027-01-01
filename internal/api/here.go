@@ -19,43 +19,46 @@ import (
 	"trackferry/internal/takeover"
 )
 
-// Songs heard in the browser that shows the page.
+// 网页、原生客户端和电视的本机播放共用在线版本解析。
 
 // heardFor is how long the address of an online song is used again. A browser asks for a song
 // in several pieces.
 const heardFor = 20 * time.Minute
 
 type here struct {
-	mu    sync.Mutex
-	found map[string]*heard
+	mu      sync.Mutex
+	found   map[string]*heard
+	streams map[localSong]localStream
+	plays   map[store.PlayOwner]*localPlay
+	now     func() time.Time // 测试用同一个时钟推进取流和进度
 }
 
 type heard struct {
-	once  sync.Once
-	at    time.Time
-	open  stream.Opener
-	label string
-	err   error
+	once sync.Once
+	at   time.Time
+	rt   *routing.Route
+	err  error
 }
 
 // take finds an online song, once for all the pieces of it.
-func (h *here) take(key string, find func() (stream.Opener, string, error)) *heard {
+func (h *here) take(key string, find func() (*routing.Route, error)) *heard {
 	h.mu.Lock()
+	now := h.clock()
 	for k, x := range h.found {
-		if time.Since(x.at) > heardFor {
+		if now.Sub(x.at) > heardFor {
 			delete(h.found, k)
 		}
 	}
 	x := h.found[key]
 	if x == nil {
-		x = &heard{at: time.Now()}
+		x = &heard{at: now}
 		if h.found == nil {
 			h.found = map[string]*heard{}
 		}
 		h.found[key] = x
 	}
 	h.mu.Unlock()
-	x.once.Do(func() { x.open, x.label, x.err = find() })
+	x.once.Do(func() { x.rt, x.err = find() })
 	if x.err != nil {
 		h.drop(key, x)
 	}
@@ -68,6 +71,54 @@ func (h *here) drop(key string, x *heard) {
 	if h.found[key] == x {
 		delete(h.found, key)
 	}
+}
+
+// 只复用选好的版本。每次从头播放时重新打开，才会用到刚存好的副本。
+func (s *Server) takeOnline(r *http.Request, key string) *heard {
+	return s.here.take(key, func() (*routing.Route, error) {
+		// 同一首的其他请求可能还在等，不跟着第一个请求取消。
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+		defer cancel()
+		title, artist := r.URL.Query().Get("title"), r.URL.Query().Get("artist")
+		if len(title)+len(artist) > 600 {
+			title, artist = "", ""
+		}
+		f, err := s.Router.TakeOnline(ctx, key, title, artist)
+		if err != nil {
+			return nil, err
+		}
+		return routing.FromOnline(f), nil
+	})
+}
+
+func (s *Server) proxyOnline(w http.ResponseWriter, r *http.Request, key string, x *heard, download, preload bool) {
+	owner := playbackOwner(r)
+	song := localSong{owner, key}
+	rng := strings.ReplaceAll(r.Header.Get("Range"), " ", "")
+	// 拖动和断点续传必须沿用这次播放选好的字节流。预取另开，不影响正式播放。
+	var open stream.Opener
+	if !preload && !download && rng != "" && !strings.HasPrefix(rng, "bytes=0-") {
+		open = s.here.continueStream(song, x.rt)
+	}
+	if open == nil {
+		open = s.Dispatcher.Open(x.rt, online.Player{Browser: true})
+	}
+	s.Stream.ProxyHere(w, r, func(ctx context.Context, span string) (*http.Response, error) {
+		resp, err := open(ctx, span)
+		if err != nil {
+			if ctx.Err() == nil && !preload {
+				s.here.drop(key, x)
+			}
+			return nil, err
+		}
+		// 取到音频只记下实际版本。HEAD、短探测、离线下载不建立播放记录。
+		if !download && owner.Device != "" && r.Method == http.MethodGet &&
+			(resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent) &&
+			(resp.ContentLength < 0 || resp.ContentLength > 1024) {
+			s.here.loaded(song, x.rt, open, preload)
+		}
+		return resp, nil
+	}, key, x.rt.Label())
 }
 
 // 预取只尝试已知、启用且可播的原版本。正式取歌的 TakeOnline 还会换源、记下
@@ -101,8 +152,7 @@ func (s *Server) preloadOnline(w http.ResponseWriter, r *http.Request, key strin
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	rt := routing.FromOnline(f)
-	s.Stream.ProxyHere(w, r, s.Dispatcher.Open(rt, online.Player{Browser: true}), key, rt.Label())
+	s.proxyOnline(w, r, key, &heard{rt: routing.FromOnline(f)}, false, true)
 }
 
 // hereAudio sends a song to the browser: ?track= one of the library, ?online= one a search has
@@ -128,21 +178,7 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "no_audio", "这首放不了")
 			return
 		}
-		x := s.here.take(key, func() (stream.Opener, string, error) {
-			// Others may be waiting for it too, so it does not end with this request.
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
-			defer cancel()
-			title, artist := r.URL.Query().Get("title"), r.URL.Query().Get("artist")
-			if len(title)+len(artist) > 600 {
-				title, artist = "", ""
-			}
-			f, err := s.Router.TakeOnline(ctx, key, title, artist)
-			if err != nil {
-				return nil, "", err
-			}
-			rt := routing.FromOnline(f)
-			return s.Dispatcher.Open(rt, online.Player{Browser: true}), rt.Label(), nil
-		})
+		x := s.takeOnline(r, key)
 		switch {
 		case errors.Is(x.err, online.ErrGone):
 			writeError(w, http.StatusNotFound, "gone", x.err.Error())
@@ -151,13 +187,7 @@ func (s *Server) hereAudio(w http.ResponseWriter, r *http.Request) {
 		case x.err != nil:
 			writeProblem(w, 502, "no_audio", "这首放不了："+x.err.Error(), online.Failure(key, x.err, "本机播放 · HTTP 502"))
 		default:
-			s.Stream.ProxyHere(w, r, func(ctx context.Context, rng string) (*http.Response, error) {
-				resp, err := x.open(ctx, rng)
-				if err != nil && ctx.Err() == nil { // addresses do not last: the next request finds a new one
-					s.here.drop(key, x)
-				}
-				return resp, err
-			}, key, x.label)
+			s.proxyOnline(w, r, key, x, false, false)
 		}
 		return
 	}

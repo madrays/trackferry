@@ -1385,6 +1385,49 @@ paths:
               schema:
                 $ref: '#/components/schemas/LibrarySyncResponse'
 
+  /api/client/v1/online/progress:
+    put:
+      summary: 报告本机正在播放的线上歌和实际位置
+      description: 仅在实际播放时报告。服务端按设备关联此前取到的版本，判断是否已听满约 20 秒。不改歌单断点，不接受音频地址。
+      tags: [Media]
+      security:
+        - DeviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [online, play, position_ms]
+              properties:
+                online:
+                  type: string
+                  description: 曲目键，与取流引用去掉 online 前缀后相同
+                play:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: 这次播放的编号，每次重新点歌换一个
+                position_ms:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 604800000
+      responses:
+        '200':
+          description: done 为 true 时本次播放可以停止报告，实际留存结果见缓存与空间
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  done:
+                    type: boolean
+        '400':
+          description: 无效的曲目、播放编号或位置
+        '401':
+          description: 设备令牌无效
+
   /api/client/v1/stream/{ref}:
     get:
       summary: 在线音频流（支持 Range 断点续传、ETag 与音质转码）

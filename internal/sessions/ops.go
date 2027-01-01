@@ -38,7 +38,8 @@ type Op struct {
 
 // Result 是一批操作之后的样子。
 type Result struct {
-	State State
+	State    State
+	Reported bool // 末项是这次新接纳的位置，非过期、重发或编辑附带的旧位置
 	// 设备该怎么出声：Play 换到当前这首，Stop 停下，Keep 不用动。只有删掉正在放的那首才不是 Keep；
 	// 同一个 Key 重发时照第一次的说，和这批无关的旧删除不提。
 	Step    playlist.Step
@@ -66,6 +67,7 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 		was := e.state()
 		asked := map[uint64]bool{} // 这一批里已经算过的键
 		for _, op := range ops {
+			out.Reported = false
 			op.Slot, op.After = e.slotOf(op.Song, op.Slot), e.slotOf(op.AfterSong, op.After)
 			if op.Do == At {
 				e.moveTo(s, op, &out)
@@ -150,6 +152,7 @@ func (e *session) moveTo(s *Service, op Op, out *Result) {
 		return
 	}
 	e.position, out.Step = op.PositionMS, playlist.Keep
+	out.Reported = true
 	if op.Paused || was.Slot != op.Slot || was.Round != op.Round {
 		s.later(e, turnDelay)
 	} else {
