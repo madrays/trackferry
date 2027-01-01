@@ -6,8 +6,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"trackferry/internal/live"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
+	"trackferry/internal/xiaomi"
 )
 
 func TestLateProbeKeepsPlaying(t *testing.T) {
@@ -67,4 +69,52 @@ func TestLateProbeKeepsPlaying(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A paused WMA player may report playing well before it takes any audio.
+func TestHeadBeforeDelayedAudioKeepsClockPaused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, _, q, _ := queueSetup(t)
+		sp := newSpeaker()
+		start := time.Now()
+		e := New(&sleepReadSpeaker{&sleepSpeaker{fakeSpeaker: sp}, func(p *xiaomi.PlayStatus) {
+			if time.Since(start) < 2*time.Minute {
+				p.Status = xiaomi.PlayPaused
+			}
+		}}, d.Store, d.Log, DefaultTiming)
+		e.checks = nil
+		d.Engine = e
+		defer finishSleepRun(e, q.dev)
+		srv := d.Streams.(*stream.Server)
+		h, err := srv.Tone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Duration = 3 * time.Minute
+		r := resumableSleepSong(sp, h.Duration)
+		hub := live.New()
+		r.Trace = hub.Begin(live.Flow{DeviceID: q.dev, Kind: "push"})
+		r.Follows, r.Ended = true, d.turn(q)
+		r.Track.WMA, r.Track.Fetched, r.Track.Lost, r.Track.Restarted = true, h.Fetched(), h.Lost, h.Restarted()
+		ApplyTrackRoute(&r.Track, h, store.Device{}, srv)
+		run, err := e.Start(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-sp.fetch
+		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("HEAD", h.URL, nil))
+		time.Sleep(140 * time.Second)
+		if p := hub.Flows()[0].Player; !h.Lost() || p == nil || !p.Held || p.Elapsed != 0 {
+			t.Errorf("HEAD and playing status advanced the clock: %+v", p)
+		}
+		srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", h.URL, nil))
+		time.Sleep(h.Duration - time.Second)
+		if !e.IsRun(q.dev, run.ID) || len(sp.urls()) != 1 {
+			t.Error("started counting at the early playing status")
+		}
+		time.Sleep(25 * time.Second)
+		if next := d.Queue(q.dev); next == nil || next.At != 2 || len(sp.urls()) != 2 {
+			t.Fatal("did not advance after actual playback")
+		}
+	})
 }
