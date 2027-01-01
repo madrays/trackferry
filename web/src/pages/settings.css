@@ -737,8 +737,7 @@
   .hook-help dl div { grid-template-columns: minmax(0, 1fr); }
 }
 
-#set-folder .st-body { gap: 8px; padding-inline: 28px; padding-bottom: 14px; }
-#set-folder .st-aside { padding-inline: 28px; }
+#set-folder .st-body { gap: 8px; padding-bottom: 14px; }
 .folder-scan { display: grid; gap: 10px; padding-block: 12px 10px; border-top: 1px solid var(--line); }
 .folder-toolbar, .folder-interval { display: flex; align-items: center; gap: 8px 12px; }
 .folder-toolbar { flex-wrap: wrap; justify-content: space-between; }
@@ -797,11 +796,9 @@
 .lib-more svg { flex: none; transform: rotate(-90deg); }
 .lib-more[aria-expanded=true] svg { transform: none; }
 @media (max-width: 860px) {
-  #set-folder .st-body, #set-folder .st-aside { padding-inline: 18px; }
   .folder-details > details > summary, .folder-search { min-height: 44px; }
 }
 @media (max-width: 380px) {
-  #set-folder .st-body, #set-folder .st-aside { padding-inline: 14px; }
   .folder-interval { gap: 6px; }
   .folder-interval > span:first-child { font-size: 13px; white-space: nowrap; }
   .folder-interval .choose { min-width: 0; }
@@ -936,7 +933,8 @@
 .push-line input { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font-size: 16px; } .push-line input::placeholder { color: var(--ink3); } .push-line:focus-within:has(input) { box-shadow: inset 0 0 0 1.5px rgb(var(--ink-rgb) / .35); border-radius: 20px; }
 .push-code { position: relative; border-radius: 20px; background: var(--well); } .push-code pre { margin: 0; padding: 16px 18px; overflow-x: auto; scrollbar-width: none; color: var(--ink2); font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, monospace; } .push-code pre b { color: var(--ink); font-weight: 500; } .push-code footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 8px 8px 18px; color: var(--ink2); font-size: 13px; }
 .st-body.fold-list { display: grid; gap: 10px; padding-inline: 0; }
-.fold-sheet .sheet-body { padding: 4px 22px calc(20px + env(safe-area-inset-bottom)); }
+.sheet.fold-sheet { --sheet-row-pad: 0px; }
+.fold-sheet .sheet-body { padding-block: 4px calc(20px + env(safe-area-inset-bottom)); }
 .fold-list > ul, .fold-browse { margin: 0; padding: 0; list-style: none; }
 .fold-list > ul > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .fold-list li > div { display: grid; gap: 2px; min-width: 0; }

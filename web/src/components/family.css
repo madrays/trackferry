@@ -10,10 +10,10 @@
 /* 头像 */
 
 /* 弹窗：材质沿用系统 .sheet.glass（--sheet-bg 与同样的模糊、描边），这里只管尺寸和排版 */
-.sheet.fam-sheet { display: flex; }
+.sheet.fam-sheet { --sheet-inset: 26px; display: flex; }
 .fam-sheet .sheet-in { display: flex; flex-direction: column; min-height: 0; width: 100%; }
-.fam-sheet .sheet-head { padding-inline: 26px 16px; }
-.fam-sheet .sheet-body { flex: 1 1 auto; min-height: 0; padding: 2px 26px 24px; }
+.fam-sheet .sheet-head { padding-right: 16px; }
+.fam-sheet .sheet-body { flex: 1 1 auto; min-height: 0; padding: 2px var(--sheet-inset) 24px; }
 .sheet.fam-grants-sheet { width: min(720px, calc(100vw - 32px)); max-height: min(88svh, 860px); }
 
 /* 管理大弹窗：左栏成员，右栏详情，两栏各自滚动 */
@@ -122,16 +122,17 @@
 
 @media (max-width: 760px) {
   .sheet.fam-manager { width: auto; height: 90svh; }
-  .sheet.fam-grants-sheet { width: auto; max-height: 90svh; }
-  .fam-sheet .sheet-body { padding: 2px 18px calc(20px + env(safe-area-inset-bottom)); }
+  .sheet.fam-sheet { --sheet-inset: 24px; }
+  .sheet.fam-grants-sheet { --sheet-inset: 18px; width: auto; max-height: 90svh; }
+  .fam-sheet .sheet-body { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .fam-manager .sheet-body { padding: 0; }
-  .fam-sheet .sheet-head { padding-inline: 24px 14px; }
+  .fam-sheet .sheet-head { padding-right: 14px; }
   /* 手机：一层一层进，列表和详情不并排 */
   .fam-shell { grid-template-columns: minmax(0, 1fr); }
   .fam-nav { border-right: 0; padding: 4px 14px calc(20px + env(safe-area-inset-bottom)); }
   .fam-shell:not(.at-home) .fam-nav { display: none; }
   .fam-shell.at-home .fam-main { display: none; }
-  .fam-main { padding: 0 18px calc(24px + env(safe-area-inset-bottom)); }
+  .fam-main { padding: 0 var(--sheet-inset) calc(24px + env(safe-area-inset-bottom)); }
   .fam-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px -6px; padding: 8px 6px; border: 0; background: none; color: var(--stone); font-size: 14.5px; font-weight: 540; cursor: pointer; }
   .fam-tabs button { padding: 0 10px; font-size: 14px; }
   .fam-sec { padding: 14px; }

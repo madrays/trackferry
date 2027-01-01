@@ -1605,6 +1605,9 @@
   flex-direction: column;
 }
 
+.folders-mobile-drawer .folders-tree-head { padding-inline: var(--sheet-row-pad); }
+.folders-mobile-drawer .folders-tree-bar { padding-inline: 0; }
+
 /* 曲库首页入口 */
 
 .lib-shortcuts {

@@ -1,8 +1,8 @@
-.experience-sheet .card-actions { justify-content: flex-end; padding: 14px 12px 6px; }
+.experience-sheet .card-actions { justify-content: flex-end; padding: 14px var(--sheet-row-pad) 6px; }
 .experience-sheet .picks small { white-space: normal; }
 .experience-sheet .picks + .picks { margin-top: 12px; border-top: 1px solid rgb(var(--ink-rgb) / .08); }
-.experience-sheet .field { margin-inline: 12px; }
-.experience-sheet .field-error { margin: 8px 12px; }
+.experience-sheet .field { margin-inline: var(--sheet-row-pad); }
+.experience-sheet .field-error { margin: 8px var(--sheet-row-pad); }
 .experience-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; border: 0; padding: 6px 14px; color: var(--ink); background: none; font-size: 16px; text-align: left; }
 .experience-row b { font-weight: 560; }
 .experience-row span { margin-inline-start: auto; font-size: 14px; color: var(--ink2); }

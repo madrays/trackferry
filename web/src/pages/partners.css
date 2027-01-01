@@ -204,7 +204,7 @@ i[data-top] { background: rgb(var(--ok-rgb) / .16); color: var(--ok); }
   .pt-step small { font-size: 10px; letter-spacing: 0; }
   .pt-search input { width: 110px; }
   .pt-pass { padding-inline: 18px; }
-  .pt-pass-x { display: block; top: 10px; right: 10px; }
+  .pt-pass-x { display: grid; place-items: center; top: 10px; right: 10px; }
   .pt-pass header { padding-right: 40px; }
   .pt-pass-face .pf-face { width: 124px; height: 124px; }
 }
