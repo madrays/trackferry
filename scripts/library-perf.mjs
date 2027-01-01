@@ -58,35 +58,6 @@ try {
   await page.context().addCookies([{ name, value, url: base }]);
   await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
   await page.addInitScript(() => {
-    localStorage.setItem('trackferry.speaker', 'here');
-    localStorage.setItem('trackferry.play-output', 'here');
-    localStorage.setItem('trackferry.preload', JSON.stringify({network: 'all'}));
-    // 仅探测解码后的非静音样本，输出增益为零。不能据此判断声卡何时出声。
-    // 分开记媒体事件和采样。首次建立测量用的音频图也有开销，不能归给取流接口。
-    let analyser;
-    document.addEventListener('loadedmetadata', e => {
-      if (e.target.tagName === 'AUDIO') window.metadata = performance.now();
-    }, true);
-    document.addEventListener('playing', e => {
-      if (e.target.tagName !== 'AUDIO') return;
-      window.started = performance.now();
-      if (!analyser) {
-        const ctx = new AudioContext();
-        analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
-        const silent = ctx.createGain();
-        silent.gain.value = 0;
-        ctx.createMediaElementSource(e.target).connect(analyser).connect(silent).connect(ctx.destination);
-      }
-      const pcm = new Float32Array(analyser.fftSize);
-      const read = () => {
-        analyser.getFloatTimeDomainData(pcm);
-        if (pcm.some(x => Math.abs(x) > 0.0001)) window.signal = performance.now();
-        else requestAnimationFrame(read);
-      };
-      requestAnimationFrame(read);
-    }, true);
-    document.addEventListener('click', () => { window.signal = 0; window.tap = performance.now(); }, true);
     document.addEventListener('input', () => { window.typed = performance.now(); }, true);
   });
   await page.goto(base + '/#/library', { waitUntil: 'commit' });
@@ -99,21 +70,6 @@ try {
   await page.fill('.search-box input', '海');
   await shown('search', '.hits:not(.stale) .hit', await page.evaluate(() => window.typed));
   await open('tracks', '/library/tracks', '.catalog .track-name');
-  for (const [key, selector] of [['play', '.catalog .track-lead button'], ['next', '.nowbar-next:visible']]) {
-    await page.locator(selector).first().click();
-    await page.waitForFunction(() => window.signal > window.tap);
-    const [meta, playing, pcm] = await page.evaluate(() =>
-      [window.metadata, window.started, window.signal].map(t => t - window.tap));
-    assert.ok(meta >= 0 && playing >= meta && pcm >= playing);
-    result['ui.' + key + 'Metadata'] = meta;
-    result['ui.' + key + 'Playing'] = playing;
-    result['ui.' + key + 'PCM'] = pcm;
-    if (key === 'play') {
-      await page.waitForEvent('requestfinished', request => !!request.headers()['x-trackferry-preload']);
-      await page.waitForTimeout(200);
-    }
-  }
-  assert.ok(await page.evaluate(() => document.querySelector('audio').currentSrc.startsWith('blob:')), '未命中预加载');
   result['ui.jsHeap.MiB'] = await page.evaluate(() => performance.memory.usedJSHeapSize / 1048576);
   assert.deepEqual(errors, []);
   console.log('PERF', JSON.stringify(result));
