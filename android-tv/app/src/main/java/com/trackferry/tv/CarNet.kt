@@ -210,7 +210,7 @@ internal fun MediaItem.song(): NasTrack? {
     val ref = identity ?: return null
     val id = ref.toLongOrNull()
     val more = mediaMetadata.extras
-    return NasTrack(id ?: 0, mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.albumTitle?.toString().orEmpty(), "", 0,
+    return NasTrack(id ?: 0, mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.albumTitle?.toString().orEmpty(), more?.getString("album_id").orEmpty(), 0,
         more?.getString("cover").orEmpty(), if (id == null) ref else "", more?.getString("source").orEmpty(), origin = more?.getString("origin").orEmpty(), byName = more?.getBoolean("by_name") == true)
 }
 

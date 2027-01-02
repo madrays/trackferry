@@ -36,6 +36,8 @@ class PlaybackService : MediaSessionService() {
         // Activity and service share a process. Large catalogs stay out of Binder bundles.
         // The session controller may receive a serialized exception without the HTTP body.
         internal val refusals = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+        internal var localQueue: Player? = null
+            private set
         internal var playCatalog: ((List<NasTrack>, Int, Boolean, ListeningQueue?, Long) -> Boolean)? = null
             private set
         internal var stopPlayback: (() -> Unit)? = null
@@ -65,6 +67,7 @@ class PlaybackService : MediaSessionService() {
         CarMode.load(this) // 可能由系统的媒体键先叫起来，那时界面还没读过
         ahead = NextAudio(applicationContext, scope)
         player = buildPlayer()
+        localQueue = player
         ahead.attach(player)
         ahead.watch()
         clearPreload = ahead::clear
@@ -167,6 +170,7 @@ class PlaybackService : MediaSessionService() {
             if (old.mediaItemCount > 0) next.setMediaItems(List(old.mediaItemCount, old::getMediaItemAt), old.currentMediaItemIndex, old.currentPosition)
             next.playWhenReady = old.playWhenReady && !ended
             player = next
+            localQueue = next
             ahead.attach(next)
             remote?.replacePlayer(next)
             session?.player = next
@@ -200,6 +204,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        localQueue = null
         playCatalog = null
         clearPreload = null
         ahead.close()

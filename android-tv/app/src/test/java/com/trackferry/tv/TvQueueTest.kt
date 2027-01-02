@@ -1,0 +1,39 @@
+package com.trackferry.tv
+
+import androidx.media3.exoplayer.ExoPlayer
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class TvQueueTest {
+    private fun song(id: Long) = CarPageKit.song(id).copy(artist = "歌手", album = "专辑")
+    private fun withQueue(test: (ExoPlayer) -> Unit) {
+        val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build()
+        try {
+            player.setMediaItems(listOf(1L, 2L, 1L).map { song(it).mediaItem(true) }, 1, 5400)
+            test(player)
+        } finally { player.release() }
+    }
+
+    @Test fun relatedGroupsAndAppend() = withQueue { player ->
+        val now = player.snapshot()
+        val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },
+            listOf(song(1), song(3), song(4).copy(album = "别的")),
+            listOf(song(5).copy(artist = "同名专辑"), song(6).copy(restricted = true)),
+            listOf(song(3), song(7), song(8).copy(title = "歌 7")))
+        assertEquals(listOf(3L, 4L, 7L), groups.flatMap { it.songs }.map { it.id })
+        assertFalse(player.enqueue(List(MAX_QUEUE) { song(5) }))
+        assertTrue(player.matches(now))
+        assertTrue(player.enqueue(groups.flatMap { it.songs }))
+        assertFalse(player.matches(now))
+        assertEquals(now.mediaId, player.currentMediaItem?.mediaId)
+        assertEquals(5400L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertEquals("7", player.getMediaItemAt(5).identity)
+    }
+}

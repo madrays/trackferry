@@ -533,6 +533,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         playback.state == Player.STATE_IDLE -> "等待播放"
         else -> "已暂停"
     }
+    var related by remember(playback.mediaId, nas?.pairing) { mutableStateOf(false) }
+    if (related && nas != null) RelatedSongs(nas, playback) { related = false }
     val preset by SoundSettings.preset.collectAsState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 580.dp
@@ -607,6 +609,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         tech?.let { t -> if (t.label.isNotBlank()) TopTool("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
                         TopTool(if (preset == "off") "均衡器" else eqPreset(preset).label, TvGlyph.Equalizer, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
                         if (talk.items.isNotEmpty()) TopTool("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
+                        if (nas != null && nasKey != null && !offline) TopTool("顺着听", TvGlyph.Play) { related = true }
                         TopTool("舞台", TvGlyph.Screen, Modifier.focusRequester(stageFocus)) { stageOpen = true }
                         TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
                     } else if (panel == PlayerPanel.Lyrics) {
