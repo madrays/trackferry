@@ -74,9 +74,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
     public async Task<(bool? Enabled, bool Available, string Error)> FoldersViewAsync(bool? enabled = null, CancellationToken ct = default)
     {
         if (!HomeControlAllowed) return (null, false, "当前模式无法修改文件夹视图");
-        var (ok, doc, error) = enabled is bool value
-            ? await SendJsonWithBodyAsync(HttpMethod.Put, "/api/library/folders/setting", new { enabled = value }, ct)
-            : (true, await GetFoldersTreeJsonAsync(ct, summary: true), "");
+        (bool ok, JsonDocument? doc, string error) = (true, null, "");
+        if (enabled is bool value)
+            (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Put, "/api/library/folders/setting", new { enabled = value }, ct);
+        else
+        {
+            try { doc = await GetFoldersTreeJsonAsync(ct, summary: true); }
+            catch (HttpRequestException) { return (null, false, "未能读取文件夹视图设置"); }
+        }
         using (doc)
         {
             var prefix = enabled == null ? "" : "folders_";

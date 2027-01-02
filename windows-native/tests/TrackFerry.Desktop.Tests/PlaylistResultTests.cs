@@ -65,9 +65,12 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.False(body.RootElement.GetProperty("enabled").GetBoolean());
         _reply = _ => (200, "{}");
         Assert.Null((await api.FoldersViewAsync()).Enabled);
+        _reply = _ => (404, "{}");
+        Assert.Null((await api.FoldersViewAsync()).Enabled);
+        Assert.Equal(4, _calls.Count);
         api.HomeControlAllowed = false;
         Assert.Null((await api.FoldersViewAsync(true)).Enabled);
-        Assert.Equal(3, _calls.Count);
+        Assert.Equal(4, _calls.Count);
     }
 
     [Fact]
