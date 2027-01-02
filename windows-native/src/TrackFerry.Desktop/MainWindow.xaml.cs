@@ -113,7 +113,11 @@ public sealed partial class MainWindow : Window
         SidebarCard.Visibility = Visibility.Collapsed;
         FloatingPlayerCapsule.Visibility = ArtworkLayer.Visibility = Visibility.Collapsed;
         _services.Mv.Changed += OnMvChanged;
-        Closed += (_, _) => _services.Mv.Changed -= OnMvChanged;
+        Closed += (_, _) =>
+        {
+            _services.Mv.Changed -= OnMvChanged;
+            ReleaseVideoWindow();
+        };
         GlobalCommentsDrawer.IsOpenChanged += (_, open) => _immersiveOverlayPage?.SetCommentsDrawerOpen(open);
         Activated += async (_, args) =>
         {
@@ -605,7 +609,13 @@ public sealed partial class MainWindow : Window
 
     private void OnMvChanged()
     {
-        if (_services.Mv.Show is not null || !_mvFromList) return;
+        if (_services.Mv.Show is not null)
+        {
+            _compactView?.Refresh();
+            return;
+        }
+        ReleaseVideoWindow();
+        if (!_mvFromList) return;
         _mvFromList = false;
         var back = _returnFromMv;
         _returnFromMv = null;
@@ -624,7 +634,7 @@ public sealed partial class MainWindow : Window
 
     public void CloseImmersiveOverlay()
     {
-        _services.Mv.Close(); // 播放页收起，MV 也一起关
+        if (!VideoDetached) _services.Mv.Close();
         SyncMvChrome(mvActive: false, dragRegion: null, highContrast: false);
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
         if (!_stageOpen || _immersiveOverlayPage == null) return;
@@ -2035,7 +2045,7 @@ public sealed partial class MainWindow : Window
             ToggleImmersiveFullScreen();
             args.Handled = true;
         }
-        else if (_services.Mv.Show is not null)
+        else if (!VideoDetached && _services.Mv.Show is not null)
         {
             _services.Mv.Close();
             args.Handled = true;

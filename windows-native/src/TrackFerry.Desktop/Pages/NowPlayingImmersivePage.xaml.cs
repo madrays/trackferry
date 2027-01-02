@@ -425,10 +425,10 @@ public sealed partial class NowPlayingImmersivePage : Page
     }
 
     /// <summary>MV 开着时歌曲那几层整个收起，看不见也按不到；关掉再摆回来。</summary>
-    private void OnMvChanged()
+    internal void OnMvChanged()
     {
         if (_secondary) return;
-        var open = _services.Mv.Show is not null;
+        var open = _services.Mv.Show is not null && _services.MainWindow?.VideoDetached != true;
         if (open != _mvOpen)
         {
             _mvOpen = open;

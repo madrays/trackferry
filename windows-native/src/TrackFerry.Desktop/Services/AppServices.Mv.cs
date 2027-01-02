@@ -89,12 +89,21 @@ public sealed partial class AppServices
         if (Mv.Show is null or { Phase: MvPhase.Held or MvPhase.Blocked or MvPhase.Failed }) PlaybackStore.ReturnMvOutput();
     }
 
+    private bool? _compactShown;
+    internal void SetCompactShown(bool? shown)
+    {
+        _compactShown = shown;
+        UpdateVideoVisibility();
+    }
+
+    private void UpdateVideoVisibility() => Mv.SetDisplayVisibility(_windowShown, _compactShown, _sessionLocked);
+
     /// <summary>主窗口最小化或收进托盘就停下，不转成只放声音。</summary>
     internal void SetWindowShown(bool shown)
     {
         if (_windowShown != shown) RestartDownloads();
         _windowShown = shown;
-        Mv.SetVisible(_windowShown && !_sessionLocked);
+        UpdateVideoVisibility();
     }
 
     private void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs args) => OnUi(() =>
@@ -105,7 +114,7 @@ public sealed partial class AppServices
             or Microsoft.Win32.SessionSwitchReason.RemoteConnect) _sessionLocked = false;
         else return;
         RestartDownloads();
-        Mv.SetVisible(_windowShown && !_sessionLocked);
+        UpdateVideoVisibility();
         MainWindow?.UpdateSleepTimerVisibility();
     });
 
