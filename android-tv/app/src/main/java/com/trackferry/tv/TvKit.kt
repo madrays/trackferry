@@ -128,14 +128,14 @@ internal fun FishTrack(position: LongState, duration: Long, modifier: Modifier, 
 internal fun FishSeekBar(
     position: LongState, duration: Long, seekable: Boolean, modifier: Modifier,
     currentPosition: () -> Long, seek: (Long) -> Unit, playing: Boolean, buffering: Boolean = false, lit: Boolean = false,
-    drag: ((Long) -> Unit)? = seek.takeIf { seekable }, video: Boolean = false,
+    drag: ((Long) -> Unit)? = seek.takeIf { seekable }, video: Boolean = false, entry: Any? = null,
 ) {
     val (focused, light) = rememberFocusLight()
     var aim by remember { mutableStateOf<Long?>(null) }
     // 手指按在条上（只有车机模式会），松手才真的跳
     var pressed by remember { mutableStateOf(false) }
     LaunchedEffect(aim, pressed) { if (aim != null && !pressed) { delay(900); aim = null } }
-    val hand = Modifier.dragToSeek(duration, drag, {
+    val hand = Modifier.dragToSeek(duration, entry, currentPosition, drag, {
         pressed = it
         if (!video) NasPlayback.dragging.value = it
     }) { aim = it }
@@ -200,28 +200,50 @@ internal fun FishSeekBar(
 }
 
 /** 车机上点或拖进度条；电视上什么都不加。 */
-private fun Modifier.dragToSeek(duration: Long, seek: ((Long) -> Unit)?, hold: (Boolean) -> Unit, aim: (Long?) -> Unit): Modifier = composed {
+private fun Modifier.dragToSeek(duration: Long, entry: Any?, current: () -> Long, seek: ((Long) -> Unit)?, hold: (Boolean) -> Unit, aim: (Long?) -> Unit): Modifier = composed {
     val land by rememberUpdatedState(seek)
     if (LocalCarFrame.current == null || seek == null || duration <= 0) return@composed this
-    pointerInput(duration) {
+    val position by rememberUpdatedState(current)
+    pointerInput(duration, entry) {
         awaitEachGesture {
             fun at(x: Float) = seekTarget(x, size.width, duration)
             val down = awaitFirstDown()
             down.consume()
-            var to = at(down.position.x)
-            hold(true); aim(to)
+            var head = (position().toDouble() / duration * size.width).toFloat()
+            var last = down.position
+            var dragged = false
+            var committed = false
+            hold(true)
             try {
                 while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                    if (change == null || change.isConsumed) { aim(null); break }
-                    if (!change.pressed) { change.consume(); land?.invoke(to); break }
-                    to = at(change.position.x)
-                    aim(to)
+                    val change = awaitPointerEvent().changes.singleOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val point = change.position
+                    if (!dragged && (point - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
+                    if (dragged) {
+                        val distance = kotlin.math.abs(point.y - size.height * .62f) / density
+                        head = (head + (point.x - last.x) * seekSpeed(distance)).coerceIn(0f, size.width.toFloat())
+                        last = point
+                        aim(at(head))
+                    }
                     change.consume()
+                    if (!change.pressed) {
+                        val to = at(if (dragged) head else point.x)
+                        aim(to)
+                        land?.invoke(to)
+                        committed = true
+                        break
+                    }
                 }
-            } finally { hold(false) }
+            } finally { if (!committed) aim(null); hold(false) }
         }
     }
+}
+
+internal fun seekSpeed(distanceDp: Float) = when {
+    distanceDp < 48f -> 1f
+    distanceDp < 96f -> .4f
+    else -> .1f
 }
 
 /** 手指在条上的位置对应第几毫秒，最后留半秒，不会一拖到底就切歌。 */

@@ -759,7 +759,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         .graphicsLayer { alpha = heard.value }, style.wave, playback.playing, visible, tone, motion, lerp(Accent, tone, .3f))
                     val buffering = !waiting && playback.state == Player.STATE_BUFFERING
                     FishSeekBar(position, playback.duration, playback.seekable,
-                        Modifier.fillMaxWidth().then(if (low) Modifier.height(TouchMin) else Modifier).focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, playing = playback.playing, buffering = buffering)
+                        Modifier.fillMaxWidth().then(if (low) Modifier.height(TouchMin) else Modifier).focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, playing = playback.playing, buffering = buffering, entry = playback.mediaId)
                 }
                 Box(Modifier.fillMaxWidth().padding(top = if (short) 2.dp else 6.dp, bottom = if (short) 1.dp else 9.dp)) {
                     val mode = playback.mode

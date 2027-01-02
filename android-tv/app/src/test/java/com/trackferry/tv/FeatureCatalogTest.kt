@@ -1,6 +1,7 @@
 package com.trackferry.tv
 
 import android.view.KeyEvent
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -63,6 +64,40 @@ class FeatureCatalogTest {
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
             view.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DPAD_CENTER))
         host.advance()
+    }
+
+    @Test fun seekDragIsRelativeOnlyInCar() {
+        try {
+            var car by mutableStateOf(false)
+            val seeks = mutableListOf<Long>()
+            val bar: @Composable () -> Unit = {
+                FishSeekBar(remember { mutableLongStateOf(50000) }, 100000, true, androidx.compose.ui.Modifier.fillMaxWidth(),
+                    { 50000L }, { seeks += it }, playing = false)
+            }
+            host.show { if (car) CarScreen(bar) else bar() }
+            for (touch in listOf(false, true)) {
+                car = touch
+                host.advance()
+                val node = CarPageKit.nodes(CarPageKit.window(host)).first { it.text == "播放进度" }
+                val box = node.bounds
+                val start = android.os.SystemClock.uptimeMillis()
+                fun send(action: Int, part: Float, y: Float) {
+                    val event = android.view.MotionEvent.obtain(start, android.os.SystemClock.uptimeMillis(), action,
+                        box.left + part * box.width, box.center.y + y, 0)
+                    node.view.dispatchTouchEvent(event)
+                    event.recycle()
+                    host.advance(2)
+                }
+                send(0, .2f, 0f)
+                send(2, .3f, 0f)
+                send(2, .3f, 240f)
+                send(2, .5f, 240f)
+                assertTrue(seeks.isEmpty())
+                send(1, .5f, 240f)
+                if (touch) assertTrue("$box $seeks", seeks.single() in 61990L..62010L) else assertTrue(seeks.isEmpty())
+                assertFalse(NasPlayback.dragging.value)
+            }
+        } finally { host.close() }
     }
 
     private fun checkPaired(car: Boolean) {
