@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Mv;
 using TrackFerry.Desktop.Design;
@@ -106,14 +107,10 @@ internal static class MvMark
 
     public static void AddFavoriteMenuItem(MenuFlyout menu, TrackItem track, AppServices services)
     {
-        if (!track.CanPlay || track.Id.StartsWith("remote:", StringComparison.Ordinal)) return;
-        var isFav = services.IsTrackFavorited(track);
+        if (!FavoriteRules.CanFavorite(track)) return;
+        var isFav = services.PlaybackStore.IsTrackFavorited(track);
         var item = new MenuFlyoutItem { Text = isFav ? "取消收藏" : "收藏" };
-        item.Click += async (_, _) =>
-        {
-            if (services.MainWindow is { } main) await main.HandleFavoriteAsync(track);
-            else await services.PlaybackStore.ToggleTrackFavoriteAsync(track);
-        };
+        item.Click += async (_, _) => await services.ToggleFavoriteAsync(track with { IsFavorite = isFav });
         menu.Items.Add(item);
     }
 
@@ -121,7 +118,7 @@ internal static class MvMark
     {
         row.RightTapped += (_, args) =>
         {
-            var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+            var canFavorite = FavoriteRules.CanFavorite(track);
             var wantsMv = MvAdmin.WantsMenu(track, services);
             if (!canFavorite && !wantsMv) return;
             args.Handled = true;

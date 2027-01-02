@@ -691,8 +691,6 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             cover = it.optString("coverId").takeUnless { value -> value == "null" }.orEmpty(), count = it.optInt("trackCount"),
             local = it.optBoolean("local"), readOnly = it.optBoolean("read_only"))
     }
-    /** 在线歌的收藏状态和所在位置。 */
-    fun onlineFavoriteState(key: String) = favoriteState(SongRef(key = key))
     /** 曲库或在线歌的收藏状态和所在位置。旧服务端没给位置时 hasLocations 为 false。 */
     fun favoriteState(song: SongRef): FavoriteState = parseFavoriteState(
         if (song.online) get("online/favorite", "key" to song.key)
@@ -1229,32 +1227,24 @@ internal data class WriteTarget(
 ) {
     val ok get() = status == "changed" || status == "unchanged" || status == "queued"
     val retryable get() = status == "failed" || status == "unconfirmed"
-    val favoriteDetail get() = message.ifBlank {
-        when (status) {
-            "changed" -> "已更新"
-            "queued" -> "正在转存到曲库，完成后自动同步"
-            "skipped" -> "已跳过"
-            "failed" -> "没能更新"
-            "unconfirmed" -> "未确认结果"
-            else -> "没变化"
-        }
+    val failureDetail get() = when {
+        ok -> ""
+        message.isNotBlank() -> message
+        status == "skipped" -> "已跳过"
+        status == "unconfirmed" -> "未确认结果"
+        else -> "没能更新"
     }
 }
 /** 收藏所在的一个位置：id 用于定点移除，name 展示给用户。 */
 internal data class FavoriteLocation(val id: String, val name: String)
-/** 一首歌当前的收藏状态。hasLocations 为 false 表示旧服务端没给位置信息，取消会撤掉全部。 */
+/** 一首歌当前的收藏状态。hasLocations 为 false 表示旧服务端没给位置信息，取消前需确认。 */
 internal data class FavoriteState(
     val favorite: Boolean,
     val locations: List<FavoriteLocation> = emptyList(),
     val hasLocations: Boolean = false,
 ) {
     val needsChoice get() = locations.size > 1
-    fun remainingAfter(removedIds: List<String>, nowFavorite: Boolean): FavoriteState {
-        if (!nowFavorite) return FavoriteState(false, emptyList(), hasLocations)
-        if (removedIds.isEmpty()) return FavoriteState(true, locations, hasLocations)
-        val left = locations.filterNot { it.id in removedIds }
-        return FavoriteState(true, left, hasLocations && left.isNotEmpty())
-    }
+    val needsConfirm get() = locations.size > 1 || (favorite && !hasLocations)
 }
 /** 一次收藏写入回执。只移除其中一处时，favorite 仍可为 true。 */
 internal data class FavoriteWrite(
@@ -1303,6 +1293,11 @@ internal fun parseFavoriteWrite(root: JSONObject, desired: Boolean, requestedTar
         (requestedTargets.isNotEmpty() && received != requestedTargets.toSet())
     ) {
         throw IOException("未收到全部收藏结果，请刷新后核对")
+    }
+    val incomplete = parsed.any { !it.ok }
+    val allQueued = parsed.all { it.status == "queued" }
+    if (!incomplete && ((desired && !favorite && !allQueued) || (!desired && requestedTargets.isEmpty() && favorite))) {
+        throw IOException("服务器未确认收藏状态")
     }
     return FavoriteWrite(favorite, parsed, hasTargets = true)
 }

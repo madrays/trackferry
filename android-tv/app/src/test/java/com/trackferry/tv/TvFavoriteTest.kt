@@ -32,6 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
@@ -80,21 +81,35 @@ class TvFavoriteTest {
         host.advance()
     }
 
-    @Test fun parsesLocationsTargetsLegacyResponsesAndMergeRules() {
+    private fun openController(host: StageHost, items: List<NasTrack>): Triple<ExoPlayer, MediaSession, com.google.common.util.concurrent.ListenableFuture<MediaController>> {
+        val player = ExoPlayer.Builder(host.activity).build()
+        player.setMediaItems(items.map { it.mediaItem(withUri = true) })
+        val session = MediaSession.Builder(host.activity, player).setId("fav-test-${System.nanoTime()}").build()
+        val future = MediaController.Builder(host.activity, session.token).buildAsync()
+        val main = shadowOf(Looper.getMainLooper())
+        for (i in 1..100) {
+            main.idle()
+            if (future.isDone) break
+            Thread.sleep(5)
+        }
+        return Triple(player, session, future)
+    }
+
+    @Test fun parsesLocationsTargetsLegacyResponsesAndTotalStateValidation() {
         val multi = parseFavoriteState(JSONObject("""{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}"""))
         assertTrue(multi.favorite)
         assertTrue(multi.hasLocations)
-        assertTrue(multi.needsChoice)
+        assertTrue(multi.needsConfirm)
         assertEquals(listOf("local", "feiniu"), multi.locations.map { it.id })
 
         val single = parseFavoriteState(JSONObject("""{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"}]}"""))
         assertTrue(single.hasLocations)
-        assertFalse(single.needsChoice)
+        assertFalse(single.needsConfirm)
 
         val legacy = parseFavoriteState(JSONObject("""{"favorite":true}"""))
         assertTrue(legacy.favorite)
         assertFalse(legacy.hasLocations)
-        assertFalse(legacy.needsChoice)
+        assertTrue(legacy.needsConfirm)
 
         val kept = parseFavoriteWrite(
             JSONObject("""{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}"""),
@@ -103,17 +118,25 @@ class TvFavoriteTest {
         )
         assertTrue(kept.favorite)
         assertFalse(kept.incomplete)
-        assertTrue(kept.changed)
+        assertEquals("", kept.targets.single().failureDetail)
+        assertEquals("已从「TrackFerry 本地」移除收藏", favoriteSuccessMessage(false, kept, "TrackFerry 本地", null))
 
         val legacyWrite = parseFavoriteWrite(JSONObject("""{"favorite":false}"""), desired = false, requestedTargets = emptyList())
         assertFalse(legacyWrite.favorite)
         assertFalse(legacyWrite.hasTargets)
-        assertEquals("服务端未提供收藏位置，已撤掉全部收藏", favoriteSuccessMessage(false, legacyWrite, legacyAll = true, pickedName = null, autoScan = null))
+        assertEquals("已从所有收藏位置移除", favoriteSuccessMessage(false, legacyWrite, null, null))
 
-        try {
-            parseFavoriteWrite(JSONObject("""{"favorite":false}"""), desired = false, requestedTargets = listOf("local"))
-            fail("定向写入缺少 targets 回执时不能静默通过")
-        } catch (_: IOException) {
+        // 定向缺 targets、添加回执 favorite:false、全撤回执 favorite:true 都必须拒收。
+        for (bad in listOf(
+            Triple("""{"favorite":false}""", false, listOf("local")),
+            Triple("""{"favorite":false,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""", true, emptyList()),
+            Triple("""{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""", false, emptyList()),
+        )) {
+            try {
+                parseFavoriteWrite(JSONObject(bad.first), desired = bad.second, requestedTargets = bad.third)
+                fail("应拒收矛盾或未确认回执：${bad.first}")
+            } catch (_: IOException) {
+            }
         }
 
         val merged = mergeFavoriteTargets(
@@ -208,7 +231,6 @@ class TvFavoriteTest {
             press(host, KeyEvent.KEYCODE_DPAD_CENTER)
             settle(host, view, { "从哪里移除收藏" in CarPageKit.texts(host) && "TrackFerry 本地" in CarPageKit.texts(host) }, "应打开位置选择")
             assertTrue("未选择前不能发出取消请求", puts.isEmpty())
-            // 首项是「从所有收藏位置移除」，按一次下键选中「TrackFerry 本地」
             press(host, KeyEvent.KEYCODE_DPAD_DOWN)
             press(host, KeyEvent.KEYCODE_DPAD_CENTER)
             settle(host, view, { puts.size == 1 && "从哪里移除收藏" !in CarPageKit.texts(host) }, "等待仅移除选中的位置")
@@ -216,7 +238,8 @@ class TvFavoriteTest {
             assertFalse(sent.getBoolean("on"))
             assertEquals(listOf("local"), List(sent.getJSONArray("targets").length()) { sent.getJSONArray("targets").getString(it) })
             assertTrue("另一处仍收藏时红心应保持已收藏", "取消收藏" in CarPageKit.texts(host))
-            assertTrue(CarPageKit.texts(host).any { it.contains("TrackFerry 本地") && it.contains("保留") })
+            assertTrue(CarPageKit.texts(host).any { it == "已从「TrackFerry 本地」移除收藏" })
+            assertFalse(CarPageKit.texts(host).any { it.contains("保留") })
         } finally {
             host.close()
         }
@@ -257,6 +280,7 @@ class TvFavoriteTest {
             settle(host, view, { "从所有收藏位置移除" in CarPageKit.texts(host) }, "车机应打开位置选择")
             CarPageKit.tap(host, "从所有收藏位置移除")
             settle(host, view, { "重试失败的位置" in CarPageKit.texts(host) && "连不上飞牛" in CarPageKit.texts(host) }, "部分失败应显示重试按钮")
+            assertFalse("结果页不应出现已更新等废话小字", CarPageKit.texts(host).any { it == "已更新" || it == "没变化" })
             assertFalse("首次全撤不应带 targets", JSONObject(puts[0]).has("targets"))
 
             CarPageKit.tap(host, "重试失败的位置")
@@ -270,7 +294,7 @@ class TvFavoriteTest {
         }
     }
 
-    @Test fun songActionsLegacyServerWarnsRemovingAllWithoutLocations() {
+    @Test fun songActionsLegacyServerConfirmsBeforeRemovingAll() {
         val puts = CopyOnWriteArrayList<String>()
         var favorited = true
         val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, body ->
@@ -293,17 +317,55 @@ class TvFavoriteTest {
                     TvSongActions(nas, CarPageKit.song(7), onDismiss = {})
                 }
             }
-            settle(host, view, { "取消收藏" in CarPageKit.texts(host) && "会撤掉全部" in CarPageKit.texts(host) }, "旧服务端应提示会撤掉全部")
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待旧服务端初始状态")
             CarPageKit.tap(host, "取消收藏")
-            settle(host, view, { puts.size == 1 && "收藏" in CarPageKit.texts(host) }, "旧服务端应照旧取消")
+            settle(host, view, {
+                "从哪里移除收藏" in CarPageKit.texts(host) &&
+                    CarPageKit.texts(host).any { it.contains("未提供收藏位置") && it.contains("移除全部收藏") }
+            }, "旧服务端操作前应明确提示会移除全部收藏")
+            assertTrue("确认前不能发取消请求", puts.isEmpty())
+
+            CarPageKit.tap(host, "从所有收藏位置移除")
+            settle(host, view, { puts.size == 1 && "收藏" in CarPageKit.texts(host) }, "确认后应照旧取消")
             assertFalse("旧服务端不能发送 targets 字段", JSONObject(puts.single()).has("targets"))
-            assertTrue(CarPageKit.texts(host).any { it.contains("未提供收藏位置") && it.contains("全部") })
         } finally {
             host.close()
         }
     }
 
-    @Test fun playerScreenMultiLocationPicksAndRetriesOnlyFailedTarget() {
+    @Test fun songActionsFirstAddOnNewServerNeverShowsLegacyWarning() {
+        var favorited = false
+        val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, _ ->
+            when {
+                method == "GET" && path.endsWith("/tracks/7/favorite") ->
+                    200 to if (favorited) """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"}]}"""
+                    else """{"favorite":false,"locations":null}"""
+                method == "PUT" && path.endsWith("/tracks/7/favorite") -> {
+                    favorited = true
+                    200 to """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}"""
+                }
+                else -> 200 to "{}"
+            }
+        })
+        val host = StageHost(scale = 0f)
+        lateinit var view: View
+        try {
+            host.show {
+                view = LocalView.current
+                CompositionLocalProvider(LocalGlassEffects provides false) {
+                    TvSongActions(nas, CarPageKit.song(7), onDismiss = {})
+                }
+            }
+            settle(host, view, { "收藏" in CarPageKit.texts(host) }, "等待未收藏初始状态")
+            CarPageKit.tap(host, "收藏")
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) && "已收藏" in CarPageKit.texts(host) }, "等待首次收藏完成")
+            assertFalse("新版服务端首次收藏后不应误显会撤掉全部", CarPageKit.texts(host).any { it.contains("撤掉全部") })
+        } finally {
+            host.close()
+        }
+    }
+
+    @Test fun playerScreenMultiLocationPicksAndRetriesPreservingPickedName() {
         val puts = CopyOnWriteArrayList<String>()
         val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, body ->
             when {
@@ -325,17 +387,8 @@ class TvFavoriteTest {
         })
         NasPlayback.connection = nas
         val host = StageHost(scale = 0f)
-        val player = ExoPlayer.Builder(host.activity).build()
-        player.setMediaItem(CarPageKit.song(7).mediaItem(withUri = true))
-        val session = MediaSession.Builder(host.activity, player).setId("fav-test-${System.nanoTime()}").build()
-        val future = MediaController.Builder(host.activity, session.token).buildAsync()
+        val (player, session, future) = openController(host, listOf(CarPageKit.song(7)))
         try {
-            val main = shadowOf(Looper.getMainLooper())
-            for (i in 1..100) {
-                main.idle()
-                if (future.isDone) break
-                Thread.sleep(5)
-            }
             val controller = future.get(1, TimeUnit.SECONDS)
             lateinit var view: View
             host.show {
@@ -355,10 +408,110 @@ class TvFavoriteTest {
             assertEquals(listOf("feiniu"), List(JSONObject(puts[0]).getJSONArray("targets").length()) { JSONObject(puts[0]).getJSONArray("targets").getString(it) })
 
             CarPageKit.tap(host, "重试失败的位置")
-            settle(host, view, { puts.size == 2 && "从哪里移除收藏" !in CarPageKit.texts(host) && "取消收藏结果" !in CarPageKit.texts(host) }, "重试成功后返回播放页")
+            settle(host, view, { puts.size == 2 && "已从「飞牛音乐」移除收藏" in CarPageKit.texts(host) }, "重试成功应保留原位置名并提示")
+            assertFalse("红心仍亮时绝不能提示已全部移除", CarPageKit.texts(host).any { it.contains("所有收藏位置") })
             assertEquals(listOf("feiniu"), List(JSONObject(puts[1]).getJSONArray("targets").length()) { JSONObject(puts[1]).getJSONArray("targets").getString(it) })
             assertTrue("本地仍收藏时播放页红心应继续保持取消收藏状态", "取消收藏" in CarPageKit.texts(host))
         } finally {
+            host.close()
+            MediaController.releaseFuture(future)
+            session.release()
+            player.release()
+        }
+    }
+
+    @Test fun playerScreenLegacyServerConfirmsBeforeRemovingAll() {
+        val puts = CopyOnWriteArrayList<String>()
+        var favorited = true
+        val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, body ->
+            when {
+                method == "GET" && path.endsWith("/tracks/7/favorite") -> 200 to """{"favorite":$favorited}"""
+                method == "PUT" && path.endsWith("/tracks/7/favorite") -> {
+                    puts += body
+                    favorited = false
+                    200 to """{"favorite":false}"""
+                }
+                method == "GET" && path.endsWith("/lyrics/7") -> 200 to """{"lyrics":"","offset_ms":0}"""
+                method == "GET" && path.endsWith("/comments") -> 200 to """{"on":false,"items":[],"total":0}"""
+                method == "GET" && path.endsWith("/tech") -> 200 to """{"known":false}"""
+                else -> 200 to "{}"
+            }
+        })
+        NasPlayback.connection = nas
+        val host = StageHost(scale = 0f)
+        val (player, session, future) = openController(host, listOf(CarPageKit.song(7)))
+        try {
+            val controller = future.get(1, TimeUnit.SECONDS)
+            lateinit var view: View
+            host.show {
+                view = LocalView.current
+                CompositionLocalProvider(LocalGlassEffects provides false) {
+                    PlayerScreen(controller, back = {}, libraryChanged = {})
+                }
+            }
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待播放页读取旧服收藏状态")
+
+            CarPageKit.tap(host, "取消收藏")
+            settle(host, view, {
+                "从哪里移除收藏" in CarPageKit.texts(host) &&
+                    CarPageKit.texts(host).any { it.contains("未提供收藏位置") && it.contains("移除全部收藏") }
+            }, "播放页对缺位置的旧服应在操作前确认")
+            assertTrue("确认前不能发删除请求", puts.isEmpty())
+
+            CarPageKit.tap(host, "取消")
+            settle(host, view, { "从哪里移除收藏" !in CarPageKit.texts(host) && "取消收藏" in CarPageKit.texts(host) }, "点取消应保留原收藏不删除")
+            assertTrue("点取消不能发请求", puts.isEmpty())
+
+            CarPageKit.tap(host, "取消收藏")
+            settle(host, view, { "从所有收藏位置移除" in CarPageKit.texts(host) }, "再次打开确认")
+            CarPageKit.tap(host, "从所有收藏位置移除")
+            settle(host, view, { puts.size == 1 && "收藏" in CarPageKit.texts(host) }, "确认后完成取消")
+        } finally {
+            host.close()
+            MediaController.releaseFuture(future)
+            session.release()
+            player.release()
+        }
+    }
+
+    @Test fun playerScreenFlipsHeartImmediatelyAndRollsBackOnError() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, _ ->
+            when {
+                method == "GET" && path.endsWith("/tracks/7/favorite") -> 200 to """{"favorite":false,"locations":null}"""
+                method == "PUT" && path.endsWith("/tracks/7/favorite") -> {
+                    started.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                    500 to """{"message":"写入失败"}"""
+                }
+                method == "GET" && path.endsWith("/lyrics/7") -> 200 to """{"lyrics":"","offset_ms":0}"""
+                method == "GET" && path.endsWith("/comments") -> 200 to """{"on":false,"items":[],"total":0}"""
+                method == "GET" && path.endsWith("/tech") -> 200 to """{"known":false}"""
+                else -> 200 to "{}"
+            }
+        })
+        NasPlayback.connection = nas
+        val host = StageHost(scale = 0f)
+        val (player, session, future) = openController(host, listOf(CarPageKit.song(7)))
+        try {
+            val controller = future.get(1, TimeUnit.SECONDS)
+            lateinit var view: View
+            host.show {
+                view = LocalView.current
+                CompositionLocalProvider(LocalGlassEffects provides false) {
+                    PlayerScreen(controller, back = {}, libraryChanged = {})
+                }
+            }
+            settle(host, view, { "收藏" in CarPageKit.texts(host) }, "等待未收藏初始状态")
+            CarPageKit.tap(host, "收藏")
+            assertTrue("写入应已发出", started.await(5, TimeUnit.SECONDS))
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "弱网回执前应立即翻心")
+
+            release.countDown()
+            settle(host, view, { "收藏" in CarPageKit.texts(host) && "写入失败" in CarPageKit.texts(host) }, "失败后应回滚为空心并提示")
+        } finally {
+            release.countDown()
             host.close()
             MediaController.releaseFuture(future)
             session.release()
@@ -403,14 +556,12 @@ class TvFavoriteTest {
     }
 
     @Test fun playerScreenTrackChangeDuringInFlightWriteDoesNotOverwriteNextTrack() {
-        val release = java.util.concurrent.CountDownLatch(1)
-        val started = java.util.concurrent.CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
         val nas = NasConnection(CarPageKit.link(), fakeServer { method, path, _, _ ->
             when {
-                method == "GET" && path.endsWith("/tracks/7/favorite") ->
-                    200 to """{"favorite":false,"locations":null}"""
-                method == "GET" && path.endsWith("/tracks/8/favorite") ->
-                    200 to """{"favorite":false,"locations":null}"""
+                method == "GET" && path.endsWith("/tracks/7/favorite") -> 200 to """{"favorite":false,"locations":null}"""
+                method == "GET" && path.endsWith("/tracks/8/favorite") -> 200 to """{"favorite":false,"locations":null}"""
                 method == "PUT" && path.endsWith("/tracks/7/favorite") -> {
                     started.countDown()
                     release.await(10, TimeUnit.SECONDS)
@@ -424,18 +575,9 @@ class TvFavoriteTest {
         })
         NasPlayback.connection = nas
         val host = StageHost(scale = 0f)
-        val player = ExoPlayer.Builder(host.activity).build()
-        player.setMediaItems(listOf(CarPageKit.song(7).mediaItem(withUri = true), CarPageKit.song(8).mediaItem(withUri = true)))
-        val session = MediaSession.Builder(host.activity, player).setId("fav-switch-${System.nanoTime()}").build()
-        val future = MediaController.Builder(host.activity, session.token).buildAsync()
+        val (player, session, future) = openController(host, listOf(CarPageKit.song(7), CarPageKit.song(8)))
         var changes = 0
         try {
-            val main = shadowOf(Looper.getMainLooper())
-            for (i in 1..100) {
-                main.idle()
-                if (future.isDone) break
-                Thread.sleep(5)
-            }
             val controller = future.get(1, TimeUnit.SECONDS)
             lateinit var view: View
             host.show {
@@ -447,7 +589,6 @@ class TvFavoriteTest {
             settle(host, view, { "收藏" in CarPageKit.texts(host) }, "等待首曲收藏状态")
             CarPageKit.tap(host, "收藏")
             assertTrue("写入应已发出", started.await(5, TimeUnit.SECONDS))
-            // 写入未返回时切到下一首未收藏的歌
             controller.seekToDefaultPosition(1)
             settle(host, view, { "歌 8" in CarPageKit.texts(host) }, "应切到下一首")
             release.countDown()

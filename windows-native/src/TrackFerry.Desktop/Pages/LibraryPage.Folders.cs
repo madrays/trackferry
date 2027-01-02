@@ -1034,7 +1034,7 @@ public sealed partial class LibraryPage
     {
         if (FolderTracksList.SelectionMode != ListViewSelectionMode.None) return;
         if ((args.OriginalSource as FrameworkElement)?.DataContext is not TrackItem track) return;
-        var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+        var canFavorite = FavoriteRules.CanFavorite(track);
         var wantsMv = MvAdmin.WantsMenu(track, _services);
         if (!canFavorite && !wantsMv) return;
         args.Handled = true;

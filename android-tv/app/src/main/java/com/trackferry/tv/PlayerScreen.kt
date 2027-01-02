@@ -276,20 +276,29 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         if (mv.fromPlayer) { mv.fromPlayer = false; focusFirst(mvFocus, playFocus) }
         else if (lost && panel == PlayerPanel.Main) playFocus.take()
     }
-    var favoriteState by remember(nas, nasKey) { mutableStateOf<FavoriteState?>(null) }
-    val favorite = favoriteState?.favorite
-    var favoriteView by remember(nas, nasKey) { mutableStateOf<TvFavoriteView?>(null) }
-    var favoriteError by remember(nas, nasKey) { mutableStateOf("") }
     var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
-    var writing by remember(nas, nasKey) { mutableStateOf(false) }
-    val latestNasKey = androidx.compose.runtime.rememberUpdatedState(nasKey)
+    var notice by remember { mutableStateOf("") }
+    fun currentSongRef(key: String, trackId: Long?): SongRef =
+        if (trackId != null) SongRef(trackId) else SongRef(0, key, playback.title, playback.artist, playback.album)
+    val fav = rememberTvFavoriteFlow(
+        nas = nas,
+        key = nasKey,
+        ref = nasKey?.let { currentSongRef(it, nasTrack) },
+        onChanged = libraryChanged,
+        onNotice = { notice = it },
+        onPanel = { open ->
+            if (open) panel = PlayerPanel.Favorite
+            else if (panel == PlayerPanel.Favorite) { from = PlayerPanel.Favorite; panel = PlayerPanel.Main }
+        },
+        autoScan = { acquire?.autoScan },
+    )
     fun close() {
-        if (panel == PlayerPanel.Favorite && writing) return
+        if (panel == PlayerPanel.Favorite && fav.busy) return
         if (panel == PlayerPanel.LyricsSource) {
             from = PlayerPanel.LyricsSource
             panel = PlayerPanel.Lyrics
         } else {
-            if (panel == PlayerPanel.Favorite) { favoriteView = null; favoriteError = "" }
+            if (panel == PlayerPanel.Favorite) { fav.close(); return }
             from = panel
             panel = PlayerPanel.Main
         }
@@ -299,25 +308,15 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         if (panel == PlayerPanel.LyricsSource && (nas == null || nasKey == null)) {
             from = PlayerPanel.LyricsSource
             panel = PlayerPanel.Lyrics
-        } else if (panel == PlayerPanel.Favorite && (nas == null || nasKey == null || favoriteView == null)) {
+        } else if (panel == PlayerPanel.Favorite && (nas == null || nasKey == null || fav.view == null)) {
             from = PlayerPanel.Favorite
             panel = PlayerPanel.Main
         }
     }
-    var notice by remember { mutableStateOf("") }
     LaunchedEffect(player) { PlaybackService.refusals.collect { notice = it } }
     var playlistSong by remember { mutableStateOf<PlaylistSong?>(null) }
     var playlistResult by remember(nas) { mutableStateOf<PlaylistResult?>(null) }
     val scope = rememberCoroutineScope()
-    fun currentSongRef(key: String, trackId: Long?): SongRef =
-        if (trackId != null) SongRef(trackId) else SongRef(0, key, playback.title, playback.artist, playback.album)
-    LaunchedEffect(nas, nasKey) {
-        if (nas == null || nasKey == null) return@LaunchedEffect
-        val ref = currentSongRef(nasKey, nasTrack)
-        try { favoriteState = withContext(Dispatchers.IO) { nas.favoriteState(ref) } }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* a press can retry once the library is back */ }
-    }
     LaunchedEffect(notice) { if (notice.isNotEmpty()) { delay(3800); notice = "" } }
     // 车机没网时说一次，不反复弹
     val offline = carOffline()
@@ -326,107 +325,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     LaunchedEffect(offline, stuck) {
         val hint = "现在没网，先放存在车机里的歌"
         if (offline && !stuck) notice = hint else if (notice == hint) notice = ""
-    }
-    // 收藏：曲库的歌和在线歌都行，多处收藏取消前让人选位置，只重试失败的位置
-    fun commitFavorite(
-        sentNas: NasConnection,
-        sentKey: String,
-        song: PlaylistSong,
-        desired: Boolean,
-        targets: List<String>,
-        legacyAll: Boolean = false,
-        pickedName: String? = null,
-        previous: List<WriteTarget>? = null,
-    ) {
-        if (writing) return
-        writing = true
-        favoriteError = ""
-        scope.launch {
-            try {
-                val reply = withContext(Dispatchers.IO) { sentNas.writeFavorite(song.ref, desired, targets) }
-                val merged = mergeFavoriteTargets(previous, reply.targets, targets)
-                if (reply.changed) libraryChanged()
-                if (latestNasKey.value != sentKey) {
-                    if (merged.any { !it.ok }) notice = "《${song.title}》的收藏没有全部完成"
-                    return@launch
-                }
-                favoriteState = favoriteState?.remainingAfter(if (!desired) targets else emptyList(), reply.favorite)
-                    ?: FavoriteState(reply.favorite, hasLocations = reply.hasTargets)
-                if (merged.any { !it.ok }) {
-                    favoriteView = TvFavoriteView.Result(song, desired, merged)
-                    panel = PlayerPanel.Favorite
-                    return@launch
-                }
-                val scan = acquire?.autoScan ?: if (reply.queued) orNull { withContext(Dispatchers.IO) { sentNas.acquire().autoScan } } else null
-                if (panel == PlayerPanel.Favorite) {
-                    favoriteView = null
-                    from = PlayerPanel.Favorite
-                    panel = PlayerPanel.Main
-                }
-                notice = favoriteSuccessMessage(desired, reply, legacyAll, pickedName, scan)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = e.tvMessage("暂时无法更新收藏")
-                if (latestNasKey.value == sentKey && panel == PlayerPanel.Favorite) favoriteError = msg
-                else notice = if (latestNasKey.value == sentKey) msg else "《${song.title}》${if (desired) "收藏" else "取消收藏"}没成功：$msg"
-            } finally {
-                if (latestNasKey.value == sentKey) writing = false
-            }
-        }
-    }
-    fun saveFavorite() {
-        val sentNas = nas ?: return
-        val sentKey = nasKey ?: return
-        if (writing) return
-        val song = PlaylistSong(currentSongRef(sentKey, nasTrack), playback.title)
-        val known = favorite
-        if (known == false) {
-            commitFavorite(sentNas, sentKey, song, desired = true, targets = emptyList())
-            return
-        }
-        writing = true
-        scope.launch {
-            var handoff = false
-            try {
-                val state = withContext(Dispatchers.IO) { sentNas.favoriteState(song.ref) }
-                if (latestNasKey.value != sentKey) return@launch
-                favoriteState = state
-                when {
-                    !state.favorite && state.locations.isEmpty() && known == true -> {
-                        libraryChanged()
-                        notice = "已取消收藏"
-                    }
-                    state.needsChoice -> {
-                        favoriteError = ""
-                        favoriteView = TvFavoriteView.Remove(song, state.locations)
-                        panel = PlayerPanel.Favorite
-                    }
-                    state.favorite -> {
-                        val single = state.locations.singleOrNull()
-                        writing = false
-                        handoff = true
-                        commitFavorite(
-                            sentNas, sentKey, song, desired = false,
-                            targets = single?.let { listOf(it.id) }.orEmpty(),
-                            legacyAll = !state.hasLocations,
-                            pickedName = single?.name,
-                        )
-                    }
-                    else -> {
-                        writing = false
-                        handoff = true
-                        commitFavorite(sentNas, sentKey, song, desired = true, targets = emptyList())
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (latestNasKey.value == sentKey) notice = e.tvMessage("暂时无法更新收藏")
-            } finally {
-                if (!handoff && latestNasKey.value == sentKey) writing = false
-            }
-        }
     }
     // 转存到曲库：在线歌经 Subsonic 服务器下载落盘、扫描入库，和网页同一个队列；进行中时隔几秒看一眼到了哪一步
     var acquireTask by remember(nas, onlineKey) { mutableStateOf<TvAcquireTask?>(null) }
@@ -611,7 +509,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
             else -> dismiss.take()
         }
     }
-    LaunchedEffect(panel, loadingLyrics, talk.items.isNotEmpty(), favoriteView) { withFrameNanos {}; landing.land(::content) }
+    LaunchedEffect(panel, loadingLyrics, talk.items.isNotEmpty(), fav.view) { withFrameNanos {}; landing.land(::content) }
     // 开着的时候换了歌，内容整个重来，拿着焦点的那一行没了：当作重新打开。内容还在（音效、歌词已备好）就不动
     val wasInside = remember(nasKey) { inside[0] }
     LaunchedEffect(nasKey) {
@@ -683,10 +581,12 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 }
                 Row(Modifier.weight(1f).then(if (panel == PlayerPanel.Lyrics) Modifier.onFocusChanged { inside[0] = it.hasFocus } else Modifier).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (panel == PlayerPanel.Main) {
-                        GlyphButton(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
+                        GlyphButton(if (fav.favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
                             Modifier.focusRequester(favoriteFocus),
                             size = 34.dp,
-                            selected = favorite == true, enabled = nas != null && nasKey != null && !writing, onClick = ::saveFavorite)
+                            selected = fav.favorite == true, enabled = nas != null && nasKey != null && !fav.busy) {
+                            nasKey?.let { fav.toggle(PlaylistSong(currentSongRef(it, nasTrack), playback.title)) }
+                        }
                         if (nas != null && nasKey != null) TopTool("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
                             playlistSong = PlaylistSong(if (nasTrack != null) SongRef(nasTrack) else SongRef(0, nasKey, playback.title, playback.artist, playback.album), playback.title)
                             panel = PlayerPanel.Playlists
@@ -728,21 +628,16 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     }
                 }
                 PlayerPanel.Favorite -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
-                    val active = favoriteView
+                    val active = fav.view
                     if (nas != null && nasKey != null && active != null) {
                         TvFavoritePanel(
                             view = active,
-                            busy = writing,
-                            error = favoriteError,
+                            busy = fav.busy,
+                            error = fav.error,
                             first = insideFocus,
                             modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus },
-                            onRemove = { targets, pickedName ->
-                                commitFavorite(nas, nasKey, active.song, desired = false, targets = targets, pickedName = pickedName)
-                            },
-                            onRetry = { failedIds ->
-                                val report = active as? TvFavoriteView.Result ?: return@TvFavoritePanel
-                                commitFavorite(nas, nasKey, report.song, desired = report.desired, targets = failedIds, previous = report.targets)
-                            },
+                            onRemove = fav::remove,
+                            onRetry = fav::retry,
                             onClose = ::close,
                         )
                     }

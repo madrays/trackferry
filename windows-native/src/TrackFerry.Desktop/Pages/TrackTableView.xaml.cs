@@ -38,8 +38,8 @@ public sealed partial class TrackTableView : UserControl
         {
             _services.MvTracks.Changed -= MarkMvs;
             _services.MvTracks.Changed += MarkMvs;
-            _services.FavoriteChanged -= OnFavoriteChanged;
-            _services.FavoriteChanged += OnFavoriteChanged;
+            _services.PlaybackStore.FavoriteChanged -= OnFavoriteChanged;
+            _services.PlaybackStore.FavoriteChanged += OnFavoriteChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.ThemeManager.ThemeChanged += OnThemeChanged;
             MarkMvs();
@@ -50,7 +50,7 @@ public sealed partial class TrackTableView : UserControl
         Unloaded += (_, _) =>
         {
             _services.MvTracks.Changed -= MarkMvs;
-            _services.FavoriteChanged -= OnFavoriteChanged;
+            _services.PlaybackStore.FavoriteChanged -= OnFavoriteChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             ViewModel.DisplayedTracks.CollectionChanged -= OnRowsChanged;
             TracksListView.LayoutUpdated -= RefreshRowNumbers;
@@ -77,13 +77,14 @@ public sealed partial class TrackTableView : UserControl
         MarkMvs();
     }
 
-    /// <summary>清单变了，把已经在屏幕上的行重新标一遍；其余的滚到时再标。</summary>
-    private void MarkMvs()
+    private void ForEachVisibleRow(Action<DependencyObject, TrackItem> apply)
     {
         if (TracksListView.ItemsPanelRoot is not Panel panel) return;
         foreach (var child in panel.Children)
-            if (child is ListViewItem { ContentTemplateRoot: { } root } row && TracksListView.ItemFromContainer(row) is TrackItem track) MarkMv(root, track);
+            if (child is ListViewItem { ContentTemplateRoot: { } root } row && TracksListView.ItemFromContainer(row) is TrackItem track) apply(root, track);
     }
+
+    private void MarkMvs() => ForEachVisibleRow(MarkMv);
 
     private void MarkMv(DependencyObject root, TrackItem track)
     {
@@ -97,41 +98,32 @@ public sealed partial class TrackTableView : UserControl
     private void OnThemeChanged(object? sender, TrackFerry.Desktop.Design.ThemePreset e)
         => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) MarkFavorites(); });
 
-    private void MarkFavorites(string? onlyTrackId = null)
+    private void MarkFavorites(string? onlyTrackId = null) => ForEachVisibleRow((root, track) =>
     {
-        if (TracksListView.ItemsPanelRoot is not Panel panel) return;
-        foreach (var child in panel.Children)
-        {
-            if (child is ListViewItem { ContentTemplateRoot: { } root } row &&
-                TracksListView.ItemFromContainer(row) is TrackItem track &&
-                (onlyTrackId is null || track.Id == onlyTrackId))
-            {
-                MarkFavorite(root, track);
-            }
-        }
-    }
+        if (onlyTrackId is null || track.Id == onlyTrackId) MarkFavorite(root, track);
+    });
 
     private void MarkFavorite(DependencyObject root, TrackItem track)
     {
         if (FindDescendant<Button>(root, "RowFavoriteButton") is not { } btn) return;
-        var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+        var canFavorite = FavoriteRules.CanFavorite(track);
         btn.Visibility = canFavorite ? Visibility.Visible : Visibility.Collapsed;
         if (!canFavorite) return;
-        var isFav = _services.IsTrackFavorited(track);
+        var isFav = _services.PlaybackStore.IsTrackFavorited(track);
+        btn.Tag = isFav;
         ToolTipService.SetToolTip(btn, isFav ? "取消收藏" : "收藏");
         if (FindDescendant<MorphIcon>(root, "RowFavoriteIcon") is { } icon)
         {
-            var palette = _services.ThemeManager.CurrentPalette;
             icon.SetActive(isFav);
-            icon.Foreground = new SolidColorBrush(isFav ? palette.Heart : palette.Ink2);
+            icon.Foreground = new SolidColorBrush(isFav ? _services.ThemeManager.CurrentPalette.Heart : _services.ThemeManager.CurrentPalette.Ink2);
         }
     }
 
     private async void OnRowFavoriteClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track) return;
-        if (_services.MainWindow is { } main) await main.HandleFavoriteAsync(track);
-        else await _services.PlaybackStore.ToggleTrackFavoriteAsync(track);
+        if (sender is not FrameworkElement { DataContext: TrackItem track } fe || !FavoriteRules.CanFavorite(track)) return;
+        var shown = fe.Tag is bool fav ? fav : _services.PlaybackStore.IsTrackFavorited(track);
+        await _services.ToggleFavoriteAsync(track with { IsFavorite = shown });
     }
 
     private void OnRowMvClick(object sender, RoutedEventArgs e)

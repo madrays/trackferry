@@ -105,8 +105,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private double _savedPosition;
     private bool _savedEngineStopped;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _pendingFavorites = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task ResetAccountAsync()
     {
+        _pendingFavorites.Clear();
         ForgetSpeakerSleepView();
         _speakerSleepSupportedBy = null;
         CancelSleep();
@@ -200,6 +203,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         PositionSeconds;
 
     public event EventHandler<TrackItem?>? CurrentTrackChanged;
+    public event EventHandler<(string TrackId, bool IsFavorite)>? FavoriteChanged;
     public event Action<TrackItem>? LocalPlaybackStarted;
     public event Action<string>? OfflinePlaybackUnavailable;
     public bool ShowingOfflineHint => StatusBanner == OfflinePlaybackException.Hint;
@@ -239,6 +243,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         Func<DateTimeOffset>? utcNowProvider = null)
     {
         _audioEngine = audioEngine;
+        _pendingFavorites.Clear();
         _repository = repository;
         if (repository is CoreMusicRepository core) core.WmaEngine = audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
@@ -296,6 +301,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 _savedLibraryQueue = null;
             });
         }
+        _pendingFavorites.Clear();
         _repository = repository;
         if (repository is CoreMusicRepository core) core.WmaEngine = _audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
@@ -411,7 +417,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             foreach (var track in more.Take(ListRules.Follow))
             {
                 if (!track.CanPlay || !seen.Add(track.Id)) continue;
-                _queue.Insert(_clientQueue?.Insert(track, next: false) ?? _queue.Count, track);
+                var synced = SyncFavorite(track);
+                _queue.Insert(_clientQueue?.Insert(synced, next: false) ?? _queue.Count, synced);
             }
             NotifyQueueChanged();
         }).ConfigureAwait(false);
@@ -433,7 +440,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var requested = QueueRules.Start(tracks.Count, startIndex);
         var safeIndex = tracks.Take(requested).Count(track => track.CanPlay);
         if (safeIndex == copy.Count) safeIndex = 0;
-        var track = copy[safeIndex];
+        var track = SyncFavorite(copy[safeIndex]);
         DiscardPrediction();
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
         var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
@@ -449,6 +456,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
             _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
+            track = SyncFavorite(track);
             CurrentTrack = track;
             DurationSeconds = Math.Max(1.0, track.Duration.TotalSeconds);
             PositionSeconds = 0.0;
@@ -533,6 +541,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         YieldPreload();
         if (!track.CanPlay) return;
+        track = SyncFavorite(track);
         if (_libraryQueue is not null)
         {
             var index = QueueRules.InsertAfter(_libraryCount, _libraryIndex);
@@ -551,6 +560,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         YieldPreload();
         if (!track.CanPlay) return;
+        track = SyncFavorite(track);
         if (_libraryQueue is not null)
         {
             EditLibraryQueue(queue => queue.Insert(_libraryCount, track), _libraryIndex);
@@ -727,6 +737,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             view = _view;
             track = select();
             if (track == null) return;
+            track = SyncFavorite(track);
             if (local)
             {
                 myGen = Interlocked.Increment(ref _playRequestGeneration);
@@ -760,6 +771,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             CancelSeek();
             if (ShowingOfflineHint) StatusBanner = "";
             // 乐观更新界面状态（全部在 UI 线程安全执行）
+            track = SyncFavorite(track);
             CurrentTrack = track;
             DurationSeconds = Math.Max(1.0, track.Duration.TotalSeconds);
             PositionSeconds = startPosition?.TotalSeconds ?? 0.0;
@@ -1431,7 +1443,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 if (!_homeAllowed && _savedLocalQueue.Count == 0) _savedLocalQueueIndex = -1;
                 if (_libraryQueue is null) ApplyExplicitQueue(_savedLocalQueue, _savedLocalQueueIndex);
                 else ApplyLibraryPage(new(_libraryCount, _libraryOffset, _savedLocalQueue));
-                CurrentTrack = _savedLocalTrack;
+                CurrentTrack = _savedLocalTrack is { } saved ? SyncFavorite(saved) : null;
                 IsPlaying = _savedLocalPlaying && !_engineStopped;
                 DurationSeconds = _savedLocalDuration;
                 CurrentLyrics = _savedLocalLyrics?.TrackId == CurrentTrack?.Id ? _savedLocalLyrics : null;
@@ -2054,6 +2066,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ResetOutputView();
             ActiveOutputTarget = local;
             if (SleepOnLocal || _sleepTarget?.Id == previous.Id && _sleepTarget.Kind == previous.Kind) CancelSleep();
+            track = SyncFavorite(track);
             CurrentTrack = track;
             CurrentTrackChanged?.Invoke(this, track);
             CloseLibraryQueue();
@@ -2129,37 +2142,28 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _ => "order"
     };
 
-    /// <summary>
-    /// 收藏 / 取消收藏当前这首：沙盒沿用即时翻转，真实模式查位置并在多处收藏时拒绝默认全撤。
-    /// 成功返回 null，失败或需要选位置时返回说明。
-    /// </summary>
+    /// <summary>返回这首歌当前的有效收藏态（优先反映尚未落盘的乐观翻转与当前曲目状态）。</summary>
+    public bool IsTrackFavorited(TrackItem track)
+    {
+        if (_pendingFavorites.TryGetValue(track.Id, out var pending)) return pending;
+        if (CurrentTrack is { } cur && cur.Id == track.Id) return cur.IsFavorite;
+        return RepositoryFavorited(track);
+    }
+
+    private bool RepositoryFavorited(TrackItem track) =>
+        _repository is System.Reflection.DispatchProxy ? track.IsFavorite : _repository.IsTrackFavorited(track);
+
+    private TrackItem SyncFavorite(TrackItem track)
+    {
+        if (string.IsNullOrEmpty(track.Id) || track.IsMissing) return track;
+        var fav = _pendingFavorites.TryGetValue(track.Id, out var pending) ? pending : RepositoryFavorited(track);
+        return track.IsFavorite == fav ? track : track with { IsFavorite = fav };
+    }
+
     public async Task<string?> ToggleCurrentFavoriteAsync(CancellationToken ct = default)
     {
         var track = CurrentTrack;
         if (track is null) return "现在没有在放的歌";
-        if (!track.CanPlay) return "这首歌暂不可播";
-        if (track.Id.StartsWith("remote:", StringComparison.Ordinal)) return "这首是音箱自己在放的，不在曲库里，收藏不了";
-        if (_repository.IsSandboxMode)
-        {
-            var want = !track.IsFavorite;
-            RunOnUi(() => ApplyFavorite(track.Id, want));
-            string? error;
-            try
-            {
-                error = await _repository.SetFavoriteAsync(track, want, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                error = "收藏没改成，再试一次";
-            }
-            catch
-            {
-                error = "连不上服务器，收藏没改成";
-            }
-            if (error is not null) RunOnUi(() => ApplyFavorite(track.Id, !want));
-            return error;
-        }
-
         var step = await ToggleTrackFavoriteAsync(track, ct).ConfigureAwait(false);
         return step.Kind switch
         {
@@ -2169,123 +2173,78 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         };
     }
 
-    /// <summary>
-    /// 对任意曲目发起收藏或取消收藏：只收藏在一处时直接移除，多处时返回 NeedsChoice，旧服缺位置时按全撤执行并写明提示。
-    /// </summary>
+    /// <summary>按界面当前显示的状态执行收藏或取消收藏：即时翻心、失败回滚；单处直接移除，多处或旧服缺位置返回 NeedsChoice。</summary>
     public async Task<FavoriteStepResult> ToggleTrackFavoriteAsync(TrackItem track, CancellationToken ct = default)
     {
-        if (!track.CanPlay)
-            return new FavoriteStepResult(FavoriteStepKind.Failed, track.IsFavorite, "这首歌暂不可播");
-        if (track.Id.StartsWith("remote:", StringComparison.Ordinal))
-            return new FavoriteStepResult(FavoriteStepKind.Failed, track.IsFavorite, "这首是音箱自己在放的，不在曲库里，收藏不了");
-
-        var isFav = _repository.IsTrackFavorited(track);
-        if (!isFav)
+        if (FavoriteRules.BlockReason(track) is { } blocked) return new(FavoriteStepKind.Failed, track.IsFavorite, blocked);
+        var repo = _repository;
+        var session = repo.SessionKey;
+        var wasFav = track.IsFavorite;
+        _pendingFavorites[track.Id] = !wasFav;
+        SyncFavoriteState(track.Id, !wasFav);
+        void Settle(bool actual)
         {
-            return await SubmitFavoriteWriteAsync(track, desired: true, targets: null, ct: ct).ConfigureAwait(false);
+            _pendingFavorites.TryRemove(track.Id, out _);
+            if (ReferenceEquals(repo, _repository) && session == _repository.SessionKey) SyncFavoriteState(track.Id, actual);
         }
+        if (!wasFav)
+            return await SubmitFavoriteWriteAsync(track, true, expectedSession: session, rollbackTo: false, ct: ct).ConfigureAwait(false);
 
         FavoriteState state;
-        try
+        try { state = await repo.GetFavoriteStateAsync(track, ct).ConfigureAwait(false); }
+        catch (Exception ex)
         {
-            state = await _repository.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
+            Settle(true);
+            var msg = ex is OperationCanceledException ? "收藏没改成，再试一次" : ex is InvalidOperationException ? ex.Message : "无法读取收藏位置，请稍后再试";
+            return new(FavoriteStepKind.Failed, true, msg, SessionKey: session);
         }
-        catch (OperationCanceledException)
+        if (!ReferenceEquals(repo, _repository) || session != _repository.SessionKey)
         {
-            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, "收藏没改成，再试一次");
+            _pendingFavorites.TryRemove(track.Id, out _);
+            return new(FavoriteStepKind.Failed, true, "服务器已切换，请重新操作");
         }
-        catch (InvalidOperationException ex)
+        if (state.NeedsConfirm)
         {
-            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, ex.Message);
+            Settle(true);
+            return new(FavoriteStepKind.NeedsChoice, true,
+                state.HasLocations ? $"《{track.Title}》收藏在多个位置，请选择要移除的位置" : $"服务端未提供收藏位置，继续将移除《{track.Title}》的全部收藏",
+                Choices: state.Locations, LegacyAll: !state.HasLocations, SessionKey: session);
         }
-        catch
-        {
-            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, "无法读取收藏位置，请稍后再试");
-        }
-
-        if (state.NeedsChoice)
-        {
-            SyncFavoriteState(track.Id, true);
-            return new FavoriteStepResult(
-                FavoriteStepKind.NeedsChoice,
-                IsFavorite: true,
-                Message: $"《{track.Title}》收藏在多个位置，请选择要移除的位置",
-                Choices: state.Locations,
-                Desired: false);
-        }
-
         if (!state.IsFavorite && state.Locations.Count == 0)
         {
-            SyncFavoriteState(track.Id, false);
-            return new FavoriteStepResult(FavoriteStepKind.Completed, IsFavorite: false, Message: $"已取消收藏《{track.Title}》");
+            Settle(false);
+            return new(FavoriteStepKind.Completed, false, $"已取消收藏《{track.Title}》", SessionKey: session);
         }
-
-        var single = state.Locations.Count == 1 ? state.Locations[0] : null;
-        return await SubmitFavoriteWriteAsync(
-            track,
-            desired: false,
-            targets: single is null ? null : new[] { single.Id },
-            legacyAll: !state.HasLocations,
-            pickedName: single?.Name,
-            ct: ct).ConfigureAwait(false);
+        var single = state.Locations[0];
+        return await SubmitFavoriteWriteAsync(track, false, [single.Id], pickedName: single.Name, expectedSession: session, rollbackTo: true, ct: ct).ConfigureAwait(false);
     }
 
-    /// <summary>提交一次指定或全量的收藏写入，支持基于上次结果仅重试失败位置。</summary>
+    /// <summary>提交一次指定或全量的收藏写入，支持会话核对与仅重试失败位置。</summary>
     public async Task<FavoriteStepResult> SubmitFavoriteWriteAsync(
-        TrackItem track,
-        bool desired,
-        IReadOnlyList<string>? targets = null,
-        bool legacyAll = false,
-        string? pickedName = null,
-        FavoriteWriteOutcome? previous = null,
-        CancellationToken ct = default)
+        TrackItem track, bool desired, IReadOnlyList<string>? targets = null, bool legacyAll = false, string? pickedName = null,
+        FavoriteWriteOutcome? previous = null, string? expectedSession = null, bool? rollbackTo = null, CancellationToken ct = default)
     {
+        var repo = _repository;
+        var session = expectedSession ?? repo.SessionKey;
+        bool StillCurrent() => ReferenceEquals(repo, _repository) && session == _repository.SessionKey;
+        void Finish(bool actual) { _pendingFavorites.TryRemove(track.Id, out _); if (StillCurrent()) SyncFavoriteState(track.Id, actual); }
+        FavoriteStepResult Step(FavoriteStepKind kind, bool fav, string msg, FavoriteWriteOutcome? outc = null) =>
+            new(kind, fav, msg, Outcome: outc ?? previous, Desired: desired, LegacyAll: legacyAll, PickedName: pickedName, SessionKey: session);
+        FavoriteStepResult Fail(string msg) { if (rollbackTo.HasValue) Finish(rollbackTo.Value); return Step(FavoriteStepKind.Failed, rollbackTo ?? IsTrackFavorited(track), msg); }
+
+        if (!StillCurrent()) { _pendingFavorites.TryRemove(track.Id, out _); return Step(FavoriteStepKind.Failed, IsTrackFavorited(track), "服务器已切换，请重新操作"); }
         FavoriteWriteOutcome outcome;
-        try
-        {
-            outcome = await _repository.WriteFavoriteAsync(track, desired, targets, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return new FavoriteStepResult(FavoriteStepKind.Failed, _repository.IsTrackFavorited(track), "收藏没改成，再试一次", Outcome: previous, Desired: desired);
-        }
-        catch
-        {
-            return new FavoriteStepResult(FavoriteStepKind.Failed, _repository.IsTrackFavorited(track), "连不上服务器，收藏没改成", Outcome: previous, Desired: desired);
-        }
+        try { outcome = await repo.WriteFavoriteAsync(track, desired, targets, session, ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return Fail("收藏没改成，再试一次"); }
+        catch { return Fail("连不上服务器，收藏没改成"); }
+        if (!StillCurrent()) { _pendingFavorites.TryRemove(track.Id, out _); return Step(FavoriteStepKind.Failed, IsTrackFavorited(track), "服务器已切换，请重新加载"); }
 
-        var merged = previous is not null
-            ? previous.WithRetry(outcome, targets ?? Array.Empty<string>())
-            : outcome;
-        if (!merged.Confirmed || !string.IsNullOrEmpty(merged.Error))
-        {
-            return new FavoriteStepResult(
-                FavoriteStepKind.Failed,
-                _repository.IsTrackFavorited(track),
-                merged.Error ?? "收藏没改成，再试一次",
-                Outcome: previous,
-                Desired: desired);
-        }
-
-        SyncFavoriteState(track.Id, merged.IsFavorite);
-        if (merged.Incomplete)
-        {
-            return new FavoriteStepResult(
-                FavoriteStepKind.NeedsRetry,
-                merged.IsFavorite,
-                $"《{track.Title}》的收藏没有全部完成",
-                Outcome: merged,
-                Desired: desired,
-                LegacyAll: legacyAll);
-        }
-
-        return new FavoriteStepResult(
-            FavoriteStepKind.Completed,
-            merged.IsFavorite,
-            FavoriteMessages.FormatSuccess(track, desired, merged, legacyAll, pickedName),
-            Outcome: merged,
-            Desired: desired,
-            LegacyAll: legacyAll);
+        var merged = previous is not null ? previous.WithRetry(outcome, targets ?? Array.Empty<string>()) : outcome;
+        if (!merged.Confirmed || !string.IsNullOrEmpty(merged.Error)) return Fail(merged.Error ?? "收藏没改成，再试一次");
+        Finish(merged.IsFavorite);
+        return merged.Incomplete
+            ? Step(FavoriteStepKind.NeedsRetry, merged.IsFavorite, $"《{track.Title}》的收藏没有全部完成", merged)
+            : Step(FavoriteStepKind.Completed, merged.IsFavorite, FavoriteRules.FormatSuccess(track, desired, merged, pickedName), merged);
     }
 
     public void SyncFavoriteState(string trackId, bool favorite) => RunOnUi(() => ApplyFavorite(trackId, favorite));
@@ -2293,13 +2252,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private void ApplyFavorite(string trackId, bool favorite)
     {
         if (CurrentTrack is { } cur && cur.Id == trackId && cur.IsFavorite != favorite)
-        {
             CurrentTrack = cur with { IsFavorite = favorite };
-        }
         for (var i = 0; i < _queue.Count; i++)
         {
-            if (_queue[i].Id == trackId) _queue[i] = _queue[i] with { IsFavorite = favorite };
+            if (_queue[i].Id == trackId && _queue[i].IsFavorite != favorite)
+                _queue[i] = _queue[i] with { IsFavorite = favorite };
         }
+        FavoriteChanged?.Invoke(this, (trackId, favorite));
     }
 
     public async Task<ApiActionResult> AdjustLyricOffsetAsync(int deltaMs, CancellationToken ct = default)

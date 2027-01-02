@@ -46,27 +46,21 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
     val mv = LocalMvHost.current
     val showResult = LocalPlaylistResult.current
     var busy by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) { CarScaled {
-        val track = song
-        val online = track.id <= 0
-        val key = if (online) track.online.takeIf { it.isNotBlank() } else track.id.toString()
-        val ref = remember(track) { SongRef.of(track) }
-        var favState by remember(key) { mutableStateOf<FavoriteState?>(null) }
-        val favorite = favState?.favorite
-        var acquire by remember { mutableStateOf<TvAcquire?>(null) }
-        var task by remember { mutableStateOf<TvAcquireTask?>(null) }
-        var said by remember { mutableStateOf("") }
-        var picking by remember { mutableStateOf(false) }
-        var favoriteView by remember(key) { mutableStateOf<TvFavoriteView?>(null) }
-        var favoriteError by remember(key) { mutableStateOf("") }
+    val track = song
+    val online = track.id <= 0
+    val key = if (online) track.online.takeIf { it.isNotBlank() } else track.id.toString()
+    val ref = remember(track) { SongRef.of(track) }
+    var acquire by remember { mutableStateOf<TvAcquire?>(null) }
+    var task by remember { mutableStateOf<TvAcquireTask?>(null) }
+    var said by remember { mutableStateOf("") }
+    var picking by remember { mutableStateOf(false) }
+    val fav = rememberTvFavoriteFlow(nas, key, ref, onChanged = changed, onNotice = { said = it }, autoScan = { acquire?.autoScan })
+    val locked = busy || fav.busy
+    Dialog(onDismissRequest = { if (!locked) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) { CarScaled {
         var poll by remember { mutableStateOf(0) } // 点了下载就加一，重新开始看进度
         val first = remember { FocusRequester() }
         val favPanelFocus = remember { FocusRequester() }
         val scope = rememberCoroutineScope()
-        LaunchedEffect(key) {
-            if (key == null) return@LaunchedEffect
-            favState = orNull { withContext(Dispatchers.IO) { nas.favoriteState(ref) } }
-        }
         LaunchedEffect(key, online, poll) {
             if (!online || key == null) return@LaunchedEffect
             // 看能不能转存、这首是不是已经在队列里；下着就隔几秒再看一眼
@@ -84,80 +78,35 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
         }
         var picked by remember { mutableStateOf(false) }
         val pickFocus = remember { FocusRequester() }
-        LaunchedEffect(picking, favoriteView != null) {
+        LaunchedEffect(picking, fav.view != null) {
             withFrameNanos {}
             when {
                 picking -> picked = true
-                favoriteView != null -> picked = false
+                fav.view != null -> picked = false
                 picked && pickFocus.take() -> Unit
                 else -> first.take()
             }
         }
         fun closeSubOrDialog() {
-            if (busy) return
+            if (locked) return
             when {
                 picking -> picking = false
-                favoriteView != null -> { favoriteView = null; favoriteError = "" }
+                fav.view != null -> fav.close()
                 else -> onDismiss()
             }
         }
-        BackHandler(picking || favoriteView != null) { closeSubOrDialog() }
+        BackHandler(picking || fav.view != null) { closeSubOrDialog() }
         fun act(work: suspend () -> String) {
-            if (busy) return
+            if (locked) return
             busy = true
             scope.launch {
                 said = try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { e.tvMessage("没办成，稍后再试") }
                 finally { busy = false }
             }
         }
-        suspend fun commitFavorite(
-            desired: Boolean,
-            targets: List<String>,
-            legacyAll: Boolean = false,
-            pickedName: String? = null,
-            previous: List<WriteTarget>? = null,
-        ): String {
-            val reply = withContext(Dispatchers.IO) { nas.writeFavorite(ref, desired, targets) }
-            val merged = mergeFavoriteTargets(previous, reply.targets, targets)
-            val updated = favState?.remainingAfter(if (!desired) targets else emptyList(), reply.favorite)
-                ?: FavoriteState(reply.favorite, hasLocations = reply.hasTargets)
-            favState = updated
-            if (reply.changed) changed()
-            if (merged.any { !it.ok }) {
-                favoriteView = TvFavoriteView.Result(PlaylistSong(track), desired, merged)
-                favoriteError = ""
-                return ""
-            }
-            val scan = acquire?.autoScan ?: if (reply.queued) orNull { withContext(Dispatchers.IO) { nas.acquire().autoScan } } else null
-            favoriteView = null
-            favoriteError = ""
-            return favoriteSuccessMessage(desired, reply, legacyAll, pickedName, scan)
-        }
-        fun runFavoriteInPanel(
-            desired: Boolean,
-            targets: List<String>,
-            pickedName: String? = null,
-            previous: List<WriteTarget>? = null,
-        ) {
-            if (busy) return
-            busy = true
-            favoriteError = ""
-            scope.launch {
-                try {
-                    val message = commitFavorite(desired, targets, pickedName = pickedName, previous = previous)
-                    if (message.isNotEmpty()) said = message
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    favoriteError = e.tvMessage("收藏没更新，稍后再试")
-                } finally {
-                    busy = false
-                }
-            }
-        }
     GlassScrim(::closeSubOrDialog) {
         val shape = RoundedCornerShape(24.dp)
-        val inSubPanel = picking || favoriteView != null
+        val inSubPanel = picking || fav.view != null
         Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(panelPart(.54f)).heightIn(max = 620.dp)
             .glass(shape).carPanel()
             .padding(horizontal = 26.dp, vertical = 22.dp).then(if (inSubPanel) Modifier else Modifier.carScroll()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -169,18 +118,15 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 }
                 return@Column
             }
-            favoriteView?.let { active ->
+            fav.view?.let { active ->
                 CarBack { closeSubOrDialog() }
                 TvFavoritePanel(
                     view = active,
-                    busy = busy,
-                    error = favoriteError,
+                    busy = fav.busy,
+                    error = fav.error,
                     first = favPanelFocus,
-                    onRemove = { targets, pickedName -> runFavoriteInPanel(desired = false, targets = targets, pickedName = pickedName) },
-                    onRetry = { failedIds ->
-                        val report = active as? TvFavoriteView.Result ?: return@TvFavoritePanel
-                        runFavoriteInPanel(desired = report.desired, targets = failedIds, previous = report.targets)
-                    },
+                    onRemove = fav::remove,
+                    onRetry = fav::retry,
                     onClose = ::closeSubOrDialog,
                 )
                 return@Column
@@ -196,36 +142,10 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
             var focusSet = false
             fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
             if (key != null) {
-                val favNote = if (favorite == true && favState?.hasLocations == false) "会撤掉全部" else ""
-                ActionRow(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !busy, on = favorite == true, note = favNote) {
-                    act {
-                        val current = if (favorite == true || favorite == null) {
-                            withContext(Dispatchers.IO) { nas.favoriteState(ref) }.also { favState = it }
-                        } else null
-                        when {
-                            current != null && !current.favorite && current.locations.isEmpty() && favorite == true -> {
-                                changed()
-                                "已取消收藏"
-                            }
-                            current != null && current.needsChoice -> {
-                                favoriteError = ""
-                                favoriteView = TvFavoriteView.Remove(PlaylistSong(track), current.locations)
-                                ""
-                            }
-                            current != null && current.favorite -> {
-                                val single = current.locations.singleOrNull()
-                                commitFavorite(
-                                    desired = false,
-                                    targets = single?.let { listOf(it.id) }.orEmpty(),
-                                    legacyAll = !current.hasLocations,
-                                    pickedName = single?.name,
-                                )
-                            }
-                            else -> commitFavorite(desired = true, targets = emptyList())
-                        }
-                    }
+                ActionRow(if (fav.favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !locked, on = fav.favorite == true) {
+                    fav.toggle(PlaylistSong(track))
                 }
-                ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !busy) { said = ""; picking = true }
+                ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !locked) { said = ""; picking = true }
                 if (LocalCarFrame.current != null && !online) {
                     val (words, press) = rememberCarSong(track) { said = it }
                     ActionRow(words.label, TvGlyph.Download, mod(), on = words.on, note = words.note, onClick = press)
@@ -237,7 +157,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 val t = task
                 val canGet = acquire?.let { it.on && it.ready } == true
                 if (online && (canGet || t != null)) ActionRow(t?.actionLabel ?: "转存到曲库",
-                    TvGlyph.Download, mod(), enabled = !busy, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
+                    TvGlyph.Download, mod(), enabled = !locked, note = acquire?.via?.takeIf { it.isNotEmpty() && t == null }?.let { "经$it" } ?: "") {
                     if (t != null && t.status != "failed") { said = "《${track.title}》${t.label}"; return@ActionRow }
                     act {
                         val (added, a) = withContext(Dispatchers.IO) { nas.enqueueAcquire(track) }
@@ -254,7 +174,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
             }
             if (look != null) ActionRow("去搜一下", TvGlyph.Search, mod()) { onDismiss(); look("${track.title} ${track.artist}".trim()) }
             ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
-            if (said.isNotBlank() || busy) Text(if (busy) "正在处理…" else said, color = if (busy) Muted else Ink, fontSize = 14.sp)
+            if (said.isNotBlank() || locked) Text(if (locked) "正在处理…" else said, color = if (locked) Muted else Ink, fontSize = 14.sp)
         }
         }
     } }

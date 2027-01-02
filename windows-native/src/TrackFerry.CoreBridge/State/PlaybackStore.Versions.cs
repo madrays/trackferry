@@ -43,6 +43,7 @@ public sealed partial class PlaybackStore
         bool Current() => request == Volatile.Read(ref _queueRequest) && viewBefore == _view && !_disposed;
         void Replace(TrackItem song)
         {
+            song = SyncFavorite(song);
             if (library == null) _queue[index] = song;
             else
             {
@@ -53,6 +54,7 @@ public sealed partial class PlaybackStore
             }
             NotifyQueueChanged();
         }
+        replacement = SyncFavorite(replacement);
         Replace(replacement);
         if (!playing)
         {

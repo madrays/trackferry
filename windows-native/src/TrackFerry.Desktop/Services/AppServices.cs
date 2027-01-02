@@ -99,18 +99,8 @@ public sealed partial class AppServices : IDisposable
     public DetachedQueueWindow? DetachedQueueWindow { get; private set; }
     public DesktopLyricsWindow? DesktopLyricsWindow { get; private set; }
 
-    public event EventHandler<(string TrackId, bool IsFavorite)>? FavoriteChanged;
-
-    public bool IsTrackFavorited(TrackItem track)
-    {
-        if (PlaybackStore.CurrentTrack is { } current && current.Id == track.Id) return current.IsFavorite;
-        return ActiveRepository.IsTrackFavorited(track);
-    }
-
-    public void NotifyFavoriteChanged(string trackId, bool isFavorite)
-    {
-        FavoriteChanged?.Invoke(this, (trackId, isFavorite));
-    }
+    public Task ToggleFavoriteAsync(TrackItem track, bool fromMiniPlayer = false) =>
+        MainWindow is { } main ? main.HandleFavoriteAsync(track, fromMiniPlayer) : PlaybackStore.ToggleTrackFavoriteAsync(track);
 
     public bool IsSandboxMode => ReferenceEquals(ActiveRepository, SandboxRepository) || ActiveRepository.IsSandboxMode;
     public ClientMeInfo CurrentMe { get; private set; } = ClientMeInfo.Unconfirmed;

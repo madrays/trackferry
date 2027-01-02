@@ -98,8 +98,6 @@ public sealed partial class MainWindow
 
     private void ShowPlaylistResult(PlaylistWrite write, bool? autoScan, Func<string, PlaylistAction, Task> run)
     {
-        var resources = Application.Current.Resources;
-        var gap = DesignTokens.Gutter / 2;
         var art = write.Tracks.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.CoverUri));
         PlaylistToastRows.Children.Clear();
         PlaylistToastScroll.MaxHeight = RootShell.ActualHeight * .45;
@@ -111,51 +109,71 @@ public sealed partial class MainWindow
             {
                 var progress = result.Action == PlaylistAction.Progress && _services.CanSettings;
                 var retry = result.Action == PlaylistAction.Retry;
-                var grid = new Grid { ColumnSpacing = gap, Padding = new Thickness(0, gap, 0, gap) };
-                grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-                grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                var cover = new Grid { Width = DesignTokens.Gutter * 2, Height = DesignTokens.Gutter * 2 };
-                cover.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(gap),
-                    Child = new Image { Source = BrandAssets.CoverFor(list.CoverUri ?? art?.CoverUri, list.Name, playlist: true), Stretch = Stretch.UniformToFill }
-                });
-                cover.Children.Add(new Border
-                {
-                    Width = DesignTokens.Gutter, Height = DesignTokens.Gutter, CornerRadius = new CornerRadius(gap),
-                    VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right,
-                    Background = (Brush)resources["TfSheetSolidBrush"],
-                    Child = new FontIcon
-                    {
-                        Glyph = retry ? "\uE7BA" : result.Action == PlaylistAction.Progress ? "\uE896" : "\uE73E",
-                        FontSize = gap, Foreground = (Brush)resources[retry ? "TfBadBrush" : result.Action == PlaylistAction.Progress ? "TfStoneHiBrush" : "TfOkBrush"]
-                    }
-                });
-                grid.Children.Add(cover);
-                var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                copy.Children.Add(new TextBlock { Text = result.Title, TextWrapping = TextWrapping.Wrap,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = (Brush)resources["TfInkBrush"] });
-                copy.Children.Add(new TextBlock {
-                    Text = string.Join(" · ", new[] { list.Name, source, result.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct()),
-                    FontSize = FloatingToastText.FontSize, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)resources["TfInk2Brush"]
-                });
-                copy.Tapped += (_, _) => DismissToast();
-                Grid.SetColumn(copy, 1);
-                grid.Children.Add(copy);
-                var button = new Button { Content = retry ? "重试" : progress ? "看进度" : "看歌单",
-                    Foreground = (Brush)resources[retry ? "TfBadBrush" : "TfStoneHiBrush"], CornerRadius = new CornerRadius(DesignTokens.Gutter) };
-                button.Click += async (_, _) =>
-                {
-                    DismissToast();
-                    await run(list.Id, result.Action);
-                };
-                Grid.SetColumn(button, 2);
-                grid.Children.Add(button);
-                PlaylistToastRows.Children.Add(grid);
+                var glyph = retry ? "\uE7BA" : result.Action == PlaylistAction.Progress ? "\uE896" : "\uE73E";
+                var tone = retry ? "TfBadBrush" : result.Action == PlaylistAction.Progress ? "TfStoneHiBrush" : "TfOkBrush";
+                var detail = string.Join(" · ", new[] { list.Name, source, result.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+                var action = result.Action;
+                AddToastResultRow(
+                    BrandAssets.CoverFor(list.CoverUri ?? art?.CoverUri, list.Name, playlist: true),
+                    glyph, tone, result.Title, detail,
+                    retry ? "重试" : progress ? "看进度" : "看歌单",
+                    retry ? "TfBadBrush" : "TfStoneHiBrush",
+                    () => run(list.Id, action));
             }
         }
         DisplayToast(12000, playlist: true);
         PlaylistToastScroll.ChangeView(null, 0, null, true);
+    }
+
+    private void AddToastResultRow(
+        ImageSource? coverSource, string glyph, string badgeBrush, string title, string detail,
+        string? buttonText = null, string buttonBrush = "TfBadBrush", Func<Task>? onClick = null)
+    {
+        var resources = Application.Current.Resources;
+        var gap = DesignTokens.Gutter / 2;
+        var grid = new Grid { ColumnSpacing = gap, Padding = new Thickness(0, gap, 0, gap) };
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var cover = new Grid { Width = DesignTokens.Gutter * 2, Height = DesignTokens.Gutter * 2 };
+        cover.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(gap),
+            Child = new Image { Source = coverSource, Stretch = Stretch.UniformToFill }
+        });
+        cover.Children.Add(new Border
+        {
+            Width = DesignTokens.Gutter, Height = DesignTokens.Gutter, CornerRadius = new CornerRadius(gap),
+            VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right,
+            Background = (Brush)resources["TfSheetSolidBrush"],
+            Child = new FontIcon { Glyph = glyph, FontSize = gap, Foreground = (Brush)resources[badgeBrush] }
+        });
+        grid.Children.Add(cover);
+        var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        copy.Children.Add(new TextBlock
+        {
+            Text = title, TextWrapping = TextWrapping.Wrap,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = (Brush)resources["TfInkBrush"]
+        });
+        copy.Children.Add(new TextBlock
+        {
+            Text = detail, FontSize = FloatingToastText.FontSize,
+            TextWrapping = TextWrapping.Wrap, Foreground = (Brush)resources["TfInk2Brush"]
+        });
+        copy.Tapped += (_, _) => DismissToast();
+        Grid.SetColumn(copy, 1);
+        grid.Children.Add(copy);
+        if (!string.IsNullOrEmpty(buttonText) && onClick is not null)
+        {
+            var button = new Button
+            {
+                Content = buttonText, Foreground = (Brush)resources[buttonBrush],
+                CornerRadius = new CornerRadius(DesignTokens.Gutter), VerticalAlignment = VerticalAlignment.Center
+            };
+            button.Click += async (_, _) => { DismissToast(); await onClick(); };
+            Grid.SetColumn(button, 2);
+            grid.Children.Add(button);
+        }
+        PlaylistToastRows.Children.Add(grid);
     }
 }
