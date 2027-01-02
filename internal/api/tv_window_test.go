@@ -182,3 +182,39 @@ func TestTVBrowseKeepsMissingAndRepeatedPositions(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTVPlaylistBrowseIsOptIn(t *testing.T) {
+	x := sourceServer(t)
+	id := x.localList(t)
+	get := func(id, extra string, status int) []tvTrack {
+		t.Helper()
+		w := httptest.NewRecorder()
+		x.tvQueue(w, httptest.NewRequest("GET", "/?source=playlist&window=1&browse=0&id="+id+extra, nil))
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		if status != 200 {
+			return nil
+		}
+		var reply struct {
+			Entries bool
+			Tracks  []tvTrack
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.Entries != (extra != "") {
+			t.Fatal(reply, err)
+		}
+		return reply.Tracks
+	}
+	browse, old := get(id, "&entries=1", 200), get(id, "", 200)
+	if len(browse) != 5 || len(old) != 5 || browse[1].State != lists.StateOnline || browse[0].ID != 9 || old[0].State != "" {
+		t.Fatal(browse, old)
+	}
+	empty, err := x.Lists.CreateLocal(t.Context(), "未选歌曲")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := get(empty.ID, "&entries=1", 200); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	get(empty.ID, "", 404)
+}
