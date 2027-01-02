@@ -23,6 +23,7 @@ import (
 
 // Meta is what a file says about itself.
 type Meta struct {
+	ReplayGain
 	Title, Artist, Album string
 	AlbumArtist          string
 	TrackNo, DiscNo      int
@@ -49,6 +50,10 @@ func readOrFormat(err error) error {
 // ReadMeta reads a file's tags and audio properties. ext is lower case with the dot.
 func ReadMeta(f io.ReadSeeker, ext string, size int64) (Meta, error) {
 	switch ext {
+	case ".ogg", ".oga", ".opus":
+		var tags Meta
+		vorbis(oggComment(f), &tags)
+		return Meta{ReplayGain: tags.ReplayGain}, nil
 	case ".flac":
 		return readFLAC(f)
 	case ".mp3":
@@ -183,6 +188,8 @@ func vorbis(b []byte, m *Meta) {
 		}
 		k, v, _ := strings.Cut(string(c), "=")
 		switch strings.ToUpper(k) {
+		default:
+			m.Tag(k, v)
 		case "TITLE":
 			if m.Title == "" {
 				m.Title = v
@@ -260,6 +267,13 @@ func cstr(b []byte) []byte {
 func id3v2(ver, flags byte, b []byte, m *Meta) {
 	id3frames(ver, flags, b, func(id string, body []byte) bool {
 		switch id {
+		case "TXXX", "TXX":
+			if len(body) > 1 && len(body) < 1024 {
+				key, value, ok := strings.Cut(decodeID3Text(body[0], body[1:]), "\x00")
+				if ok {
+					m.Tag(key, value)
+				}
+			}
 		case "TIT2", "TT2":
 			m.Title = id3text(body)
 		case "TPE1", "TP1":
@@ -539,6 +553,27 @@ func mp4Walk(f io.ReadSeeker, off, n int64, m *Meta, depth int) error {
 			}
 			if scale > 0 {
 				m.Duration = time.Duration(float64(dur) / float64(scale) * float64(time.Second))
+			}
+		case "----":
+			if n > 4096 {
+				return nil
+			}
+			var key, value string
+			err := mp4Boxes(f, off, n, func(k string, pos, size int64) error {
+				b, err := readAt(f, pos, size, 4096)
+				if err != nil {
+					return err
+				}
+				if k == "name" && len(b) > 4 {
+					key = string(b[4:])
+				}
+				if k == "data" && len(b) > 8 {
+					value = string(b[8:])
+				}
+				return nil
+			})
+			if err == nil {
+				m.Tag(key, value)
 			}
 		case "covr":
 			m.Picture = true

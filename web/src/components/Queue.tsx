@@ -7,6 +7,8 @@ import type { Kept, Matches } from '../playSession';
 import { onDeck, songOf, useLive } from '../live';
 import { QUEUE_PAGE, upcoming } from '../listRules';
 import { Cover } from './Cover';
+import { RemoveQueue } from './RemoveQueue';
+import { SaveQueue } from './SaveQueue';
 import { Filter } from './Filter';
 import { ListAbout } from './ListAbout';
 import { icons, playModes } from './Deck';
@@ -221,6 +223,8 @@ function QueueMatches({ query, done }: { query: string; done: (focus: boolean) =
 export function HereQueue({ onClose }: { onClose: () => void }) {
   const h = useHere();
   const [n, setN] = useState(STEP);
+  const [removing, setRemoving] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [kept, setKept] = useState<Kept[]>([]);
   const [showKept, setShowKept] = useState(false);
@@ -255,7 +259,9 @@ export function HereQueue({ onClose }: { onClose: () => void }) {
           e.currentTarget.closest('.q')?.querySelector<HTMLButtonElement>('.q-song:enabled')?.focus();
         }
       }} />}
-      {!q && <div className="q-tools">{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{h.count > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}{on && kept.length > 0 && <button type="button" aria-pressed={showKept} onClick={() => setShowKept(!showKept)}>原来的列表</button>}</div>}
+      {!q && <div className="q-tools">{on && <button type="button" onClick={() => setSaving(true)}>存成歌单</button>}{pending.length > 1 && <button type="button" aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? '完成排序' : '调整顺序'}</button>}{on && h.count > 1 && <button type="button" onClick={() => setRemoving(true)}>批量移出</button>}{h.count > 1 && <button type="button" onClick={() => { here.clearUpcoming(); setEditing(false); }}>仅保留当前曲目</button>}{on && kept.length > 0 && <button type="button" aria-pressed={showKept} onClick={() => setShowKept(!showKept)}>原来的列表</button>}</div>}
+      {removing && <RemoveQueue onClose={() => setRemoving(false)} />}
+      {saving && <SaveQueue initial={h.list} onClose={() => setSaving(false)} />}
       {list && <KeptLists kept={kept} onBack={(x) => void back(x)} />}
     </>}
     order={editing ? (row) => {

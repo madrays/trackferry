@@ -1,6 +1,6 @@
 /**
  * Sound presets, the same on this page and on the television. Five bands and, for 立体声, a wider
- * stage. The page only routes its sound through Web Audio once a preset other than 原声 is picked,
+ * stage. The page only routes its sound through Web Audio when the listener enables a local effect,
  * so a page that never picks one plays exactly as before.
  *
  * iOS stops Web Audio when the screen locks, which would silence music in the pocket: there the

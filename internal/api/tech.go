@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"trackferry/internal/audio"
 	"trackferry/internal/library"
@@ -92,6 +94,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v := s.trackTech(t)
+		gain := v.ReplayGain
 		v.OriginalOnly = s.Library.OriginalOnly(t.Path) && (s.Stream == nil || !s.Stream.FFmpeg())
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
 		kbps, _ := strconv.Atoi(q.Get("kbps"))
@@ -131,6 +134,16 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 			}
 			v = c
 		}
+		if q.Get("gain") == "1" && t.Remote() && t.Cue == nil {
+			if provider, ok := s.Library.ServerOf(t.Path).(interface {
+				Gain(context.Context, string) audio.ReplayGain
+			}); ok {
+				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				defer cancel()
+				gain = provider.Gain(ctx, t.GUID)
+			}
+		}
+		v.ReplayGain = gain
 		v.Compatibility = stream.NeedsCopy(t)
 		v.CanPush = new(s.Library.Snapshot().PushError(t.ID, s.Stream.PushError) == nil)
 		s.keptIn(&v, t)
@@ -217,6 +230,7 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 			return viewOf(tt, false)
 		}
 		if m, err := audio.ReadFile(s.Library.File(t.Path), ext); err == nil {
+			tt.ReplayGain = m.ReplayGain
 			tt.Kbps = m.Kbps
 			if m.SampleRate > 0 {
 				tt.SampleRate = m.SampleRate

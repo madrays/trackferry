@@ -95,7 +95,7 @@ components:
         id: { type: string, description: 专辑、文件夹、歌单、榜单的编号，或歌手名 }
         sort: { type: string, description: library 用 added、name；album 用 title；folder 用 source、title、added }
         recursive: { type: boolean, description: folder 是否含子文件夹，省略时本层没有歌才含 }
-        only: { type: string, enum: [library], description: favorites、playlist、chart 只要曲库有的 }
+        only: { type: string, enum: [library, online], description: favorites、playlist、chart 可选只播曲库歌或只播可用的在线歌 }
         source: { type: string, description: favorites 只看一处的收藏 }
         q: { type: string, maxLength: 100, description: search 必填 }
         seed: { type: integer, minimum: 0, description: shelf 必填，同一个数是同一轮 }
@@ -806,6 +806,32 @@ components:
           format: int64
 
 paths:
+  /api/tech:
+    get:
+      summary: 读取歌曲音质与可用的 ReplayGain 标签
+      description: 传 track 或 online。电视接口 /api/tv/v1/tech 使用相同的参数和响应。无标签时省略对应字段。
+      security: [{ DeviceBearer: [] }, { WebSession: [] }]
+      parameters:
+        - { name: track, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: online, in: query, schema: { type: string } }
+        - { name: gain, in: query, description: 传 1 时也查远程曲库的增益, schema: { type: integer, enum: [1] } }
+      responses:
+        '200':
+          description: 当前规格，增益单位为 dB，峰值是相对于满幅的线性值
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: string }
+                  label: { type: string }
+                  known: { type: boolean }
+                  replay_gain_db: { type: number, minimum: -100, maximum: 100 }
+                  replay_peak: { type: number, exclusiveMinimum: 0 }
+                  replay_album_gain_db: { type: number, minimum: -100, maximum: 100 }
+                  replay_album_peak: { type: number, exclusiveMinimum: 0 }
+        '404':
+          description: 曲库中已没有该歌曲
   /api/intent/non-music:
     get:
       summary: 读取非音乐放行词，网页与原生客户端共用
@@ -2631,7 +2657,7 @@ paths:
   /api/client/v1/play-sessions/{id}/ops:
     post:
       summary: 按顺序做一批操作
-      description: rev 对不上也照做，返回里带新窗口。有一个操作写错就一个都不做。
+      description: 省略 guard 时 rev 对不上也照做，返回里带新窗口。有一个操作写错就一个都不做。
       tags: [PlaySessions]
       security:
         - DeviceBearer: []
@@ -2648,6 +2674,13 @@ paths:
               properties:
                 rev: { type: integer, format: int64, description: 设备手里列表的 rev }
                 check: { type: string, description: 设备手里窗口的 check；和现在的不同就返回新窗口 }
+                guard:
+                  type: object
+                  description: 批量移出时核对 rev、当前槽位和轮次，只接受按槽位移出非当前歌曲
+                  required: [slot, round]
+                  properties:
+                    slot: { type: integer, minimum: 0 }
+                    round: { type: integer, minimum: 0 }
                 ops:
                   type: array
                   minItems: 1
@@ -2666,7 +2699,7 @@ paths:
             按 error 区分。no_session 是没有这份会话，或者不是这台设备的，这时才用新的 key 重建；
             no_list、no_folder、no_charts、empty 是要插入的来源找不到或没有歌，会话还在，这一批没做
         '409':
-          description: 要插入的歌单在几处有同一个编号（ambiguous_list）
+          description: 播放位置或版本已变化（session_changed），或要插入的歌单在几处有同一个编号（ambiguous_list）
         '413':
           description: 请求体过大（too_large）
         '502':

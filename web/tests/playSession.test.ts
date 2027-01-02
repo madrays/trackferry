@@ -916,3 +916,86 @@ test('借用页能从离线插播的搜索结果开播，接手原列表后只�
   assert.deepEqual([b.played, b.line.id, nas.playing(), nas.all.size], [[1001], id, 1001, 1]);
   assert.deepEqual(nas.ids(), [order[0], 1001, ...order.slice(1)]);
 });
+
+test('整份队列从本轮第一首取，保留重复位置，不接下一轮，窗口和出声不动', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 1001;
+  nas.dead.add(2);
+  await p.start({ start: 753 });
+  await settle();
+  const before = p.line.songs;
+  const { songs } = await p.line.whole();
+  assert.equal(songs.length, 1001);
+  assert.equal(songs[1].why, '没有了');
+  assert.equal(songs[1000].track_id, 1001);
+  assert.equal(p.line.songs, before);
+  assert.equal(p.on, 754);
+  assert.deepEqual(p.played, []);
+});
+
+test('整份队列拒绝换轮、异版、重复槽位、缺页和途中切歌', async () => {
+  for (const breakPage of [
+    (v) => v.round++, (v) => v.rev++, (v) => v.id += 'x',
+    (v) => v.window[0].slot = 0, (v) => v.window = [],
+    (v) => v.window[0].index++, (v, p) => p.line.to(1),
+  ]) {
+    const nas = new NAS(), p = page(nas);
+    nas.library = 501;
+    await p.start({});
+    await settle();
+    p.host.ask = async (...args) => {
+      const v = await nas.ask(...args);
+      if (args[1].includes('from=500')) breakPage(v, p);
+      return v;
+    };
+    await assert.rejects(p.line.whole());
+  }
+});
+
+test('顺着听一组只发一次，不抢播，手选队列重建时保留整组顺序', async () => {
+  const nas = new NAS(), p = page(nas);
+  await p.start({ source: songs(1,2) });
+  p.at = { ms: 600, paused: true };
+  p.line.insert([song(3), song(4), song(5)], true);
+  await p.line.sent();
+  assert.deepEqual(p.next, [2,3,4,5]);
+  assert.equal(p.on, 1);
+  assert.deepEqual(p.played, []);
+  assert.deepEqual(p.line.save().make.source.songs.map((s) => s.id), [1,2,3,4,5]);
+  assert.equal(nas.sent.flatMap((s) => s.body?.ops ?? []).filter((op) => op.op === 'insert').length, 1);
+});
+
+test('分批按槽位移出，保留当前进度；中间批丢回执先回读再继续', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 602;
+  await p.start({start: 300});
+  const all = await p.line.whole();
+  let count = 0;
+  p.host.ask = async (...args) => {
+    if (args[2]?.guard && ++count === 2) nas.loseReply = true;
+    return nas.ask(...args);
+  };
+  await p.line.removeMany(all.version, all.songs.filter((s) => s.slot !== all.at && s.index !== 601));
+  assert.equal(count, 3);
+  assert.deepEqual(nas.ids(), [301, 602]);
+  assert.equal(p.on, 301);
+  assert.equal(p.line.count, 2);
+  assert.deepEqual(p.played, []);
+});
+
+test('批量移出拒绝当前槽位、旧版本以及中途切歌后的余下批次', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 602;
+  await p.start({});
+  const all = await p.line.whole();
+  await assert.rejects(p.line.removeMany(all.version, all.songs));
+  p.host.ask = async (...args) => {
+    if (args[2]?.guard) p.line.to(1);
+    return nas.ask(...args);
+  };
+  await assert.rejects(p.line.removeMany(all.version, all.songs.slice(2)));
+  await assert.rejects(p.line.removeMany(all.version, all.songs.slice(2)));
+  await settle();
+  assert.equal(nas.ids().length, 402);
+  assert.equal(p.on, 2);
+});

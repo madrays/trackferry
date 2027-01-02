@@ -63,8 +63,25 @@ func (s *Service) Done(ctx context.Context, owner Owner, id string, keys []strin
 // Apply 按顺序做一批操作。每个操作都指向固定条目，所以 rev 对不上也照做：按收到的先后执行，
 // 后到的生效；rev 只用来判断设备手里的列表是不是旧了。调用方要先查过参数。
 func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64, ops []Op, before, after int) (out Result, err error) {
+	return s.ApplyGuarded(ctx, owner, id, rev, ops, before, after, nil)
+}
+
+// Guard 是选择时的播放位置。批量移出不能删掉另一个页面刚切到的歌。
+type Guard struct {
+	Slot  int `json:"slot"`
+	Round int `json:"round"`
+}
+
+var ErrChanged = errors.New("播放列表或当前歌曲已变化，请重新选择")
+
+func (s *Service) ApplyGuarded(ctx context.Context, owner Owner, id string, rev uint64, ops []Op, before, after int, guard *Guard) (out Result, err error) {
+	changed := false
 	err = s.with(ctx, owner, id, func(e *session) {
 		was := e.state()
+		if guard != nil && (rev != was.Rev || guard.Slot != was.Current.Slot || guard.Round != was.Current.Round) {
+			changed = true
+			return
+		}
 		asked := map[uint64]bool{} // 这一批里已经算过的键
 		for _, op := range ops {
 			out.Reported = false
@@ -115,6 +132,9 @@ func (s *Service) Apply(ctx context.Context, owner Owner, id string, rev uint64,
 		out.Changed = was.Rev != rev || out.State.Rev != was.Rev || len(out.Gone) > 0
 		out.Window, _ = e.list.Around(out.State.Current.Slot, before, after)
 	})
+	if changed {
+		return Result{}, ErrChanged
+	}
 	return out, err
 }
 

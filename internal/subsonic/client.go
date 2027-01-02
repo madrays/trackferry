@@ -335,32 +335,33 @@ func (c *Client) Count(ctx context.Context) (n int64, scanning, ok bool) {
 
 // Song is one song of the server.
 type Song struct {
-	ID            string      `json:"id"`
-	Title         string      `json:"title"`
-	Artist        string      `json:"artist"`
-	ArtistID      string      `json:"artistId"`
-	DisplayArtist string      `json:"displayArtist"` // OpenSubsonic 完整歌手署名
-	Artists       []ArtistRef `json:"artists"`       // OpenSubsonic 多歌手列表
-	Album         string      `json:"album"`
-	AlbumID       string      `json:"albumId"`
-	CoverArt      string      `json:"coverArt"`
-	Duration      int         `json:"duration"` // seconds
-	Suffix        string      `json:"suffix"`
-	ContentType   string      `json:"contentType"`
-	BitRate       int         `json:"bitRate"`
-	Track         int         `json:"track"`
-	DiscNumber    int         `json:"discNumber"`
-	Year          int         `json:"year"`
-	Size          int64       `json:"size"`
-	Path          string      `json:"path"`
-	Parent        string      `json:"parent"`
-	Starred       string      `json:"starred"` // when it was starred; empty: it is not
-	Created       string      `json:"created"`
-	SamplingRate  int         `json:"samplingRate"` // OpenSubsonic
-	BitDepth      int         `json:"bitDepth"`     // OpenSubsonic
-	IsDir         bool        `json:"isDir"`
-	Type          string      `json:"type"` // music, podcast…
-	IsLocal       bool        `json:"isLocal"`
+	ReplayGain    json.RawMessage `json:"replayGain,omitempty"`
+	ID            string          `json:"id"`
+	Title         string          `json:"title"`
+	Artist        string          `json:"artist"`
+	ArtistID      string          `json:"artistId"`
+	DisplayArtist string          `json:"displayArtist"` // OpenSubsonic 完整歌手署名
+	Artists       []ArtistRef     `json:"artists"`       // OpenSubsonic 多歌手列表
+	Album         string          `json:"album"`
+	AlbumID       string          `json:"albumId"`
+	CoverArt      string          `json:"coverArt"`
+	Duration      int             `json:"duration"` // seconds
+	Suffix        string          `json:"suffix"`
+	ContentType   string          `json:"contentType"`
+	BitRate       int             `json:"bitRate"`
+	Track         int             `json:"track"`
+	DiscNumber    int             `json:"discNumber"`
+	Year          int             `json:"year"`
+	Size          int64           `json:"size"`
+	Path          string          `json:"path"`
+	Parent        string          `json:"parent"`
+	Starred       string          `json:"starred"` // when it was starred; empty: it is not
+	Created       string          `json:"created"`
+	SamplingRate  int             `json:"samplingRate"` // OpenSubsonic
+	BitDepth      int             `json:"bitDepth"`     // OpenSubsonic
+	IsDir         bool            `json:"isDir"`
+	Type          string          `json:"type"` // music, podcast…
+	IsLocal       bool            `json:"isLocal"`
 }
 
 // Album is an album as the server keeps it; Song is filled when it is read whole.

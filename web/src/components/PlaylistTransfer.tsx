@@ -25,13 +25,13 @@ const LEVEL_LABELS: Record<string, string> = {
 };
 
 /** 单个歌单（或收藏）的脱敏导出按钮与弹窗。 */
-export function PlaylistExportButton({ id, name }: { id: string; name: string }) {
+export function PlaylistExportButton({ id, name, whole }: { id: string; name: string; whole?: boolean }) {
   const [open, setOpen] = useState(false);
   const base = `/api/lists/${encodeURIComponent(id)}/export`;
   return (
     <>
       <button type="button" className="btn btn-quiet btn-small" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        导出
+        {whole ? '导出整单' : '导出'}
       </button>
       {open && (
         <Sheet title={`导出「${name}」`} onClose={() => setOpen(false)}>

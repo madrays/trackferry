@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	tags "trackferry/internal/audio"
 	"trackferry/internal/library"
 	"trackferry/internal/store"
 	"trackferry/internal/subsonic"
@@ -223,6 +224,19 @@ func (n *Navidrome) Cover(ctx context.Context, id, size string) (*http.Response,
 		return nil, err
 	}
 	return image(resp)
+}
+
+// 仅显式请求响度时查单曲详情，整库扫描和旧客户端不增加请求。
+func (n *Navidrome) Gain(ctx context.Context, guid string) tags.ReplayGain {
+	c, err := n.client()
+	if err != nil {
+		return tags.ReplayGain{}
+	}
+	song, err := c.Song(ctx, guid)
+	if err != nil || song.ID != guid {
+		return tags.ReplayGain{}
+	}
+	return song.Gain()
 }
 
 func (n *Navidrome) Lyrics(ctx context.Context, guid string) (string, error) {

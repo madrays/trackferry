@@ -1,4 +1,4 @@
-import type { HereSong } from './here';
+import type { HereSong, New } from './here';
 import type { PlayMode } from './api';
 import * as list from './playlist.ts';
 import { songID, type Hand, type Turn } from './playlist.ts';
@@ -125,6 +125,7 @@ export class PlaySession implements Hand<HereSong> {
   private gone = false; // 会话没了，再用到时重建
   private one = false;  // 上一批里有一个做不成，一个一个来
   private busy = false;
+  private removing = false;
   private left = false;
   private drop = false;
   private fails = 0;
@@ -157,6 +158,7 @@ export class PlaySession implements Hand<HereSong> {
   /** 这页正独占着指定会话（非借用、未离开）。 */
   owns(id: string) { return !!id && this.id === id && !this.shared && !this.left && !this.gone; }
   get borrowing() { return this.shared; }
+  get removingBatch() { return this.removing; }
   /** 发现别的标签页正用着同一份：退回借用态，下次操作建自己的。 */
   markShared() { if (this.id && !this.left) this.shared = true; }
 
@@ -294,6 +296,38 @@ export class PlaySession implements Hand<HereSong> {
     throw new Error('列表刚刚变了，请重新选择');
   }
 
+  /** 只读当前轮。翻页不能换掉播放器手中的窗口，也不能借机接管别的标签。 */
+  async whole(signal?: AbortSignal) {
+    const version = this.findVersion, on = this.on;
+    const stale = () => { throw new Error('播放列表已变化，请重新选择'); };
+    this.checkFind(version, signal);
+    if (!on || on.stray || this.borrowed.size) return stale();
+    if (this.off) {
+      const songs = this.songs.filter((x) => !x.stray && x.round === on.round);
+      if (this.part || songs.length !== this.count) return stale();
+      return { version, songs, session: '', at: on.slot };
+    }
+    if (!this.removing && (!this.id || this.ops.length || this.round !== on.round || this.told !== this.moved)) await this.sent();
+    this.checkFind(version, signal);
+    const songs: HereSong[] = [], slots = new Set<number>();
+    const known = new Map(this.songs.filter((s) => s.round === this.round).map((s) => [s.index, s.slot]));
+    while (songs.length < this.count) {
+      const limit = Math.min(500, this.count - songs.length);
+      const v = await this.host.ask<View>('GET', `${BASE}/${this.id}/window?from=${songs.length}&limit=${limit}`, undefined, false, signal);
+      this.checkFind(version, signal);
+      if (v.id !== this.id || v.rev !== this.rev || v.round !== this.round || v.total !== this.count ||
+          v.at !== on.slot || v.index !== on.index || (v.check ?? '') !== this.check) this.refreshList();
+      if (!v.window?.length || v.window.length > limit) return stale();
+      for (const x of v.window) {
+        if (x.index !== songs.length || x.round !== this.round || !Number.isSafeInteger(x.slot) || x.slot < 0 ||
+            slots.has(x.slot) || known.has(x.index) && known.get(x.index) !== x.slot) return stale();
+        slots.add(x.slot);
+        songs.push(songOf(x));
+      }
+    }
+    return { version, songs, session: this.id, at: on.slot };
+  }
+
   /** 搜索只读，不占着发送操作和续取窗口的队列。旧服务端仍能在手里这一轮找。 */
   async find(text: string, signal?: AbortSignal): Promise<Matches> {
     const q = text.trim(), version = this.findVersion;
@@ -371,12 +405,78 @@ export class PlaySession implements Hand<HereSong> {
 
   // ---- 用户动列表。手里的先改，再发
 
-  insert(song: Omit<HereSong, 'index'>, last: boolean): boolean {
-    if (!this.on || songID(this.on) === songID(song)) return false;
-    this.take(list.put(this, { ...song, slot: this.slotOf({ id: songID(song) }), automatic: undefined, why: undefined }, last));
-    this.push({ op: 'insert', where: last ? 'end' : 'next', source: { type: 'songs', songs: [wire(song)] } });
+  insert(input: New | New[], last: boolean): boolean {
+    const songs = Array.isArray(input) ? input : [input];
+    const on = this.on;
+    if (!on || !songs.length || songs.some((song) => songID(on) === songID(song))) return false;
+    for (const song of last ? songs : [...songs].reverse()) {
+      this.take(list.put(this, { ...song, slot: this.slotOf({ id: songID(song) }), automatic: undefined, why: undefined }, last));
+    }
+    this.push({ op: 'insert', where: last ? 'end' : 'next', source: { type: 'songs', songs: songs.map(wire) } });
     return true;
   }
+  /** 选中项可能在窗口外。每批等服务端确认后才推进版本，失败时先回读，不能排入离线重放。 */
+  async removeMany(version: string, songs: HereSong[]) {
+    this.checkFind(version);
+    if (this.shared || this.off || !this.id || this.removing) throw new Error('请先在本页继续播放再移出');
+    const on = this.on;
+    if (!on || on.slot === undefined || songs.some((x) => x.slot === undefined || x.slot === on.slot || x.round !== on.round)) {
+      throw new Error('请保留当前歌曲');
+    }
+    await this.sent();
+    this.checkFind(version);
+    if (this.removing || this.shared || this.around) throw new Error('播放列表正在更改');
+    this.removing = true;
+    this.touched++; // 已读走的接力快照不能带着旧列表接管
+    version = this.findVersion;
+    try {
+      for (let i = 0; i < songs.length; i += 200) {
+        this.checkFind(version);
+        if (this.shared) throw new Error('播放列表已由另一页接管');
+        const part = songs.slice(i, i + 200);
+        const ops: Op[] = part.map((x) => ({ op: 'remove', key: newKey(), entry: this.refOf(x) }));
+        const guard = { slot: on.slot, round: on.round };
+        const body = { rev: this.rev, check: this.check, guard, ops: ops.map(({ op, key, entry }) => ({ op, key, slot: entry!.slot })) };
+        let v: View;
+        try {
+          v = await this.host.ask<View>('POST', `${BASE}/${this.id}/ops`, body);
+          if (v.id !== this.id || v.round !== on.round || v.at !== on.slot || v.rev !== this.rev + part.length ||
+              v.total !== this.count - part.length || !v.window?.length || v.gone?.length || v.step !== 'keep') {
+            throw new Error('没有收到完整的移出结果');
+          }
+        } catch (e) {
+          this.checkFind(version);
+          const fresh = await this.read(around(on.slot));
+          this.checkFind(version);
+          if (!fresh || fresh.id !== this.id || fresh.at !== on.slot || fresh.round !== on.round || !fresh.window) throw e;
+          if (fresh.rev !== this.rev + part.length || fresh.total !== this.count - part.length) {
+            this.adopt(fresh);
+            throw e;
+          }
+          // 回执丢失。总数相同也可能是别的编辑，按整轮槽位核对。
+          this.adopt(fresh);
+          version = this.findVersion;
+          const all = await this.whole();
+          const left = new Set(all.songs.map((x) => x.slot));
+          if (part.some((x) => left.has(x.slot))) throw e;
+          v = fresh;
+        }
+        this.checkFind(version);
+        this.edited = true;
+        this.rememberSongs(ops);
+        for (const op of ops) this.slots.delete(op.entry!.id);
+        this.adopt(v);
+        version = this.findVersion;
+      }
+    } catch (e) {
+      this.around = true;
+      throw e;
+    } finally {
+      this.removing = false;
+      this.pump();
+    }
+  }
+
   /** 移出一首不在放的。 */
   remove(song: HereSong) {
     const entry = this.refOf(song);
@@ -468,7 +568,7 @@ export class PlaySession implements Hand<HereSong> {
     return !!on && n < LOW && this.songs.length - this.i < TRIES * AFTER && on.slot !== undefined && this.songs.length - this.i - 1 < (this.count > 1 && this.mode !== 'order' ? this.count : 0) + this.count - 1 - on.index;
   }
 
-  private pump() { if (!this.busy && this.timer === undefined) void this.run(); }
+  private pump() { if (!this.removing && !this.busy && this.timer === undefined) void this.run(); }
   private async run() {
     this.busy = true;
     let refreshed = false;
@@ -592,9 +692,12 @@ export class PlaySession implements Hand<HereSong> {
         const on = songs[index(x.on?.id)];
         if (on) songs.splice(0, songs.length, on);
       } else if (x.op === 'insert') {
-        const song = x.source!.songs[0], old = index(wireID(song));
-        if (old >= 0) songs.splice(old, 1);
-        songs.splice(x.where === 'end' ? songs.length : index(x.on?.id) + 1, 0, song);
+        const group = x.source!.songs;
+        for (const song of group) {
+          const old = index(wireID(song));
+          if (old >= 0) songs.splice(old, 1);
+        }
+        songs.splice(x.where === 'end' ? songs.length : index(x.on?.id) + 1, 0, ...group);
       } else if (x.entry) {
         const at = index(x.entry.id);
         if (at < 0) continue;

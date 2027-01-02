@@ -187,3 +187,25 @@ test('待播过期后即使网络恢复、容量增加，同一候选也不自�
   await cache.prepare(next, 10, playable);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('淡化借用不消耗下一首，中断还能普通切歌，接棒不重复占配额', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => complete());
+  const cache = new NextAudio(() => {});
+  t.after(() => { cache.reconcile(); cache.release(); });
+  await cache.prepare(next, MB, playable);
+  const first = cache.stage(next.key)!;
+  first.cancel();
+  assert.equal(first.take(), false);
+  assert.equal(cache.usage.ready, true);
+  const incoming = cache.stage(next.key)!;
+  assert.equal(incoming.take(), true);
+  assert.equal(incoming.take(), false);
+  assert.equal(cache.playing, incoming.url);
+  assert.deepEqual(cache.usage, { current: 3, bytes: 0, pending: false, ready: false });
+  await cache.prepare(next, MB, playable);
+  const late = cache.stage(next.key)!;
+  cache.reconcile('已换歌');
+  assert.equal(late.take(), false);
+  late.cancel();
+  assert.equal(cache.playing, incoming.url);
+});

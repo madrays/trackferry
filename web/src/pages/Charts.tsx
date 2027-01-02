@@ -1,3 +1,5 @@
+import { EntryFilters } from '../components/EntryFilters';
+import { entryCollection, matchesEntry, playCount, type EntryFilter } from '../entryFilter';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api, ApiError, type ChartPlatform, type ChartView, type Collection, type Device, type ListEntry, type ListInfo, type ListSummary, type ListAbout as ListAboutText, type Track } from '../api';
 import { EntryMenu, entryHere } from '../components/EntryMenu';
@@ -19,7 +21,7 @@ import { localPlayer } from '../experience';
 
 type Nav = (p: Place, from?: Element | null) => void;
 type Detail = { list: ListInfo; entries: ListEntry[]; tracks: Track[]; summary: ListSummary; about?: ListAboutText };
-type Show = 'all' | 'library';
+
 
 const LAST = 'trackferry.charts';
 
@@ -88,7 +90,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
   const [views, setViews] = useState<Record<string, ChartView[]>>({});
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [show, setShow] = useState<Show>('all');
+  const [show, setShow] = useState<EntryFilter>('all');
   const [look, setLook] = useState(0); // the row the pointer is on: its cover stands on the left
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; to?: Place } | null>(null);
@@ -126,7 +128,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
 
   const rows = useMemo(() => {
     const all = (d?.entries ?? []).map((e, i) => ({ e, rank: i + 1 }));
-    return show === 'library' ? all.filter(({ e }) => e.state === 'library') : all;
+    return all.filter(({ e }) => matchesEntry(e, show));
   }, [d, show]);
 
   const save = async () => {
@@ -141,8 +143,10 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
   const title = charts.find((c) => c.key === k)?.title ?? '';
   const s = d?.summary;
   const counts = views[p?.key ?? ''];
-  const f = d?.entries[look];
-  const from: Collection = show === 'library' ? { source: 'playlist', id, only: 'library' } : { source: 'playlist', id };
+  const focus = rows.find((r) => r.rank === look + 1) ?? rows[0];
+  const f = focus?.e;
+  const from = entryCollection(id, show);
+  const count = playCount(d?.entries ?? [], show);
   const dead = d ? d.entries.filter((e) => e.why).length : 0;
   const plays = s ? s.library + s.online : 0;
   const none = s ? s.total - plays : 0;
@@ -198,7 +202,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
               <div className="bd-focus">
                 <figure key={f.ref + look}>
                   <Cover cover={coverOf(f)} title={f.title} artist={f.artist} size={600} eager />
-                  <span className="bd-focus-no num">{look + 1}</span>
+                  <span className="bd-focus-no num">{focus.rank}</span>
                 </figure>
                 <div className="bd-focus-say">
                   <span className="bd-name"><Title e={f} /><Who e={f} navigate={navigate} /></span>
@@ -214,11 +218,11 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
               {none > 0 && <div className="bd-stat-none"><dt>放不了</dt><dd>{none}</dd></div>}
             </dl>
             <div className="bd-acts">
-              {plays > 0 && <Play what={{ collection: from }} title={show === 'library' ? `${title}里曲库有的歌` : title} devices={devices} label={show === 'library' ? `播放这 ${s.library} 首` : plays < s.total ? `播放 ${plays} 首` : `播放全榜 ${plays} 首`} ordered="按名次" />}
-              {show !== 'library' && <AcquireAll key={id} name={d.list.name} id={id} entries={d.entries} />}
-              <button type="button" className="btn btn-small btn-line" disabled={busy} onClick={save}>{busy ? '正在存…' : '存成歌单'}</button>
+              {count > 0 && <Play what={{ collection: from }} title={show === 'library' ? `${title}里曲库有的歌` : title} devices={devices} label={show !== 'all' ? `播放这 ${count} 首` : count < s.total ? `播放 ${count} 首` : `播放全榜 ${count} 首`} ordered="按名次" />}
+              {show !== 'library' && <AcquireAll key={id} name={d.list.name} id={id} entries={d.entries} filtered={show === 'all' ? undefined : rows.map(({ e }) => e)} />}
+              <button type="button" className="btn btn-small btn-line" disabled={busy} onClick={save}>{busy ? '正在存…' : '整榜存成歌单'}</button>
             </div>
-            <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{!localPlayer() && s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a></>}</p>
+            <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{!localPlayer() && s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出全榜缺歌</a></>}</p>
             <ListAbout about={d.about} />
             {p && !p.plays && <p className="bd-when">QQ 音乐的歌这里放不了：曲库没有的，按歌名到开着的平台上找。</p>}
             {dead > 0 && <p className="bd-when">{dead} 首刚试过放不了（多是会员歌，别家也没有），放的时候自动跳过，半天后再试；点一下去搜别的版本。</p>}
@@ -227,17 +231,13 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
           </aside>
 
           <section className="bd-main">
-            <div className="bd-filter">
-              {([['all', '全榜'], ['library', '只看曲库有的']] as [Show, string][]).map(([v, l]) => (
-                <button key={v} type="button" aria-pressed={show === v} onClick={() => setShow(v)}>{l}</button>
-              ))}
-            </div>
+            <EntryFilters value={show} select={setShow} count={rows.length} />
             <ol key={id + show} className="bd-list">
               {rows.slice(0, shown).map(({ e, rank }) => <Row key={rank} e={e} rank={rank} from={from} devices={devices} navigate={navigate} onLook={() => setLook(rank - 1)} onPlay={() => playFrom(e)} busy={pressed === e.ref} failed={failed.has(e.ref)} />)}
             </ol>
             {shown < rows.length && <More onMore={grow} />}
             {player.toast}
-            {!rows.length && <p className="muted bd-none">{show === 'library' ? '这张榜上的歌，曲库里一首都还没有。' : '没有。'}</p>}
+            {!rows.length && <p className="muted bd-none">{show === 'library' ? '这张榜上的歌，曲库里一首都还没有。' : '没有符合条件的歌曲。'}</p>}
           </section>
         </div>
       )}

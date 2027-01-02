@@ -15,6 +15,8 @@ export interface Line {
   end?: number;
   /** Word timings of the primary line, when present. */
   words?: Word[];
+  /** 同一时刻第二声部也带字时，不能当译文藏掉。 */
+  parallel?: boolean;
 }
 
 function charWidth(cp: number): number {
@@ -113,7 +115,10 @@ export function parseLRC(s: string): Line[] {
   const lines = out.sort((a, b) => a.at - b.at).reduce<Line[]>((lines, line) => {
     const previous = lines.at(-1);
     if (previous?.at !== line.at) lines.push(line);
-    else if (!previous.text.split('\n').includes(line.text)) previous.text += `\n${line.text}`;
+    else if (!previous.text.split('\n').includes(line.text)) {
+      if (line.words) previous.parallel = true;
+      previous.text += `\n${line.text}`;
+    }
     return lines;
   }, []);
   ends.sort((a, b) => a - b);
@@ -122,6 +127,25 @@ export function parseLRC(s: string): Line[] {
     if (end !== undefined && end < next) l.end = end;
   });
   return lines;
+}
+
+/** 只认反复出现的外文配中文。合唱标记、同语折行、多声部和不确定的行保留全文。 */
+export function translationRows(lines: Line[]) {
+  const candidates = new Map<number, string>();
+  const counts = new Map<string, number>();
+  lines.forEach((line, i) => {
+    const [main, second, extra] = line.text.split('\n');
+    if (!second || extra || line.parallel || /[:：]|^[（(【\[]/.test(main) || /[:：]|^[（(【\[]/.test(second)) return;
+    if (!/\p{Script=Han}.*\p{Script=Han}/u.test(second) || /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(second)) return;
+    const kind = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(main) ? 'ja'
+      : /\p{Script=Hangul}/u.test(main) ? 'ko'
+      : !/\p{Script=Han}/u.test(main) && /\p{Script=Latin}{2}/u.test(main) ? 'latin' : '';
+    if (kind) {
+      candidates.set(i, kind);
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+  });
+  return new Set([...candidates].filter(([, kind]) => counts.get(kind)! >= 2).map(([i]) => i));
 }
 
 /** How long line k is sung: to its marked end, else to the next line, never through a long interlude. */

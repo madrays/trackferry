@@ -149,6 +149,8 @@ func (s *Server) collectList(w http.ResponseWriter, r *http.Request, source, id,
 	}
 	if only == "library" {
 		list += "里曲库有的"
+	} else if only == "online" {
+		list += "里曲库缺的"
 	}
 	songs, ok = s.entrySongs(w, r, list, es, only)
 	return list, songs, from, ok
@@ -203,7 +205,7 @@ func (s *Server) entrySongs(w http.ResponseWriter, r *http.Request, list string,
 	seenID, seenKey := map[int64]bool{}, map[string]bool{}
 	for _, e := range es {
 		switch {
-		case e.State == lists.StateLibrary && e.Track != nil:
+		case e.State == lists.StateLibrary && e.Track != nil && only != "online":
 			t := *e.Track
 			if seenID[t.ID] {
 				continue

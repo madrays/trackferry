@@ -111,6 +111,8 @@ func sessionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no_session", err.Error())
+	case errors.Is(err, sessions.ErrChanged):
+		writeError(w, http.StatusConflict, "session_changed", err.Error())
 	case errors.Is(err, sessions.ErrStale):
 		writeError(w, http.StatusGone, "stale_create", err.Error())
 	case errors.Is(err, playlist.ErrMode):
@@ -739,9 +741,10 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Rev   uint64      `json:"rev"`
-		Check string      `json:"check"` // 和手里的窗口一起来的
-		Ops   []sessionOp `json:"ops"`
+		Rev   uint64          `json:"rev"`
+		Check string          `json:"check"` // 和手里的窗口一起来的
+		Ops   []sessionOp     `json:"ops"`
+		Guard *sessions.Guard `json:"guard"`
 	}
 	if !readJSONLimit(w, r, &req, sessionBody) {
 		return
@@ -749,6 +752,14 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 	if len(req.Ops) == 0 || len(req.Ops) > sessionOpsMax {
 		writeError(w, http.StatusBadRequest, "bad_ops", "一次要有 1 到 200 个操作")
 		return
+	}
+	if req.Guard != nil {
+		for _, op := range req.Ops {
+			if op.Op != sessions.Remove || op.Slot == nil || op.Entry != nil || *op.Slot == req.Guard.Slot {
+				writeError(w, http.StatusBadRequest, "bad_ops", "批量移出只能选当前曲目以外的条目")
+				return
+			}
+		}
 	}
 	id := r.PathValue("id")
 	ops, skipped, ok := s.readOps(w, r, owner, id, req.Ops)
@@ -759,7 +770,7 @@ func (s *Server) playSessionOps(w http.ResponseWriter, r *http.Request) {
 		sessionError(w, err)
 		return
 	}
-	res, err := s.Sessions.Apply(r.Context(), owner, id, req.Rev, ops, windowBefore, windowAfter)
+	res, err := s.Sessions.ApplyGuarded(r.Context(), owner, id, req.Rev, ops, windowBefore, windowAfter, req.Guard)
 	if err != nil {
 		sessionError(w, err)
 		return

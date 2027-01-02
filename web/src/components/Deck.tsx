@@ -83,7 +83,7 @@ export function Deck(h: Hands) {
         {b('previous', '上一首', icons.previous, h.onPrevious, h.off || h.alone)}
         {b(h.state === 'playing' ? 'pause' : 'play', h.state === 'playing' ? '暂停' : '播放', mainIcon, h.onToggle, h.off, `ctl-main${mainWaiting ? ' is-waiting' : ''}`)}
         {b('next', '下一首', icons.next, h.onNext, h.off || h.alone)}
-        {b('list', h.count ? `播放列表，${h.count} 首` : '播放列表', <>{icons.list}{h.count > 1 && <small className="num">{h.count > 999 ? '999+' : h.count}</small>}</>, h.onList, false, 'ctl-bare ctl-list')}
+        {b('list', h.count ? `播放列表，${h.count} 首` : '播放列表', <>{icons.list}{h.count > 1 && <small className="num" data-long={h.count >= 100 || undefined}>{h.count > 999 ? '999+' : h.count}</small>}</>, h.onList, false, 'ctl-bare ctl-list')}
       </div>
       <div className="deck-foot">
         {loud && h.vol ? <Volume vol={h.vol} name={h.name} onClose={() => setLoud(false)} /> : <>

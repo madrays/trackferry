@@ -32,8 +32,8 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
 [aria-checked='true'] > .track-check svg { opacity: 1; transform: none; }
 
 /* 操作条：和底部播放条（.deskbar .nowbar、手机 .nowbar）同位同形，多选时把它换下来 */
+.batch-bar.glass { position: fixed; }
 .batch-bar {
-  position: fixed;
   z-index: 31;
   bottom: 18px;
   left: 50%;
@@ -59,10 +59,6 @@ button.batch-toggle[aria-pressed='true']:hover { background-color: rgb(var(--sto
 .shell:has(.batch-bar) .back-top { bottom: 96px; }
 body:has(.batch-bar) .play-state { bottom: 98px; }
 
-/* 写入中收起弹窗时的页脚 */
-.batch-busy { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
-.batch-busy button { margin-left: auto; }
-
 @media (min-width: 761px) {
   .shell:has(.is-selecting) { padding-bottom: 96px; }
   .play-state.batch-progress { bottom: 98px; }
@@ -87,6 +83,8 @@ body:has(.batch-bar) .play-state { bottom: 98px; }
   body:has(.batch-bar) .play-state { bottom: calc(max(env(safe-area-inset-bottom), 12px) + 148px); }
 }
 @media (max-width: 365px) {
+  .batch-bar .batch-leading { display: none; }
+  .batch-bar strong { font-size: 13px; }
   .batch-bar { gap: 2px; padding-inline: 10px 4px; }
   .batch-bar .batch-bar-all { min-width: 44px; padding-inline: 4px; }
   .batch-bar .btn-primary { padding-inline: 10px; }

@@ -182,6 +182,28 @@ export class NextAudio {
     }
   }
 
+  /** 借用同一个 Blob 给淡化的第二个解码器。确认接棒前，正常切歌仍能用这份缓存。 */
+  stage(key: string) {
+    const ready = this.ready;
+    if (!ready || this.key !== key || Date.now() >= ready.expires) return;
+    const url = URL.createObjectURL(ready.blob);
+    let held = true;
+    const valid = () => held && this.ready === ready && key === this.key && Date.now() < ready.expires;
+    return {
+      url, valid,
+      cancel: () => { if (held) URL.revokeObjectURL(url); held = false; },
+      take: () => {
+        if (!valid()) return false;
+        held = false;
+        this.release();
+        this.reconcile();
+        this.active = { url, size: ready.blob.size, type: ready.blob.type };
+        this.notify();
+        return true;
+      },
+    };
+  }
+
   /** 同步切换，保留点击当下的播放授权。旧地址要等 audio 离开它再撤销。 */
   replace(a: Pick<HTMLAudioElement, 'src'>, fallback: string, key?: string) {
     const hit = this.key === key && this.ready && Date.now() < this.ready.expires ? this.ready.blob : undefined;

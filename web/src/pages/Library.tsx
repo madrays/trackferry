@@ -1,3 +1,6 @@
+import { pagePlayback } from '../playback';
+import { EntryFilters } from '../components/EntryFilters';
+import { entryCollection, matchesEntry, playCount, type EntryFilter } from '../entryFilter';
 import { lookFor } from './Search';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -739,6 +742,11 @@ const catalogUnits = { artists: '位歌手', albums: '张专辑', tracks: '首�
 const catalogSortsOf = (kind: CatalogKind) => kind === 'artists' ? ['tracks', 'name'] as const : kind === 'tracks' ? ['added', 'name'] as const : ['added', 'tracks', 'name'] as const;
 const catalogSortLabels: Record<CatalogSort, string> = { added: '最近收录', tracks: '歌曲数最多', name: '名称顺序' };
 
+function PlayPage({ page, tracks, devices }: { page: number; tracks: Track[]; devices: Device[] }) {
+  if (!tracks.length) return null;
+  return <Play what={pagePlayback(page, tracks)} devices={devices} title={`本页 ${tracks.length} 首`} label={`本页 ${tracks.length} 首`} />;
+}
+
 /**
  * 曲库最下方的「全部歌曲」：滚到附近才去要第一页，一页 50 首，翻页只换这 50 首；
  * 几万首的曲库也只有一页在页面上。电视只排这一页，其他输出从点的那首起放整个曲库。
@@ -782,7 +790,10 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
     <section className="shelf all-songs" ref={box} aria-busy={near && !data && !error}>
       <header className="shelf-head">
         <h2>全部歌曲 <span className="num all-songs-count">{(view?.total ?? total).toLocaleString('zh-CN')}</span></h2>
-        <Play what={{ collection: { source: 'library_random' } }} title="曲库随机歌曲" devices={devices} label="随机播放" />
+        <div className="shelf-acts">
+          <Play what={{ collection: { source: 'library_random' } }} title="曲库随机歌曲" devices={devices} label="随机播放" />
+          {data && <PlayPage page={data.page} tracks={data.items} devices={devices} />}
+        </div>
         <div className="all-songs-tools">
           <BatchSelectButton batch={batch} />
           <div className="all-songs-sort" role="group" aria-label="全部歌曲排序">
@@ -888,7 +899,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
             <CatalogLink key={item} to={{ page: 'library', kind: item }} current={kind === item} navigate={turn}>{catalogNames[item]}</CatalogLink>)}
         </nav>
         <div className="catalog-tools">
-          {kind === 'tracks' && <BatchSelectButton batch={batch} />}
+          {kind === 'tracks' && <><PlayPage page={page} tracks={catalogTracks} devices={devices} /><BatchSelectButton batch={batch} /></>}
           <button ref={sortButton} type="button" className="catalog-sort" aria-haspopup="dialog" aria-expanded={sortOpen}
             aria-label={`${title}排序，当前${catalogSortLabels[sort]}`} onClick={() => setSortOpen(true)}>
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1342,12 +1353,13 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
   const player = usePlayOn(devices);
   const [pressed, setPressed] = useState('');
   const [failed, setFailed] = useState<Set<string>>(new Set());
-  const [only, setOnly] = useState(false);
+  const [show, setShow] = useState<EntryFilter>('all');
   const chart = id.startsWith('chart:');
   // 搜索页点开的在线专辑、歌手：只读，读的是平台此刻的样子，不用同步也不能删。
   const shelf = id.startsWith('album:') ? 'album' : id.startsWith('artist:') ? 'artist' : null;
   const live = chart || !!shelf;
-  const from: Collection = only ? { source: 'playlist', id, only: 'library' } : { source: 'playlist', id };
+  const from = entryCollection(id, show);
+  const count = playCount(d?.entries ?? [], show);
   const playFrom = async (e: ListEntry) => {
     if (player.busy) return;
     setPressed(e.ref);
@@ -1374,9 +1386,9 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
     try { const r = await api.chartSave(p, k); setSaid({ text: `已存成歌单“${r.list.name}”，${r.added} 首，只保存清单`, to: listHref(r.list) }); } catch (e) { setSaid({ text: (e as ApiError).message }); } finally { setBusy(''); }
   };
   const k = q.trim().toLowerCase();
-  const all = (d?.entries ?? []).map((e, i) => ({ e, i })).filter(({ e }) => (!only || e.state === 'library') && (!k || `${e.title} ${e.artist} ${e.album ?? ''}`.toLowerCase().includes(k)));
+  const all = (d?.entries ?? []).map((e, i) => ({ e, i })).filter(({ e }) => matchesEntry(e, show) && (!k || `${e.title} ${e.artist} ${e.album ?? ''}`.toLowerCase().includes(k)));
   // 刚试过放不了的留在原位，标出来；在线哪里都没有的收到最后。
-  const can = all.filter(({ e }) => e.state !== 'missing' || e.why), cannot = all.filter(({ e }) => e.state === 'missing' && !e.why);
+  const can = all.filter(({ e }) => show !== 'all' || e.state !== 'missing' || e.why), cannot = all.filter(({ e }) => show === 'all' && e.state === 'missing' && !e.why);
   const dead = (d?.entries ?? []).filter((e) => e.why).length;
   const l = d?.list, s = d?.summary;
   return (
@@ -1396,13 +1408,12 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
             <ListAbout about={d?.about} />
             <p className="fixed-when">{shelf ? `曲目来自${sourceDisplayName(l.source, undefined, id.split(':').slice(2).join(':')) || '在线平台'}；曲库有的放曲库的，放不了的换一家在线音源` : chart ? `${ago(l.synced_ms)}读的，半小时更新一次` : `${l.synced_ms ? `${ago(l.synced_ms)}同步` : '还没同步'}，每天自动刷新`}</p>
             <div className="fixed-acts">
-              {s.library + s.online > 0 && <Play what={{ collection: from }} title={l.name} devices={devices} label={only ? `播放这 ${s.library} 首` : `${chart ? '播放全榜' : '播放全部'} ${s.library + s.online} 首`} ordered={chart ? '按名次' : shelf === 'artist' ? '按热度' : '按顺序'} />}
-              {!only && d && <AcquireAll id={id} name={l.name} entries={d.entries} filtered={k ? all.map(({ e }) => e) : undefined} />}
-              {s.library > 0 && s.library < s.library + s.online && <button type="button" className="btn btn-quiet btn-small" aria-pressed={only} onClick={() => setOnly(!only)}>{only ? '看全部' : '只看曲库有的'}</button>}
+              {count > 0 && <Play what={{ collection: from }} title={l.name} devices={devices} label={show !== 'all' ? `播放这 ${count} 首` : `${chart ? '播放全榜' : '播放全部'} ${count} 首`} ordered={chart ? '按名次' : shelf === 'artist' ? '按热度' : '按顺序'} />}
+              {show !== 'library' && d && <AcquireAll id={id} name={l.name} entries={d.entries} filtered={k || show !== 'all' ? all.map(({ e }) => e) : undefined} />}
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={sync}>{busy === 'sync' ? <span className="spinner spinner-tiny" /> : '现在刷新'}</button>}
-              {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '存成歌单'}</button>}
-              {!localPlayer() && s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a>}
-              {s.total > 0 && <PlaylistExportButton id={id} name={l.name} />}
+              {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '整榜存成歌单'}</button>}
+              {!localPlayer() && s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出整单缺歌</a>}
+              {s.total > 0 && <PlaylistExportButton id={id} name={l.name} whole />}
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={drop}>不再同步</button>}
             </div>
           </div>
@@ -1414,6 +1425,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
         {said && <Notice tone="info" title={said.text}>{said.to && <div className="notice-actions"><button className="btn btn-small" onClick={() => navigate(said.to!)}>去看看</button></div>}</Notice>}
         {dead > 0 && <Notice tone="info" title={`有 ${dead} 首刚试过放不了，放的时候会自动跳过`}>多是会员歌，或者平台下架了，别家也找不到。半天后会再试；点那一首可以去搜别的版本，补进曲库也能放。</Notice>}
         {s.total > 30 && <Filter q={q} setQ={setQ} label="在这里面找" />}
+        <EntryFilters value={show} select={setShow} count={all.length} />
         <ol className="entries">{can.slice(0, shown).map(({ e, i }) => <EntryRow key={i} e={e} i={i} from={from} ranked={chart} devices={devices} navigate={navigate} onPlay={() => playFrom(e)} busy={pressed === e.ref} failed={failed.has(e.ref)} />)}</ol>
         {player.toast}
         {shown < can.length && <More onMore={grow} />}
@@ -1424,7 +1436,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
             <ol className="entries">{cannot.map(({ e, i }) => <EntryRow key={i} e={e} i={i} from={from} ranked={chart} devices={devices} navigate={navigate} onPlay={() => playFrom(e)} busy={false} failed={false} />)}</ol>
           </details>
         )}
-        {k && !all.length && <p className="muted">没有找到。</p>}
+        {(k || show !== 'all') && !all.length && <p className="muted">没有找到。</p>}
       </>}
     </article>
   );

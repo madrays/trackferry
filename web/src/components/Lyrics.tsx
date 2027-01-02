@@ -6,11 +6,11 @@ import { stopLabel } from '../route';
 import { SourceIcon } from './SourceIcon';
 import { length } from '../copy';
 import { position, type Sounding } from '../live';
-import { lineAt, parseLRC, plainLyrics, progressOf, restAt, type Line } from '../lyrics';
+import { translationRows, lineAt, parseLRC, plainLyrics, progressOf, restAt, type Line } from '../lyrics';
 import { Fish } from './Fish';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
-import type { MediaRange } from '../media-clock';
+import { touchSeek, type MediaRange } from '../media-clock';
 
 export interface Words {
   lines: Line[];
@@ -152,6 +152,7 @@ export function FindLyricsButton({ trackID, onlineKey, title }: { trackID?: numb
   );
 }
 
+const TRANSLATION = 'trackferry.lyrics.translation';
 const SIZE = 'trackferry.lyrics.size';
 const sizes = [{ v: 'small', label: '小' }, { v: '', label: '中' }, { v: 'large', label: '大' }];
 
@@ -175,6 +176,10 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       ? (stopLabel[words.from as LayerName] ?? words.from)
       : '网络歌词';
   const { lines, timed, offset } = words;
+  const translations = useMemo(() => translationRows(lines), [lines]);
+  const [translated, setTranslated] = useState(() => {
+    try { return localStorage.getItem(TRANSLATION) !== 'off'; } catch { return true; }
+  });
   const follow = !!now && timed;
   useEffect(() => {
     if (!now || !timed) { line.current = -1; setI(-1); resting.current = -1; setRest(-1); return; }
@@ -231,7 +236,7 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       const lag = Math.max(0, Math.min(9, k - at + 2)) * 42;
       flights.current.push(li.animate([{ translate: `0 ${delta}px` }, { translate: '0 0' }], { duration: 680, delay: lag, easing: 'cubic-bezier(.2, 1.1, .32, 1)', fill: 'backwards' }));
     }
-  }, [focus, big, size, follow, free]);
+  }, [focus, big, size, translated, follow, free]);
   useEffect(() => { clearTimeout(returnTimer.current); setFree(false); }, [lines]);
   const mine = () => {
     if (!follow) return;
@@ -247,13 +252,14 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       <ol ref={box} className={`sheet-words ${follow ? 'follow' : ''} ${free ? 'free' : ''} ${jump ? 'jump' : ''}`} aria-label="歌词" tabIndex={0} onWheel={mine} onTouchMove={mine} onKeyDown={mine}>
         {lines.map((l, k) => {
           const sung = k === i && rest < 0;
-          const words = l.text.split('\n').map((part, j) => (
+          const text = !translated && translations.has(k) ? l.text.split('\n')[0] : l.text;
+          const words = text.split('\n').map((part, j) => (
             <Fragment key={j}>{j > 0 && <br />}<span className="w" dir="auto">{part}</span></Fragment>
           ));
           return (
             <li key={k} className={sung ? 'now' : k === rest ? 'next' : ''} aria-current={k === i || undefined} style={{ '--d': follow ? Math.min(5, Math.abs(k - Math.max(focus, 0))) : 0 } as React.CSSProperties}>
               {k === rest && <span className="rest" aria-hidden="true"><i /><i /><i /></span>}
-              {jump ? <button type="button" onClick={() => go(l)} aria-label={`跳到 ${length(l.at) || '0:00'}：${l.text}`}>{words}</button> : words}
+              {jump ? <button type="button" onClick={() => go(l)} aria-label={`跳到 ${length(l.at) || '0:00'}：${text}`}>{words}</button> : words}
             </li>
           );
         })}
@@ -273,6 +279,10 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       {tools ? (
         <div className="lyric-tools" role="group" aria-label="调整歌词">
           {timed && <div><button type="button" onClick={() => words.setOffset(offset - 100)} aria-label="歌词延后 0.1 秒">−0.1 秒</button><button type="button" className="num" onClick={() => words.setOffset(words.saveError ? offset : 0)} disabled={!offset && !words.saveError} aria-label={words.saveError ? '重试保存歌词校准' : '歌词时间还原'}>{words.saveError ? '重试保存' : offset ? `${offset > 0 ? '提前' : '延后'} ${Math.abs(offset / 1000).toFixed(1)} 秒` : '还原'}</button><button type="button" onClick={() => words.setOffset(offset + 100)} aria-label="歌词提前 0.1 秒">+0.1 秒</button></div>}
+          {translations.size > 0 && <div><button type="button" aria-pressed={translated} onClick={() => {
+            setTranslated(!translated);
+            try { localStorage.setItem(TRANSLATION, translated ? 'off' : 'on'); } catch { /* 仅本页 */ }
+          }}>译文</button></div>}
           <div>{sizes.map((x) => <button key={x.v} type="button" aria-pressed={size === x.v} onClick={() => sized(x.v)} aria-label={`${x.label}号字`}>{x.label}</button>)}</div>
           {canPick && (
             <div>
@@ -647,6 +657,10 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   const [hint, setHint] = useState<string | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const grip = useRef<number | null>(null);
+  const fine = useRef<ReturnType<typeof touchSeek> | null>(null);
+  const point = (e: React.PointerEvent, released = false) => fine.current?.(
+    turned ? e.clientY : e.clientX, turned ? e.clientX : e.clientY, released,
+  ) ?? under(e);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const f = () => setAt(position(now));
@@ -667,7 +681,7 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   const under = (e: React.PointerEvent) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, turned ? (e.clientY - r.top) / Math.max(1, r.height) : (e.clientX - r.left) / Math.max(1, r.width))) * total!; };
   const noticeReason = locked ? (unseekableReason || '当前音频暂不支持拖动进度') : loading ? (unseekableReason || '正在缓冲，稍候即可拖动') : '';
   const down = (e: React.PointerEvent) => {
-    if (e.button) return;
+    if (e.button || grip.current !== null) return;
     if (!can) {
       if (total && noticeReason) {
         e.stopPropagation();
@@ -680,10 +694,15 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
     e.stopPropagation();
     grip.current = e.pointerId;
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported capture */ }
-    setDrag(under(e));
+    if (e.pointerType === 'touch') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      fine.current = touchSeek(aim ?? here, turned ? e.clientX : e.clientY, turned ? e.clientY : e.clientX,
+        turned ? rect.height : rect.width, total);
+    }
+    setDrag(point(e));
   };
   const move = (e: React.PointerEvent) => {
-    if (grip.current === e.pointerId) setDrag(under(e));
+    if (can && grip.current === e.pointerId) setDrag(point(e));
     else if (can && e.pointerType === 'mouse') setHover(under(e));
   };
   const up = (e: React.PointerEvent) => {
@@ -691,7 +710,8 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
     grip.current = null;
     setDrag(null);
     setHover(null);
-    if (e.type === 'pointerup') seek?.(under(e));
+    if (e.type === 'pointerup' && can) seek(point(e, true));
+    fine.current = null;
   };
   const key = (e: React.KeyboardEvent) => {
     if (!can) return;

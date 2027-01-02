@@ -3,6 +3,7 @@ package subsonic
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -82,7 +83,7 @@ func (s *Source) Search(ctx context.Context, q string) ([]online.Candidate, erro
 			Source: s.name, Origin: origin, ID: x.ID,
 			Title: strings.TrimSpace(x.Title), Artist: artist, Album: album,
 			Duration: d, DurationMS: d.Milliseconds(), Note: note(x), Format: format(x),
-			File:  online.Tech{Kbps: x.BitRate, SampleRate: x.SamplingRate, Bits: x.BitDepth},
+			File:  online.Tech{ReplayGain: x.Gain(), Kbps: x.BitRate, SampleRate: x.SamplingRate, Bits: x.BitDepth},
 			Cover: coverID(srvID, art),
 		})
 	}
@@ -300,4 +301,24 @@ func (m *Manager) FetchCoverBytes(ctx context.Context, source, coverArt string) 
 	default:
 		return nil, "", errors.New("not image")
 	}
+}
+
+// Gain 独立读取可选的 OpenSubsonic 标签，坏字段不影响曲目本身。
+func (x Song) Gain() (g audio.ReplayGain) {
+	if len(x.ReplayGain) == 0 {
+		return
+	}
+	var tags map[string]json.RawMessage
+	if json.Unmarshal(x.ReplayGain, &tags) != nil {
+		return
+	}
+	for key, field := range map[string]string{
+		"trackGain": "REPLAYGAIN_TRACK_GAIN", "albumGain": "REPLAYGAIN_ALBUM_GAIN",
+		"trackPeak": "REPLAYGAIN_TRACK_PEAK", "albumPeak": "REPLAYGAIN_ALBUM_PEAK",
+	} {
+		if v := tags[key]; v != nil {
+			g.Tag(field, strings.Trim(string(v), "\""))
+		}
+	}
+	return
 }

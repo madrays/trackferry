@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError, type ListInfo, type PlaylistSource, type SongRef, type WriteTarget } from '../api';
 import { playlistReplies, playlistResults, type PlaylistReply } from '../batchSelection';
+import { LOCAL_LIST_LIMIT, playlistBatch } from '../playlistBatch';
 import { acquireChanged } from './Acquire';
 import { href } from '../nav';
 import { useSession } from '../session';
@@ -109,6 +110,8 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
     }, (e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [online]);
+  const tooLong = (batch?.length ?? 0) > LOCAL_LIST_LIMIT;
+  const run = useRef<ReturnType<typeof playlistBatch> | null>(null);
   const put = async (lists: ListInfo[], previous?: PlaylistReply[], retry?: string) => {
     if (busy || (!batch && !song) || owner !== experienceVersion()) return;
     const ids = retry ? [retry] : lists.map((l) => l.guid);
@@ -116,23 +119,26 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
     else setBusy(true);
     let targets: PlaylistReply[];
     try {
-      const r = batch
-        ? await api.addTracksToPlaylists(ids, batch)
-        : localPlayer() ? { targets: await Promise.all(ids.map(async (id): Promise<WriteTarget> => {
-          const name = lists.find((l) => l.guid === id)?.from ?? '';
-          try {
-            const response = await api.addToPlaylist(id, song!.track_id ? { track_id: song!.track_id } : { key: song!.key! });
-            if (!response.queued && typeof response.changed !== 'boolean') throw new Error('未收到有效的写入结果');
-            return { id, name, status: response.queued ? 'queued' : response.changed ? 'changed' : 'unchanged' };
-          } catch (err) { return { id, name, status: 'failed', message: (err as Error).message }; }
-        })) } : await api.addToPlaylists(ids, song!);
-      targets = playlistReplies(ids, r.targets ?? [], previous);
+      if (batch && !online) {
+        run.current ??= playlistBatch(ids, batch, api, () => owner === experienceVersion());
+        targets = await run.current(retry);
+      } else {
+        const r = batch ? await api.addTracksToPlaylists(ids, batch) : localPlayer() ? { targets: await Promise.all(ids.map(async (id): Promise<WriteTarget> => {
+            const name = lists.find((l) => l.guid === id)?.from ?? '';
+            try {
+              const response = await api.addToPlaylist(id, song!.track_id ? { track_id: song!.track_id } : { key: song!.key! });
+              if (!response.queued && typeof response.changed !== 'boolean') throw new Error('未收到有效的写入结果');
+              return { id, name, status: response.queued ? 'queued' : response.changed ? 'changed' : 'unchanged' };
+            } catch (err) { return { id, name, status: 'failed', message: (err as Error).message }; }
+          })) } : await api.addToPlaylists(ids, song!);
+        targets = playlistReplies(ids, r.targets ?? [], previous);
+      }
     } catch (e) {
       targets = playlistReplies(ids, [], previous, (e as Error).message);
     }
     if (owner !== experienceVersion()) return;
     if (targets.some((t) => t.status === 'queued' || t.queued)) acquireChanged();
-    if (targets.some((t) => t.status === 'changed' || t.added)) listsChanged();
+    if (targets.some((t) => t.status === 'changed' || t.added || retry && t.unchanged)) listsChanged();
     const rows = targets.flatMap((t) => {
       const list = lists.find((l) => l.guid === t.id)!;
       const source = list.from || t.name || (list.local ? local.name : '');
@@ -149,14 +155,12 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
         };
       });
     });
-    if (!previous) {
-      if (!rows.some((row) => row.tone === 'bad')) onDone?.();
-      onClose();
-    }
+    if (!rows.some((row) => row.tone === 'bad')) onDone?.();
+    if (!previous) onClose();
     say({ rows });
   };
-  const locations = data?.sources ?? [local];
-  const selected = data?.playlists.filter((item) => !item.read_only && (source === 'all' || source === (item.local ? 'local' : item.guid.split('~')[0]))) ?? [];
+  const locations = (data?.sources ?? [local]).filter((s) => !tooLong || s.id !== 'local');
+  const selected = data?.playlists.filter((item) => !item.read_only && !(tooLong && item.local) && (source === 'all' || source === (item.local ? 'local' : item.guid.split('~')[0]))) ?? [];
   const groups = new Map<string, ListInfo[]>();
   for (const item of selected) {
     const key = item.name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -183,14 +187,15 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
       </footer>
     )}>
       {error && <p className="field-error" role="alert">{error}</p>}
+      {tooLong && <p className="sheet-note">本地歌单每张最多 {LOCAL_LIST_LIMIT} 首。</p>}
       {online && <p className="sheet-note">{!canRemoteAcquire ? '在线歌曲可加入 TrackFerry 本地歌单。' : autoScan === false
         ? '自动扫描已关闭。需要转存的歌只保存文件，曲库扫到后请手动加入歌单。'
         : `选曲库服务器的歌单时，先经${said}转存，等目标曲库扫到后再加入。`}</p>}
       {(!online || canRemoteAcquire) && locations.length > 1 && !making && <ListSourcePicker sources={[{ id: 'all', name: '全部歌单' }, ...locations]} value={source} onChange={setSource} disabled={busy} />}
       {(data?.unavailable?.length ?? 0) > 0 && <p className="sheet-note">{data!.unavailable!.map((entry) => entry.name).join('、')}的歌单暂时读不到。</p>}
       {!data && !error && <p className="center"><span className="spinner" /></p>}
-      {making ? <NewList busyText="正在新建并加入" sources={online && !canRemoteAcquire ? [local] : locations} initial={source === 'all' ? 'local' : source} onCancel={() => setMaking(false)} onMade={(l) => put([l])} /> : data && <div className="picks">
-        <button type="button" className="pick-new" disabled={busy} onClick={() => setMaking(true)}><i>{plusIcon}</i><span><b>{(online && !canRemoteAcquire) || locations.length < 2 ? '新建本地歌单' : '新建歌单'}</b><small>{batch ? `建好就把这 ${batch.length} 首放进去` : '建好就把这首放进去'}</small></span></button>
+      {making ? <NewList busyText="正在新建并加入" sources={online && !canRemoteAcquire ? [local] : locations} initial={source === 'all' ? tooLong ? locations.find((s) => s.can_create)?.id : 'local' : source} onCancel={() => setMaking(false)} onMade={(l) => put([l])} /> : data && <div className="picks">
+        {(!tooLong || locations.some((s) => s.can_create)) && <button type="button" className="pick-new" disabled={busy} onClick={() => setMaking(true)}><i>{plusIcon}</i><span><b>{(online && !canRemoteAcquire) || !tooLong && locations.length < 2 ? '新建本地歌单' : '新建歌单'}</b><small>{batch ? `建好就把这 ${batch.length} 首放进去` : '建好就把这首放进去'}</small></span></button>}
         {[...groups.values()].flatMap((items) => {
           // 每张歌单单独一行，点哪张进哪张；几个曲库里有完全同名的，再多给一行「全都加」，要用户明确选。
           const rows = items.map((item) => <button key={item.guid} type="button" disabled={busy} onClick={() => put([item])}>

@@ -320,6 +320,9 @@
   font-weight: 500;
 }
 
+.all-songs .shelf-head, .catalog:has(.catalog-tools .play) .catalog-tools { flex-wrap: wrap; }
+.all-songs .shelf-acts { display: inline-flex; align-items: center; gap: 6px; }
+
 .all-songs-tools {
   display: flex;
   flex: none;

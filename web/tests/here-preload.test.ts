@@ -1331,3 +1331,72 @@ test('重连未收到音频时，浏览器把 HTTP 失败报成不支持格式�
     assert.deepEqual([hereNow().on, hereNow().at], [false, 23000]);
   } finally { audio.readyState = 4; }
 });
+
+for (const mode of [session, listenSession]) {
+  test((mode === session ? '全功能' : '纯听') + '曲终优先于单曲循环，切换查看和定位不取消', async () => {
+    await bindPlayer(mode);
+    await play();
+    here.mode('one');
+    sleepAfter('song');
+    here.seek(12000);
+    audio.emit('seeked');
+    if (mode === session) { lookAt('speaker'); lookAt(HERE); }
+    const plays = audio.plays;
+    audio.tick(90);
+    audio.emit('ended');
+    assert.equal(hereNow().on, false);
+    assert.equal(hereSong(hereNow()).track_id, 1);
+    assert.equal(audio.plays, plays);
+    here.toggle();
+    audio.ready();
+    audio.emit('ended');
+    assert.equal(audio.plays, plays + 2);
+  });
+}
+
+test('手动切歌只取消曲终，分钟定时仍生效', async () => {
+  await play();
+  here.mode('loop');
+  sleepAfter('song');
+  here.next();
+  audio.ready();
+  audio.emit('ended');
+  assert.equal(hereSong(hereNow()).track_id, 3);
+  sleepAfter(0.0002);
+  here.next();
+  audio.ready();
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(hereNow().on, false);
+});
+
+test('只播当前页按点击时的末页排队，翻页不改它，发送到音箱也只带这一页', async (t) => {
+  const { pagePlayback } = await import('../src/playback.ts');
+  const rows = [9, 2].map((id) => ({ id, title: '测试' + id, artist: '甲', duration_ms: 90000 }));
+  const request = pagePlayback(3, rows);
+  rows.splice(0, 2);
+  await playOn(HERE, request);
+  await settle();
+  assert.deepEqual(nas.ids(), [9,2]);
+  assert.equal(hereSong(hereNow()).track_id, 9);
+  const sent = t.mock.method(api, 'play', async () => ({}));
+  await playOn('demo', request);
+  const body = sent.mock.calls[0].arguments[1];
+  assert.equal(body.source, 'songs');
+  assert.deepEqual(body.songs.map((s) => s.track_id), [9,2]);
+});
+
+test('批量移出不让旧接力快照接管，确认之前不转出半份列表', async () => {
+  await play();
+  const { hereTransfer } = await import('../src/here.ts');
+  const before = hereTransfer()!;
+  const { version, songs } = await here.whole();
+  const blocked = Promise.withResolvers<void>();
+  nas.hold = blocked.promise;
+  const removing = here.removeMany(version, [songs[1]]);
+  await settle();
+  assert.equal(before.isCurrent(), false);
+  assert.equal(hereTransfer(), null);
+  blocked.resolve();
+  await removing;
+  assert.deepEqual(hereTransfer()?.items.map((x) => x.id), [1, 3]);
+});

@@ -64,7 +64,7 @@ const item = (id: string, title: string, words = '', extra?: Partial<SettingItem
 /** 先选出能用的条目，再从同一顺序生成正文、导航和搜索。组名为空的是固定页尾。 */
 export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, order, editAddress }: Access): SettingGroup[] {
   const manage = admin && !local;
-  const account = item('password', '我的账号', '账号与成员|account-family|管理密码|修改密码|退出登录|个人资料|播放与账号|播放设置', {
+  const account = item('password', '我的账号', '账号与成员|account-family|管理密码|修改密码|退出登录|个人资料|本机头像|播放与账号|播放设置', {
     fields: [item('sessions', '登录设备', '我的设备|踢下线|移除登录设备')],
   });
   const groups: SettingGroup[] = [
@@ -86,7 +86,7 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
         ...(!local ? [item('codec', '转码格式', '编码|转成|AAC|MP3')] : []),
         ...(manage ? [item('cast-format', '投屏格式', '电视|投屏|投放|无损转 MP3'), item('online-quality', '在线音质', '省流量'), item('cache-format', '服务器缓存格式', '存到本机的格式')] : []),
       ] }),
-      ...(eq ? [item('eq', '均衡器', '音效|音质与音效|音效预设')] : []),
+      ...(eq ? [item('eq', '均衡器', '音效|音质与音效|音效预设|响度均衡|切歌淡化|实时音波')] : []),
       item('preload', '预加载与缓存', '网络状况|提前准备下一首|临时缓存上限|清理临时缓存', {
         fields: [item('preload-time', '预加载时机', '弱网|常规')],
       }),

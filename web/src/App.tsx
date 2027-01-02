@@ -1,3 +1,4 @@
+import { avatarKey, saveAvatar } from './avatar';
 import { DiagnosisHost } from './components/Diagnosis';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, setUnauthorizedHandler, type Account as AccountT, type Device, type Session, type SyncInfo } from './api';
@@ -304,6 +305,7 @@ function Inner() {
     setData(null);
     await finishHandoffs();
     if (owner !== experienceVersion()) return;
+    saveAvatar(avatarKey(session), '');
     await api.logout().catch(() => {});
     checking.current++;
     active.current = null;

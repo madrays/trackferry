@@ -297,3 +297,23 @@ func TestPlaySessionAfterAccessIsTakenBack(t *testing.T) {
 		t.Fatal(left)
 	}
 }
+
+func TestGuardedQueueRemoval(t *testing.T) {
+	t.Parallel()
+	_, web, _ := sessionServer(t)
+	made := web.do("POST", "", obj{"key": "batch", "source": ids(1, 2, 3, 4), "start": 1, "mode": "loop"}, 201)
+	path := "/" + made.ID + "/ops"
+	batch := obj{"rev": made.Rev, "guard": obj{"slot": made.At, "round": made.Round}, "ops": []obj{{"op": "remove", "slot": 0, "key": "a"}, {"op": "remove", "slot": 2, "key": "b"}}}
+	web.do("POST", path, obj{"rev": made.Rev, "ops": []obj{{"op": "at", "slot": 2, "seq": 1, "round": 0}}}, 200)
+	if r := web.do("POST", path, batch, 409); r.Error != "session_changed" {
+		t.Fatal(r)
+	}
+	batch["guard"] = obj{"slot": 2, "round": 0}
+	web.do("POST", path, batch, 400)
+	web.do("POST", path, obj{"rev": made.Rev, "ops": []obj{{"op": "at", "slot": 1, "seq": 2, "round": 0}}}, 200)
+	batch["guard"] = obj{"slot": 1, "round": 0}
+	if r := web.do("POST", path, batch, 200); r.Total != 2 || r.At != 1 || r.Index != 0 {
+		t.Fatal(r)
+	}
+	web.do("POST", path, batch, 409)
+}

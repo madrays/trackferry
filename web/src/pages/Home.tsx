@@ -38,6 +38,8 @@ import { Buttons, HereButtons, watchText } from '../components/Speaker';
 import { clock, day, deviceTitle, length, singer } from '../copy';
 import { scrollBehavior, type Place } from '../nav';
 import { isServer, learnSources, line, ms, onlineFrom, outcome, pushed, resolveOrigin, sourceDisplayName, stopLabel, tally } from '../route';
+import { FollowSong } from '../components/FollowSong';
+import { Spectrum } from '../components/Spectrum';
 import { brandPicture, playingPicture, useWater } from '../stage/Stage';
 import { useBrand } from '../brand';
 import { SpeakerSleepButton } from '../components/SpeakerSleepButton';
@@ -443,6 +445,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const sign = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   const tail = <>
     {listen ? <TimerButton /> : tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
+    {!listen && local && <TimerButton standalone />}
     {!listen && deck?.device_id === ear && deck.mode === 'takeover' && deck.takeover_allowed &&
       <SpeakerSleepButton key={`sleep:${experienceVersion()}:${ear}`} device={deck} />}
     {scene && !tv && !isHere && <button type="button" className="foot-btn foot-flow" onClick={() => navigate(flowOf)} aria-label="看它怎么走" title="流转">{sign('M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5')}</button>}
@@ -508,7 +511,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
       <section className={`scene ${words ? 'player' : ''} ${wide ? 'player-wide' : ''} ${many ? 'with-spks' : ''} ${scene ? '' : 'idle'}`} onPointerDown={touch} onPointerMove={trail}>
         {phone && alerts.length > 0 && <div className="scene-alerts">{alerts.map((a) => <div key={a.text} className={`scene-alert ${a.tone}`} role={a.tone === 'error' ? 'alert' : 'status'}><span>{a.text}</span><div className="scene-alert-acts">{a.act && <button type="button" onClick={a.go}>{a.act}</button>}{a.dismissible && <button type="button" className="scene-alert-x" aria-label="关闭提示" onClick={() => setDismissModal(true)}><svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M2.5 2.5l9 9M11.5 2.5l-9 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>}</div></div>)}</div>}
         <div className="raft" ref={raft}>{native ? <Fish water mood={trying ? 'searching' : 'idle'} />
-          : <ArtSlot picture={pic} layout={wide ? 'wide' : words ? 'lyrics' : 'large'} />}</div>
+          : <ArtSlot picture={pic} layout={wide ? 'wide' : words ? 'lyrics' : 'large'} />}{isHere && h.wave && <Spectrum />}</div>
         <div className="words">
           <div className="title" key={`t${scene?.key}`}>
           <p className="said">{listen ? isHere ? h.waiting ? '正在缓冲…' : h.on ? '正在播放' : `上次听到 ${length(h.at) || '0:00'}` : '从曲库或搜索里选一首' : isHere ? [`在${hereName}放`, h.list].filter(Boolean).join('　') : onTV ? `在${tv!.name}放` : scene ? <>{scene.said ? `“${scene.said}”` : sentBy(scene.route, byOf(flows, scene.run?.id))}<span>{where}</span></> : ownDevice ? '从曲库或搜索里选一首' : '对音箱说“小爱同学，播放晴天”'}</p>
@@ -520,6 +523,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
           {r && native && <p className="by">{r.reason || '由小爱处理'}</p>}
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />
+            {isHere && mineHere && <FollowSong key={mineHere.key} song={mineHere} />}
             <AddTo cover={r.cover} song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
             {r.track_id ? <MVTag className="mv-tag-big" song={{ id: r.track_id, title: t, artist: r.artist ?? '', album: r.album, cover: r.cover }} /> : null}
             {!words && <FindLyricsButton trackID={r.track_id} onlineKey={r.online} title={t} />}

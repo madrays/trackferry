@@ -5,6 +5,8 @@ import { api, ApiError, type Account as AccountT, type Device, type LinkResult, 
 import { useSession } from '../session';
 import { findSetting, settingTargets, visibleSettingGroups, type SettingItem, type SettingTarget } from '../settings';
 import { useSettingSearch } from '../components/SettingSearch';
+import { TimerButton } from '../local-player/PlayerTools';
+import { HERE } from '../ear';
 import { useStage } from '../outputs';
 import { here, hereNow, useHere } from '../here';
 import { eqPreset } from '../eq';
@@ -147,8 +149,8 @@ export function Account({ place, navigate, account, devices = [], build, startSc
   const order = (library?.use?.order.length ?? 0) > 1;
   const mode = session?.experience?.can_change_mode;
   const groups = useMemo(() => visibleSettingGroups({
-    admin: canSettings, alarms: canManageAnyAlarm, mode, order, eq: hereNow().canEQ, timer: !!timer, editAddress,
-  }), [canSettings, canManageAnyAlarm, mode, order, timer, editAddress]);
+    admin: canSettings, alarms: canManageAnyAlarm, mode, order, eq: hereNow().canEQ, timer: shown === HERE || !!timer, editAddress,
+  }), [canSettings, canManageAnyAlarm, mode, order, timer, shown, editAddress]);
   const targets = useMemo(() => settingTargets(groups), [groups]);
   const summaries: Record<string, string> = {
     experience: '全功能模式', about: build.version, logs: '服务端', backup: '导入与导出',
@@ -269,7 +271,7 @@ export function Account({ place, navigate, account, devices = [], build, startSc
     eq: <Equalizer />,
     preload: <PreloadCard />,
     playing: <Playing />,
-    timer: timer && <SpeakerSleepButton key={timer.device_id} device={timer} row />,
+    timer: shown === HERE ? <TimerButton row /> : timer && <SpeakerSleepButton key={timer.device_id} device={timer} row />,
     lyrics: <LyricsSetting />,
     xiaomi: <Setting id="xiaomi" force={scanning} title="小米账号" light={mine} state={account.linked ? (account.relink_required ? '登录已失效' : '已关联') : '未关联'}
       says={account.last_sync && account.linked ? explainSync(account.last_sync).title : '读取口令，控制播放'}
