@@ -306,6 +306,8 @@ class AudioCacheManager(
 ) {
     private val lock = Any()
     private val downloads = mutableMapOf<String, Job>()
+    private val playing = mutableMapOf<Any, String>()
+    private val removed = mutableMapOf<String, AudioCacheEntry>()
     internal val preloads = AudioPreloadCache(File(cacheDir, "next"), clockMs)
     private val preloadTransfer = Mutex()
 
@@ -832,7 +834,7 @@ class AudioCacheManager(
             if (total <= limitBytes) return 0L
 
             val candidates = all
-                .filter { !it.isPinned && it.status == STATUS_COMPLETE }
+                .filter { !it.isPinned && it.status == STATUS_COMPLETE && it.filePath !in playing.values }
                 .sortedBy { it.lastAccessedMs }
 
             var freed = 0L
@@ -857,7 +859,7 @@ class AudioCacheManager(
             val all = indexStore.getAll()
             var freed = preloads.clear()
             for (entry in all) {
-                if (entry.isPinned || entry.trackId in downloads) continue
+                if (entry.isPinned || entry.trackId in downloads || entry.filePath in playing.values) continue
                 val file = File(entry.filePath)
                 if (file.exists()) file.delete()
                 indexStore.delete(entry.trackId, entry.quality)
@@ -892,17 +894,45 @@ class AudioCacheManager(
         }
     }
 
+    /** 当前文件可能在拖动时重开，也可能还在另一播放器上淡出。最后一个使用者放手后再删。 */
+    internal fun playingFile(player: Any, path: String?) = synchronized(lock) {
+        val last = if (path == null) playing.remove(player) else playing.put(player, path)
+        if (last == null || last in playing.values) return@synchronized
+        val old = removed.remove(last) ?: return@synchronized
+        val current = indexStore.get(old.trackId, old.quality)
+        if (current?.filePath != last || current.isPinned || current.status != STATUS_COMPLETE) return@synchronized
+        File(last).delete()
+        indexStore.delete(old.trackId, old.quality)
+        refreshStats()
+    }
+
     internal fun pinnedQualities(id: String) = synchronized(lock) {
         (downloadQualities + LibraryAudio.WMA_MP3_CACHE).filter { key ->
             indexStore.get(id, key)?.let { it.isPinned && it.status == STATUS_COMPLETE && it.intactFile() != null } == true
         }
     }
 
+    internal fun pinnedVersions(id: String, format: String): Map<String, Boolean> {
+        val versions = synchronized(lock) { pinnedQualities(id).mapNotNull { indexStore.get(id, it) } }
+        return versions.associate { entry ->
+            val original = LibraryAudio.tier(entry.quality) == "original" && try {
+                File(entry.filePath).verifyOriginal(format)
+                true
+            } catch (_: IOException) { false }
+            entry.quality to original
+        }
+    }
+
     internal fun removePinned(id: String, quality: String?) = synchronized(lock) {
         val key = quality ?: pinnedQualities(id).singleOrNull() ?: return@synchronized
         val entry = indexStore.get(id, key)?.takeIf { it.isPinned && it.status == STATUS_COMPLETE } ?: return@synchronized
-        File(entry.filePath).delete()
-        indexStore.delete(id, key)
+        if (entry.filePath in playing.values) {
+            indexStore.upsert(entry.copy(isPinned = false))
+            removed[entry.filePath] = entry
+        } else {
+            File(entry.filePath).delete()
+            indexStore.delete(id, key)
+        }
         refreshStats()
     }
 

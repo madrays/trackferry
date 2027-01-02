@@ -387,6 +387,21 @@ class NextAudioTest {
         assertEquals("original", lower.audio.playbackQuality("192", pinned))
     }
 
+    @Test fun removingAnActiveQualityWaitsForPlaybackToReleaseIt() = withPair { phone, player ->
+        val saved = cache.putLocalFile("11", ByteArray(1024), "320", isPinned = true)
+        val other = cache.putLocalFile("11", ByteArray(1024), "192", isPinned = true)
+        cache.putLocalFile("12", ByteArray(1024), "320", isPinned = true)
+        phone.playQueue(queue)
+        player.waitForNext()
+        cache.removePinned("11", "320")
+        assertEquals(listOf("192"), cache.pinnedQualities("11"))
+        cache.clearTemporaryCache()
+        assertTrue(saved.isFile)
+        player.cross()
+        assertFalse(saved.exists())
+        assertTrue(other.isFile)
+    }
+
     @Test fun stagingDoesNotPromoteAnUnheardSongInTheEvictionOrder() = withPair { phone, player ->
         cacheClock = 10L
         val old = cache.putLocalFile("12", ByteArray(1024), "320")

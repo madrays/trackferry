@@ -68,6 +68,8 @@ class AudioPreloadCacheTest {
         response = { audio(data = "fLaC0123456789", type = "audio/flac") }
         val saved = cache.downloadTrack("7", url, originalFormat = "flac").getOrThrow()
         assertEquals(1, cache.cacheStats.value.pinnedTrackCount)
+        assertEquals(true, cache.pinnedVersions("7", "flac")["original"])
+        assertEquals(false, cache.pinnedVersions("7", "wma")["original"])
         assertTrue(cache.downloadTrack("7", url, originalFormat = "wma").isFailure)
         cache.removePinned("7", "original")
         assertFalse(saved.exists())

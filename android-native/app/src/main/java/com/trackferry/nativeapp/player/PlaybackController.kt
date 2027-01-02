@@ -271,6 +271,7 @@ class PlaybackController(
     }
 
     private fun adoptNext(nextAudio: NextAudio, exo: ExoPlayer, next: NextMedia) {
+        audioCacheManager?.playingFile(exo, next.file.absolutePath.takeUnless { next.temporary })
         val file = nextAudio.startPlayback(next.track.takeIf { next.temporary }, next.quality)
         playRequest++
         listening.songChanged()
@@ -309,6 +310,7 @@ class PlaybackController(
                 // 原曲已结束，下一项又被撤销，两项都不能再播。停止后清空，按最新队列和定时处理曲终。
                 exo.stop()
                 exo.clearMediaItems()
+                audioCacheManager?.playingFile(exo, null)
                 if (state.outputTargetId == "local" && state.isPlaying && installedOccurrence == occurrence)
                     handleTrackEnded()
                 return
@@ -418,6 +420,7 @@ class PlaybackController(
                     networkStream = true
                     localCopy.value = item.mediaId
                     exo.setMediaItem(copy, at)
+                    audioCacheManager?.playingFile(exo, null)
                     exo.prepare()
                     return
                 }
@@ -971,6 +974,7 @@ class PlaybackController(
     }
 
     private fun releasePreload() {
+        player?.let { audioCacheManager?.playingFile(it, null) }
         nextAudio?.startPlayback(null, activeQualityKey)
         preloadedUri = null
         networkStream = false
@@ -2299,7 +2303,7 @@ class PlaybackController(
         }
     }
 
-    // 本机播放音量完全交给系统实体音量键控制（对齐 Web 端 here.ts），ExoPlayer 始终满幅直出
+    // 常态音量交给系统，只有两首重叠时临时改变两路比例。
     private fun effectiveTargetVolume(): Float = 1f
 
     private fun applyEffectiveVolume() {
@@ -2406,6 +2410,7 @@ class PlaybackController(
             preloadedUri = mediaUri.takeIf { preloaded != null }
             networkStream = mediaUri.scheme == "http" || mediaUri.scheme == "https"
             exo.setMediaItem(mediaItem)
+            audioCacheManager?.playingFile(exo, cachedLocal?.filePath)
             // 仅沙盒合成音用播放器循环。真实音频由自动衔接或列表曲终驱动。
             exo.repeatMode = if (synthMode) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exo.prepare()
@@ -2550,6 +2555,7 @@ class PlaybackController(
                     old.volume = 0f
                     if (player === incoming) applyEffectiveVolume()
                     old.release()
+                    audioCacheManager?.playingFile(old, null)
                     audioCacheManager?.preloads?.releaseTail()
                 } else incoming.release()
             }
@@ -2723,8 +2729,8 @@ class PlaybackController(
         dsp.release()
         player?.removeListener(playerListener)
         player?.release()
-        player = null
         releasePreload()
+        player = null
     }
 }
 

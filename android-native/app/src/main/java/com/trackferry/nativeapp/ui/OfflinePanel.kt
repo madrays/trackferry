@@ -186,16 +186,20 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
 @Composable
 internal fun RemoveDownloadDialog(app: TrackFerryApp, owner: NetworkRepository.ListSession, id: String,
     cancel: () -> Unit, done: () -> Unit) {
-    val qualities by produceState<List<String>?>(null, owner, id) {
-        value = withContext(Dispatchers.IO) { app.audioCacheManager.pinnedQualities(id) }
+    val qualities by produceState<Map<String, Boolean>?>(null, owner, id) {
+        value = withContext(Dispatchers.IO) {
+            val format = app.networkRepository.getTrack(id)?.qualityLabel.orEmpty().substringBefore(' ').lowercase()
+            app.audioCacheManager.pinnedVersions(id, format)
+        }
     }
     UpdateDialog("移除下载", cancel) {
         if (qualities == null) PlaybackSpinner()
         else if (qualities.isNullOrEmpty()) ListenOption("已移除", action = cancel)
-        else qualities.orEmpty().forEach { key ->
+        else qualities.orEmpty().forEach { (key, original) ->
             val name = when {
-                key.startsWith("original") -> "原文件"
+                original -> "原文件"
                 key.toIntOrNull() != null -> "${key}k"
+                key.startsWith("original") -> "已有副本"
                 else -> "兼容版"
             }
             ListenOption("移除 · $name") {

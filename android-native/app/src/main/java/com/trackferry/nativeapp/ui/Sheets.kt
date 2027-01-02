@@ -1136,7 +1136,13 @@ internal fun TrackMenuSheetContent(
                 val downloading = remember(status, track.id) { downloads.contains(track.id) }
                 val failed = status.failed.firstOrNull { it.track.id == track.id }
                 var confirm by remember(track.id, session) { mutableStateOf(false) }
-                val original: (@Composable () -> Unit)? = if (!downloading && !confirm && isLive && session != null && (downloaded || failed?.original != true)) {
+                val canAddOriginal by androidx.compose.runtime.produceState(!downloaded, session, track.id, downloaded, downloading) {
+                    value = !downloaded || !downloading && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        app.audioCacheManager.pinnedQualities(track.id).none { it.startsWith("original") }
+                    }
+                }
+                val original: (@Composable () -> Unit)? = if (canAddOriginal && !downloading && !confirm && isLive &&
+                    session != null && (downloaded || failed?.original != true)) {
                     @Composable {
                         Box(Modifier.spec("song.original")) {
                             QueueTool(if (downloaded) "另存原文件" else "原文件") {
