@@ -1029,7 +1029,7 @@ func (s *Service) fault(err *error) {
 func (s *Service) resolveOne(ctx context.Context, src Source, c Candidate) (st Stream, err error) {
 	defer func() {
 		if err == nil {
-			s.noteTech(c.Source+":"+c.ID, Tech{Format: "mp3", Kbps: st.Kbps, SampleRate: st.SampleRate, Bits: 16})
+			s.noteTech(c.Source+":"+c.ID, Tech{ReplayGain: c.File.ReplayGain, Format: "mp3", Kbps: st.Kbps, SampleRate: st.SampleRate, Bits: 16})
 		}
 	}()
 	st, err = s.tryOne(ctx, src, c)
@@ -1049,6 +1049,7 @@ func (s *Service) resolveOne(ctx context.Context, src Source, c Candidate) (st S
 
 // Tech is what a stream really is, read from its audio.
 type Tech struct {
+	audio.ReplayGain
 	Format     string `json:"format"`
 	Kbps       int    `json:"kbps,omitempty"`
 	SampleRate int    `json:"sample_rate,omitempty"`
@@ -1076,7 +1077,7 @@ func (s *Service) noteTech(key string, t Tech) {
 // or the MP3 it converts to. What the song shows as follows what was sent last.
 func (s *Service) noteForm(f *Found, original bool) {
 	c := f.Candidate
-	t := Tech{Format: "mp3", Kbps: f.Stream.Kbps, SampleRate: f.Stream.SampleRate, Bits: 16}
+	t := Tech{ReplayGain: c.File.ReplayGain, Format: "mp3", Kbps: f.Stream.Kbps, SampleRate: f.Stream.SampleRate, Bits: 16}
 	if original && c.Format != "" {
 		t = c.File
 		t.Format = c.Format

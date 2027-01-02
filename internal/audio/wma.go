@@ -523,7 +523,10 @@ func (w *wmaInfo) tags(s asfSection, metadata bool) bool {
 		if text == "" {
 			continue
 		}
-		switch strings.ToLower(asfText(key[:nameLen])) {
+		field := strings.ToLower(asfText(key[:nameLen]))
+		switch field {
+		default:
+			w.Tag(strings.TrimPrefix(field, "wm/"), text)
 		case "title", "wm/title":
 			w.Title = text
 		case "author", "wm/artist":

@@ -806,6 +806,32 @@ components:
           format: int64
 
 paths:
+  /api/tech:
+    get:
+      summary: 读取歌曲音质与可用的 ReplayGain 标签
+      description: 传 track 或 online。电视接口 /api/tv/v1/tech 使用相同的参数和响应。无标签时省略对应字段。
+      security: [{ DeviceBearer: [] }, { WebSession: [] }]
+      parameters:
+        - { name: track, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: online, in: query, schema: { type: string } }
+        - { name: gain, in: query, description: 传 1 时也查远程曲库的增益, schema: { type: integer, enum: [1] } }
+      responses:
+        '200':
+          description: 当前规格，增益单位为 dB，峰值是相对于满幅的线性值
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  format: { type: string }
+                  label: { type: string }
+                  known: { type: boolean }
+                  replay_gain_db: { type: number, minimum: -100, maximum: 100 }
+                  replay_peak: { type: number, exclusiveMinimum: 0 }
+                  replay_album_gain_db: { type: number, minimum: -100, maximum: 100 }
+                  replay_album_peak: { type: number, exclusiveMinimum: 0 }
+        '404':
+          description: 曲库中已没有该歌曲
   /api/intent/non-music:
     get:
       summary: 读取非音乐放行词，网页与原生客户端共用

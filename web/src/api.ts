@@ -1,3 +1,4 @@
+import type { GainTags } from './replayGain';
 // Thin client for the TrackFerry management API. Every mutating request carries the
 // CSRF header the server requires for cookie sessions.
 import { isServer, learnSources } from './route.ts';
@@ -418,7 +419,7 @@ export interface Layer {
 
 /** What a song really plays as, read from the file or the stream. */
 /** from: the original's label when this is a smaller copy made of it for the web player. */
-export interface SongTech { can_push?: boolean; compatibility?: boolean; original_only?: boolean; cue?: boolean; dts?: boolean; strm?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
+export interface SongTech extends GainTags { can_push?: boolean; compatibility?: boolean; original_only?: boolean; cue?: boolean; dts?: boolean; strm?: boolean; missing_tail_ms?: number; format: string; kbps?: number; sample_rate?: number; bits?: number; tier: 'hires' | 'lossless' | 'high' | 'standard' | ''; label: string; known: boolean; from?: string; origin?: 'folder' | 'feiniu' | 'server'; origin_name?: string; brand?: string; upstream?: string; /** 在线歌实际放的音源：别家代放时才有 */ source?: string }
 /** One copy of the song: a file of the library or one platform's. */
 export interface SongVersion { track_id?: number; online?: string; source: NonNullable<Route['source']>; origin?: string; title: string; artist: string; album?: string; cover?: string; duration_ms: number; tech: SongTech; error?: string }
 
@@ -1329,7 +1330,7 @@ export const api = {
     request<{ app: NativeAppPackage }>('GET', `/api/client/v1/update?${nativeUpdateQuery(platform)}`, undefined, signal, 'no-store'),
   prepareNativeApp: (platform: NativeAppTarget, signal: AbortSignal) =>
     request<NativeAppPackage>('POST', `/api/client/v1/update/app?${nativeUpdateQuery(platform)}`, undefined, signal),
-  tech: (ref: { track?: number; online?: string; kbps?: number; codec?: string }, signal?: AbortSignal) => request<SongTech>('GET', `/api/tech?${ref.track ? `track=${ref.track}${ref.kbps ? `&kbps=${ref.kbps}${ref.codec === 'aac' ? '&codec=aac' : ''}` : ''}` : `online=${encodeURIComponent(ref.online ?? '')}`}`, undefined, signal),
+  tech: (ref: { gain?: boolean; track?: number; online?: string; kbps?: number; codec?: string }, signal?: AbortSignal) => request<SongTech>('GET', `/api/tech?${ref.gain ? 'gain=1&' : ''}${ref.track ? `track=${ref.track}${ref.kbps ? `&kbps=${ref.kbps}${ref.codec === 'aac' ? '&codec=aac' : ''}` : ''}` : `online=${encodeURIComponent(ref.online ?? '')}`}`, undefined, signal),
   versions: (title: string, artist: string, fresh = false, signal?: AbortSignal) => request<{ versions: SongVersion[] }>('GET', `/api/versions?${new URLSearchParams({ title, artist, ...(fresh ? { fresh: '1' } : {}) })}`, undefined, signal),
   speakerHandoff: (id: string, signal?: AbortSignal) => request<QueueScope & { run_id: number; items: TVRef[]; tracks: TVTrack[]; index: number; position_ms: number; mode: PlayMode; whole?: false }>('GET', `/api/devices/${encodeURIComponent(id)}/handoff?relay=1`, undefined, signal),
   speakerReceive: (id: string, queue: { items: TVRef[]; index: number } | { from: RelayFrom; index?: -1 }, position_ms: number, scope: QueueScope & { mode: PlayMode }, signal?: AbortSignal) =>

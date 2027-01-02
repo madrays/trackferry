@@ -878,7 +878,11 @@ func (c *Cache) Tech(source, id string) (online.Tech, bool) {
 		return t, true
 	}
 	if song.Kbps > 0 {
-		return online.Tech{Format: "mp3", Kbps: song.Kbps, SampleRate: song.SampleRate, Bits: 16}, true
+		t := online.Tech{Format: "mp3", Kbps: song.Kbps, SampleRate: song.SampleRate, Bits: 16}
+		if song.File != nil {
+			t.ReplayGain = song.File.ReplayGain
+		}
+		return t, true
 	}
 	f, err := os.Open(p)
 	if err != nil {

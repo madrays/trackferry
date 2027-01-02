@@ -550,7 +550,9 @@ func syncedLyrics(body []byte) string {
 }
 
 // 只组装同一逻辑流的前两个包。长度为 255 的段后面还有内容，可延续到下一页。
-func oggLyrics(f io.Reader) string {
+func oggLyrics(f io.Reader) string { return vorbisLyrics(oggComment(f)) }
+
+func oggComment(f io.Reader) []byte {
 	r := io.LimitReader(f, maxTag)
 	var packet []byte
 	var comment string
@@ -558,32 +560,32 @@ func oggLyrics(f io.Reader) string {
 	for page := uint32(0); ; page++ {
 		var h [27]byte
 		if _, err := io.ReadFull(r, h[:]); err != nil || string(h[:5]) != "OggS\x00" {
-			return ""
+			return nil
 		}
 		if page == 0 {
 			serial = binary.LittleEndian.Uint32(h[14:])
 		}
 		if binary.LittleEndian.Uint32(h[14:]) != serial || binary.LittleEndian.Uint32(h[18:]) != page || (h[5]&1 != 0) != (len(packet) > 0) {
-			return ""
+			return nil
 		}
 		sizes := make([]byte, h[26])
 		if _, err := io.ReadFull(r, sizes); err != nil {
-			return ""
+			return nil
 		}
 		for _, n := range sizes {
 			start := len(packet)
 			packet = append(packet, make([]byte, n)...)
 			if _, err := io.ReadFull(r, packet[start:]); err != nil {
-				return ""
+				return nil
 			}
 			if n == 255 {
 				continue
 			}
 			if comment != "" {
 				if !bytes.HasPrefix(packet, []byte(comment)) {
-					return ""
+					return nil
 				}
-				return vorbisLyrics(packet[len(comment):])
+				return packet[len(comment):]
 			}
 			switch {
 			case bytes.HasPrefix(packet, []byte("\x01vorbis")):
@@ -591,7 +593,7 @@ func oggLyrics(f io.Reader) string {
 			case bytes.HasPrefix(packet, []byte("OpusHead")):
 				comment = "OpusTags"
 			default:
-				return ""
+				return nil
 			}
 			packet = packet[:0]
 		}

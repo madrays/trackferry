@@ -196,6 +196,8 @@
 
 音乐文件夹的 CUE 单曲使用普通曲目的接口和鉴权。原音质、时长、长度、Range 和 media_version 对应独立单曲。配置转码时只将这首的音频送入已有转码器。扫描报告在 skipped_by 和 skipped_some 说明未分轨的原因和示例。
 
+网页和控制端的 `GET /api/tech` 与电视、车机的 `GET /api/tv/v1/tech` 共用音质响应。传 `track` 曲库编号或 `online` 在线标识。可选字段 `replay_gain_db`、`replay_peak` 是单曲 ReplayGain 增益（dB）和线性峰值，`replay_album_gain_db`、`replay_album_peak` 是专辑对应值。零分贝有效，峰值须为正。只用同一组的有效值，缺少时保持原音量。音乐文件夹读取已有标签，在线来源使用实际候选的元数据。需要查询支持 OpenSubsonic 的远程曲库时额外传 `gain=1`，最多等两秒。不扫描响度，不为无标签的流推算。
+
 扩展音频格式按原件同步，`format` 为小写格式名。客户端同步曲目和 `/api/tech?track=` 可返回布尔值 `can_push`，表示目前可否推送至音箱、立体声或投屏。旧服务端缺少标记时仍可尝试，由服务端执行时复核。电视 App 播放和本机播放不受此标记限制。
 
 - 网页、电视的 audio 及客户端 stream、download 可用 `originals=opus,ape,wv` 声明能直接解码的格式，以逗号分隔。只在请求原音质且命中时给扩展格式原件。未声明时用 320k MP3，指定 128、192、320 时用对应码率的 MP3。预取、离线和播放须带同一声明。返回的 MIME、文件名和 ETag 对应实际字节，断点使用响应中的 ETag。转码失败返回 `502 no_audio` 和可显示的 `message`。

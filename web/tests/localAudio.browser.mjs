@@ -42,6 +42,9 @@ try {
       const { status, json } = nas.http(req.method(), u.pathname + u.search, req.postDataJSON());
       return r.fulfill({ status, json });
     }
+    if (u.pathname === '/api/tech') {
+      return r.fulfill({ json: u.searchParams.get('track') === '1' ? { replay_gain_db: -20, replay_peak: .8 } : {} });
+    }
     if (u.pathname === '/api/here/audio') {
       const body = signal(u.searchParams.get('track') === '1' ? 220 : 5000);
       const start = Number(req.headers().range?.match(/bytes=(\d+)/)?.[1] || 0);
@@ -71,6 +74,13 @@ try {
   assert.equal(await p.evaluate(() => here.analyse()), undefined);
   await p.evaluate(() => { here.wave(true); mount(); });
   await p.waitForFunction(() => peak() >= 0 && peak() < 360);
+  await p.evaluate(() => {
+    const tap = here.analyse();
+    const data = new Float32Array(tap.node.fftSize);
+    window.amplitude = () => { tap.node.getFloatTimeDomainData(data); return Math.max(...data); };
+    here.normalize(true);
+  });
+  await p.waitForFunction(() => amplitude() > .0001 && amplitude() < .002);
   await p.evaluate(() => here.toggle());
   await p.waitForFunction(() => peak() < 0);
   await p.evaluate(() => { here.seek(4000); here.toggle(); });
@@ -78,6 +88,6 @@ try {
   await p.evaluate(() => hide(true));
   assert.equal(await p.evaluate(() => peak()), -1);
   await p.evaluate(() => { hide(false); here.next(); });
-  await p.waitForFunction(() => peak() > 360);
-  console.log('本机真实音频：频段、暂停、拖动、切歌和隐藏通过');
+  await p.waitForFunction(() => peak() > 360 && amplitude() > .007);
+  console.log('本机真实音频：频段、暂停、拖动、切歌、隐藏、增益和无标签回退通过');
 } finally { await browser.close(); }
