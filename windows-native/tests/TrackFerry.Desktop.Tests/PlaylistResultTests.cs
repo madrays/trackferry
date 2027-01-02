@@ -53,10 +53,13 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
         _reply = path => (200, path.EndsWith("/tree") ? """{"enabled":true,"available":true}""" :
             """{"folders_enabled":false,"folders_available":true}""");
+        var resets = 0;
+        api.PlaybackSourcesChanged += (_, _) => resets++;
         Assert.True((await api.FoldersViewAsync()).Enabled);
         var hidden = await api.FoldersViewAsync(false);
         Assert.False(hidden.Enabled);
         Assert.True(hidden.Available);
+        Assert.Equal(0, resets);
         Assert.Equal(["GET /api/client/v1/folders/tree", "PUT /api/library/folders/setting"], _calls);
         using var body = JsonDocument.Parse(_bodies.Last());
         Assert.False(body.RootElement.GetProperty("enabled").GetBoolean());

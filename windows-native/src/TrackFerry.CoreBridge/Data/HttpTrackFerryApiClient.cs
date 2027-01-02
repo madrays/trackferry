@@ -340,7 +340,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     {
                         if (method != HttpMethod.Get && (path.StartsWith("/api/sources/", StringComparison.Ordinal) ||
                             path.StartsWith("/api/library/servers/", StringComparison.Ordinal) ||
-                            path.StartsWith("/api/library/folder", StringComparison.Ordinal) ||
+                            path.StartsWith("/api/library/folder", StringComparison.Ordinal) && path != "/api/library/folders/setting" ||
                             path is "/api/library/sources" or "/api/feiniu"))
                             PlaybackSourcesChanged?.Invoke(this, EventArgs.Empty);
                         return (true, doc, string.Empty);
