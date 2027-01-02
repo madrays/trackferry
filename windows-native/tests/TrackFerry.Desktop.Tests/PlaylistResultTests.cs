@@ -228,6 +228,36 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task LostReceiptRequiresFullReadAndLatePermissionFailureKeepsConfirmedPrefix()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var write = new PlaylistWrite([new("a", "通勤", "", null, 0, [])],
+            Enumerable.Range(1, 2001).Select(i => song with { Id = i.ToString() }).ToArray());
+        var sent = new List<string[]>();
+        Task<PlaylistWriteResult> Send(string[] ids, TrackItem[] rows)
+        {
+            sent.Add(rows.Select(x => x.Id).ToArray());
+            return Task.FromResult(sent.Count == 2 ? PlaylistWriteResult.Unconfirmed(ids, "断线")
+                : new PlaylistWriteResult([new("a", "changed", Added: rows.Length)]));
+        }
+        Task<IReadOnlySet<string>?> Read(string id) => _repository.ReadPlaylistMembershipAsync(id);
+        await write.SubmitAsync(null, Send);
+        _reply = _ => (403, "{}");
+        await write.SubmitAsync("a", Send, read: Read);
+        Assert.False(write.Complete);
+        Assert.Equal(2000, write["a"].Added);
+        _reply = _ => (200, """{"list":{"guid":"other"},"total":0,"entries":[]}""");
+        await write.SubmitAsync("a", Send, read: Read);
+        Assert.False(write.Complete);
+        _reply = _ => (200, """{"list":{"guid":"a"},"total":1,"entries":[{"track":{"id":2001}}]}""");
+        await write.SubmitAsync("a", Send, read: Read);
+        Assert.True(write.Complete);
+        Assert.Equal(2, sent.Count);
+        Assert.Equal("2001", Assert.Single(sent[1]));
+        Assert.Equal((2000, 1), (write["a"].Added, write["a"].Unchanged));
+    }
+
+    [Fact]
     public void UnconfirmedTargetsCannotLookLikeExistingSongs()
     {
         using var reply = JsonDocument.Parse("""{"targets":[{"id":"a","status":"queued"},{"id":"b","status":"changed"},{"id":"b","status":"unchanged"}]}""");
