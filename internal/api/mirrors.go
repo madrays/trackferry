@@ -69,7 +69,14 @@ func clientListTracks(es []lists.Entry) ([]*clientListEntry, []*clientListTrack)
 	for i := range es {
 		entry := &clientListEntry{Entry: &es[i]}
 		if es[i].Track != nil {
-			track := &clientListTrack{TrackRow: es[i].Track, MediaVersion: clientMediaVersion(*es[i].Track)}
+			row := es[i].Track
+			if format := row.Cue.OriginalFormat(); format != "" {
+				// Keep the shared list and the JSON layout of ordinary rows intact.
+				original := *row
+				original.Format = format
+				row = &original
+			}
+			track := &clientListTrack{TrackRow: row, MediaVersion: clientMediaVersion(*row)}
 			entry.Track = track
 			tracks = append(tracks, track)
 		}

@@ -994,7 +994,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 		mainErr = err // the other folders are read all the same
 	}
 	format, _ := l.st.Setting(ctx, settingFilesFormat)
-	reread := format != filesFormat && format != "3" && format != "4"
+	reread := format != filesFormat && format != "3" && format != "4" && format != "5" && format != "6"
 	videos, err := l.newVideoScan(ctx)
 	if err != nil {
 		return err
@@ -1034,7 +1034,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 			l.mu.Unlock()
 			continue
 		}
-		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, videos, reread, format != filesFormat, previous); err != nil {
+		if err := l.scanRoot(ctx, id, rep, &rep.Roots[i], known, knownPL, videos, reread, format, previous); err != nil {
 			return err
 		}
 	}
@@ -1205,7 +1205,7 @@ func isAudioReadErr(err error) bool {
 	return errors.As(err, &pe) || errors.As(err, &errno)
 }
 
-func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, videos *videoScan, reread, refreshPointers bool, previous map[string][]store.TrackRow) error {
+func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootReport, known map[string]store.TrackRow, knownPL map[string]store.FolderPlaylistRow, videos *videoScan, reread bool, priorFormat string, previous map[string][]store.TrackRow) error {
 	dir := l.Dir()
 	covers := &folderCovers{file: l.File, known: map[string]string{}}
 	fsCache := &remoteFSCache{}
@@ -1432,7 +1432,9 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		l.seen++
 		l.mu.Unlock()
 		old, ok := known[rel]
-		if ok && !reread && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() && !(ext == ".strm" && refreshPointers) {
+		// Upgrade only the suffixes whose content detection changed.
+		refresh := priorFormat != filesFormat && (ext == ".wav" || ext == ".strm" && priorFormat != "5" && priorFormat != "6")
+		if ok && !reread && !refresh && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() {
 			// 本地磁盘仍核验 open 权限；FUSE/CD2/网络盘跳过 open，避免重扫引发网盘风控。
 			if !fsCache.checkUnchangedReadable(p, fi) {
 				noteDenied(rel, path.Dir(rel))
@@ -1511,6 +1513,9 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 				if ext == ".wma" {
 					return nil // ASF 还可能是视频或加密流，不能只凭文件名收录。
 				}
+			}
+			if m.DTSOffset > 0 {
+				format, m.Bits = "dts-wav", 0
 			}
 			t := store.TrackRow{Path: rel, Root: rr.Name, Size: fi.Size(), MTimeMS: fi.ModTime().UnixMilli(), Title: m.Title, Artist: m.Artist,
 				Album: m.Album, DurationMS: m.Duration.Milliseconds(), Format: format, SampleRate: m.SampleRate, Bits: m.Bits, Tagged: m.Title != "",

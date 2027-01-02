@@ -1338,6 +1338,7 @@ class ClientApiService(
         onlineKey: String? = null,
         kbps: Int? = null,
         codec: String? = null,
+        originals: String = "",
     ): Result<SongTech> = withContext(Dispatchers.IO) {
         runCatching {
             val query = when {
@@ -1346,7 +1347,7 @@ class ClientApiService(
                     if (kbps != null && kbps > 0) {
                         append("&kbps=").append(kbps)
                         if (codec == "aac") append("&codec=aac")
-                    }
+                    } else if (originals.isNotBlank()) append("&originals=").append(encodeQuery(originals))
                 }
                 !onlineKey.isNullOrBlank() -> "online=${encodeQuery(onlineKey.removePrefix("online:"))}"
                 else -> error("缺少 track 或 online 参数")

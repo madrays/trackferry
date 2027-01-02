@@ -12,13 +12,14 @@ type CueSource struct {
 	Size       int64
 	Rate, Bits int
 	DeclaredMS int64
-	DTS        bool `json:",omitempty"` // standalone DTS uses the same verified MP3 path
+	DTS        bool `json:",omitempty"` // standalone DTS, never set for a virtual cut
 }
 
 // A listed Feiniu cut has a CacheID but no Version or Size until the first
 // request measures it. Version always identifies finished audio, never a promise.
 type Cue struct {
 	Source    CueSource
+	DTSFile   string `json:",omitempty"` // unique standalone file in a stable listing
 	CacheID   string
 	Version   string
 	MissingMS int64
@@ -39,4 +40,28 @@ type Local struct {
 	WAV                        *WAV      `json:"WAV,omitempty"`
 	FLAC                       *FLACTags `json:"FLAC,omitempty"`
 	Sheet                      string
+}
+
+// OriginalFormat names the capability needed to play this file. Older
+// clients support bare DTS but send RIFF straight to their PCM player.
+func (c *Cue) OriginalFormat() string {
+	if c == nil || !c.Source.DTS || c.Local != nil || c.DTSFile == "" {
+		return ""
+	}
+	switch c.Source.Format {
+	case "wav":
+		return "dts-wav"
+	case "dts":
+		return "dts"
+	}
+	return ""
+}
+
+// OriginalID ties a negotiated format to the exact source, even when two
+// accounts list the same path and creation time under the same GUID.
+func (c *Cue) OriginalID() string {
+	if c.OriginalFormat() == "" {
+		return ""
+	}
+	return c.Source.Scope + ":" + c.DTSFile
 }

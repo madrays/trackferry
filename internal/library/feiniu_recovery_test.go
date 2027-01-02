@@ -220,6 +220,13 @@ func recoveryM4A(secs uint32) []byte {
 	return b.Bytes()
 }
 
+func recoveryDTS() []byte {
+	// 普通 PCM 也可能撞上同步字，DTS 保护用连续的两帧验证。
+	frame := make([]byte, 1792)
+	copy(frame, []byte{0x7f, 0xfe, 0x80, 1, 0xfc, 0x3c, 0x6f, 0xf0, 0xa2, 0x60, 1, 0x38})
+	return bytes.Repeat(frame, 2)
+}
+
 func TestFeiniuCueWAVGuard(t *testing.T) {
 	const size = 260 * 176400
 	for _, tc := range []struct {
@@ -231,7 +238,8 @@ func TestFeiniuCueWAVGuard(t *testing.T) {
 	}{
 		{"truncated", 1, 600 * 176400, nil, false},
 		{"encoded", 6, size, nil, false},
-		{"DTS-CD", 1, size, []byte{0x7f, 0xfe, 0x80, 0x01}, false},
+		{"DTS-CD", 1, size, recoveryDTS(), false},
+		{"single sync in PCM", 1, size, recoveryDTS()[:4], true},
 		{"PCM", 1, size, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -310,7 +318,7 @@ func TestFeiniuPartialListsKeepHeader(t *testing.T) {
 func TestFeiniuWAVBeforeStrictHeaderCheck(t *testing.T) {
 	ctx := t.Context()
 	const size = 260 * 176400
-	f := newRecoveryNAS(t, recoveryWAV(size, []byte{0x7f, 0xfe, 0x80, 0x01}))
+	f := newRecoveryNAS(t, recoveryWAV(size, recoveryDTS()))
 	songs := cueListing(1, "霜桥/潮声.wav", 0, 231000, 499000)
 	for i := range songs {
 		songs[i].Audio.Size, songs[i].Audio.Codec = 44+size, "pcm_s16le"

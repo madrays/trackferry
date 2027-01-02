@@ -19,7 +19,7 @@ type WAV struct {
 var le = binary.LittleEndian
 var invalidWAV = errors.New("WAV 数据不完整或编码不支持")
 
-func ReadWAV(r io.ReaderAt, size int64) (*WAV, error) {
+func waveLayout(r io.ReaderAt, size int64) (*WAV, error) {
 	var buf [40]byte
 	if _, err := r.ReadAt(buf[:12], 0); err != nil {
 		return nil, err
@@ -92,20 +92,26 @@ func ReadWAV(r io.ReaderAt, size int64) (*WAV, error) {
 		return nil, invalidWAV
 	}
 	w.Samples = n / w.Align
-	// DTS-CD uses ordinary stereo PCM headers. Check sync words near the start.
-	if channels == 2 && bits == 16 {
-		prefix := make([]byte, min(n, 16384))
+	return w, nil
+}
+
+func ReadWAV(r io.ReaderAt, size int64) (*WAV, error) {
+	w, err := waveLayout(r, size)
+	if err != nil {
+		return nil, err
+	}
+	if le.Uint16(w.Format[2:]) == 2 && le.Uint16(w.Format[14:]) == 16 {
+		prefix := make([]byte, min(w.Samples*w.Align, DTSProbeSize))
 		if _, err := r.ReadAt(prefix, w.Data); err != nil {
 			return nil, err
 		}
-		for _, sync := range []string{"\xfe\x7f\x01\x80", "\x7f\xfe\x80\x01", "\xff\x1f\x00\xe8", "\x1f\xff\xe8\x00"} {
-			if bytes.Contains(prefix, []byte(sync)) {
-				return nil, errors.New("DTS-CD 不支持分轨")
-			}
+		if DTSWaveOffset(w.Format, prefix, w.Samples*w.Align) >= 0 {
+			return nil, errors.New("DTS-CD 不支持分轨")
 		}
 	}
 	return w, nil
 }
+
 func (w WAV) Header(samples int64) []byte {
 	n := samples * w.Align
 	size := int64(20+len(w.Format)+len(w.Format)%2) + n + n%2

@@ -102,7 +102,7 @@ func clientTrackFrom(t store.TrackRow) clientTrack {
 		Album:        t.Album,
 		AlbumID:      clientAlbumID(t),
 		DurationMS:   t.DurationMS,
-		Format:       t.Format,
+		Format:       clientFormat(t),
 		SampleRate:   t.SampleRate,
 		Bits:         t.Bits,
 		Size:         t.Size,
@@ -467,6 +467,9 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 	if t.Cue != nil && (t.Cue.Local == nil || kbps == 0) {
 		return base + "." + t.Format
 	}
+	if kbps == 0 && t.Format == "dts-wav" {
+		return base + ".wav"
+	}
 	if kbps == 0 && (plainWMA(t) || stream.NeedsCopy(t)) {
 		return base + "." + t.Format
 	}
@@ -497,8 +500,12 @@ func safeDownloadFilename(t store.TrackRow, kbps int, aac bool) string {
 }
 
 func setTrackDownload(w http.ResponseWriter, t store.TrackRow, kbps int, aac bool) {
+	w.Header().Set("Content-Disposition", trackAttachment(t, kbps, aac))
+}
+
+func trackAttachment(t store.TrackRow, kbps int, aac bool) string {
 	fname := safeDownloadFilename(t, kbps, aac)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname)))
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fname, url.PathEscape(fname))
 }
 
 // clientStream 提供在线播放流（/stream/{ref}）与离线下载（/download/{ref}），
@@ -570,7 +577,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
-		if plainWMA(t) || stream.NeedsCopy(t) {
+		if plainWMA(t) || stream.NeedsCopy(t) || t.Cue.OriginalFormat() != "" {
 			s.serveCompatible(w, r, t, kbps, download)
 			return
 		}

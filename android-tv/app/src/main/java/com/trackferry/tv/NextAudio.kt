@@ -93,7 +93,8 @@ internal class NextRequest(
         val bodySize = response.body?.contentLength() ?: -1
         val range = response.header("Content-Range")
         val total = versionOf(response.code, range, size?.toString(), null, 0)?.total
-        if ((!type.startsWith("audio/") && type != "application/octet-stream") || "mpegurl" in type ||
+        if (response.header("X-TrackFerry-DTS-Fallback") == "1" ||
+            (!type.startsWith("audio/") && type != "application/octet-stream") || "mpegurl" in type ||
             total == null || total > limit || size == null || size !in 1..(total - position) ||
             (bodySize >= 0 && bodySize != size) ||
             (response.code == 206 && range != "bytes $position-${position + size - 1}/$total") ||

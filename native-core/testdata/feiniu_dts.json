@@ -1,0 +1,10 @@
+[
+  {"source":"dts","originals":"dts","quality":"original","result":"dts"},
+  {"source":"dts-wav","originals":"dts-wav","quality":"original","result":"wav"},
+  {"source":"dts-wav","originals":"opus,dts,dts-wav","quality":"original","result":"wav"},
+  {"source":"dts-wav","originals":"opus,dts","quality":"original","result":"mp3"},
+  {"source":"dts","originals":"","quality":"original","result":"mp3"},
+  {"source":"dts","originals":"dts","quality":"128","result":"mp3"},
+  {"source":"dts-wav","originals":"dts-wav","quality":"320","result":"mp3"},
+  {"source":"cue","originals":"dts,dts-wav","quality":"original","result":"mp3"}
+]

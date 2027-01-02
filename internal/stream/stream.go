@@ -374,15 +374,16 @@ func (h *Handle) First() (Fetch, int) {
 }
 
 type item struct {
-	media     *media.Representation
-	compat    *compatCopy // converted MP3 only
-	h         *Handle
-	path      string // file on disk, or
-	open      Opener // remote audio, or
-	data      []byte // in-memory audio
-	ctype     string
-	name      string
-	fixedType bool
+	media                  *media.Representation
+	dtsFile, dtsAttachment string      // only for a local original request
+	compat                 *compatCopy // converted MP3 only
+	h                      *Handle
+	path                   string // file on disk, or
+	open                   Opener // remote audio, or
+	data                   []byte // in-memory audio
+	ctype                  string
+	name                   string
+	fixedType              bool
 	// The rest of a song: head, then the source from off; total is the length of both.
 	head       []byte
 	off, total int64
@@ -953,6 +954,11 @@ func (s *Server) file(rel, label string) (*item, string, error) {
 	ext := strings.ToLower(filepath.Ext(p))
 	if ext == ".strm" {
 		return s.resolveSTRM(p, label)
+	}
+	if ext == ".wav" {
+		if meta, _ := audio.ReadFile(p, ext); meta.DTSOffset > 0 {
+			ext = ".dts-wav"
+		}
 	}
 	ctype := mime.TypeByExtension(ext)
 	if ext == ".wma" {

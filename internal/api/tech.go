@@ -22,14 +22,15 @@ type techView struct {
 	Label string `json:"label"` // "FLAC 24bit 96kHz", "MP3 320k"
 	Known bool   `json:"known"` // read from the audio; false: only the format is known
 	// From is the original's label when playing a converted copy.
-	CanPush       *bool  `json:"can_push,omitempty"`
-	Compatibility bool   `json:"compatibility,omitempty"`
-	From          string `json:"from,omitempty"`
-	DTS           bool   `json:"dts,omitempty"`
-	Cue           bool   `json:"cue,omitempty"`
-	STRM          bool   `json:"strm,omitempty"`
-	OriginalOnly  bool   `json:"original_only,omitempty"`
-	MissingTailMS int64  `json:"missing_tail_ms,omitempty"`
+	CanPush        *bool  `json:"can_push,omitempty"`
+	Compatibility  bool   `json:"compatibility,omitempty"`
+	From           string `json:"from,omitempty"`
+	OriginalFormat string `json:"original_format,omitempty"`
+	DTS            bool   `json:"dts,omitempty"`
+	Cue            bool   `json:"cue,omitempty"`
+	STRM           bool   `json:"strm,omitempty"`
+	OriginalOnly   bool   `json:"original_only,omitempty"`
+	MissingTailMS  int64  `json:"missing_tail_ms,omitempty"`
 	// Where a library song is kept: folder | feiniu | server; Brand is the server's software.
 	Origin     string `json:"origin,omitempty"`
 	OriginName string `json:"origin_name,omitempty"`
@@ -95,7 +96,15 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
 		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if plainWMA(t) || stream.NeedsCopy(t) {
+		if v.OriginalFormat != "" && localRate(t, q, kbps, false) == 0 && s.Library.DTSAvailable(t) {
+			src := t.Cue.Source
+			tt := online.Tech{Format: v.OriginalFormat, SampleRate: src.Rate}
+			if t.Cue.Version != "" && t.DurationMS > 0 {
+				tt.Kbps = int(src.Size * 8 / (t.DurationMS + t.Cue.MissingMS))
+			}
+			v = viewOf(tt, t.Cue.Version != "")
+			v.DTS, v.OriginalFormat = true, tt.Format
+		} else if plainWMA(t) || stream.NeedsCopy(t) {
 			if q.Get("kbps") == "" {
 				kbps, _, _ = parseClientQuality(q.Get("quality"))
 			}
@@ -184,6 +193,7 @@ func (s *Server) trackTech(t store.TrackRow) techView {
 		src := t.Cue.Source
 		v.Cue, v.DTS, v.MissingTailMS = !src.DTS, src.DTS, t.Cue.MissingMS
 		if src.DTS {
+			v.OriginalFormat = t.Cue.OriginalFormat()
 			v.From = "DTS"
 			v.Label += " · DTS 转码"
 		} else {

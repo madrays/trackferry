@@ -21,7 +21,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 internal object LocalFormats {
-    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts")
+    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts", "dts-wav")
     val available by lazy {
         try {
             val host = System.getProperty("trackferry.test.decoder")
@@ -36,16 +36,88 @@ internal object LocalFormats {
 
     fun isOriginalType(value: String?) = value?.substringBefore(';')?.trim()?.lowercase() in types
 
-    // Opus already goes through Media3. Never intercept RIFF, MP4, MP3, AAC, FLAC or Ogg.
-    fun accepts(bytes: ByteArray): Boolean {
+    // DTS-CD looks like stereo PCM. Only inspect the data chunk, never artwork or tags.
+    fun wave(bytes: ByteArray) = ByteBuffer.wrap(bytes).run { int == 0x52494646 && getInt(8) == 0x57415645 }
+
+    private val pcmSubtype = byteArrayOf(1, 0, 0, 0, 0, 0, 16, 0, -128, 0, 0, -86, 0, 56, -101, 113)
+
+    private fun stereoPcm16(bytes: ByteArray, at: Int, size: Int): Boolean {
+        val fmt = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun word(i: Int) = fmt.getShort(at + i).toInt() and 0xffff
+        if (size < 16 || word(2) != 2 || word(12) != 4 || word(14) != 16) return false
+        return word(0) == 1 || word(0) == 0xfffe && size >= 40 && word(16) == 22 &&
+            (word(18) == 0 || word(18) == 16) && pcmSubtype.indices.all { bytes[at + 24 + it] == pcmSubtype[it] }
+    }
+
+    private data class Core(val bytes: Int, val samples: Int, val rate: Int)
+
+    // Match the server's core-frame boundaries, including 14-bit packing.
+    private fun core(buffer: ByteBuffer, start: Int): Core? {
+        val sync = buffer.getInt(start)
+        if (!dts(buffer, start)) return null
+        val little = sync == 0xfe7f0180.toInt() || sync == 0xff1f00e8.toInt()
+        val width = if (sync == 0x1fffe800 || sync == 0xff1f00e8.toInt()) 14 else 16
+        var fields = 0L
+        for (i in 0 until 12 step 2) {
+            val word = buffer.getShort(start + i)
+            val value = if (little) java.lang.Short.reverseBytes(word) else word
+            fields = (fields shl width) or (value.toLong() and ((1L shl width) - 1))
+        }
+        fields = fields ushr (6 * width - 70)
+        val size = ((fields ushr 10).toInt() and 16383) + 1
+        val samples = (((fields ushr 24).toInt() and 127) + 1) * 32
+        val rate = fields.toInt() and 15
+        if (size < 96 || samples % 256 != 0 || (fields ushr 32 and 31) != 31L ||
+            (fields ushr 4 and 63) >= 10 || (rate !in 1..3 && rate !in 6..8 && rate !in 11..13)) return null
+        return Core(if (width == 14) (size * 8 + 13) / 14 * 2 else size, samples, rate)
+    }
+
+    private fun dtsWave(bytes: ByteArray, size: Int): Boolean {
+        val buffer = ByteBuffer.wrap(bytes)
+        var pcm = false
+        var chunk = 12
+        while (chunk + 8 <= size) {
+            val length = Integer.reverseBytes(buffer.getInt(chunk + 4)).toLong() and 0xffffffffL
+            val data = chunk + 8
+            if (buffer.getInt(chunk) == 0x64617461) {
+                if (!pcm) return false
+                val end = minOf(size, data + minOf(length, 16384L).toInt())
+                for (start in data..end - 12) {
+                    val first = core(buffer, start) ?: continue
+                    var next = start + first.bytes
+                    while (next < end && bytes[next] == 0.toByte()) next++
+                    if (next - start > maxOf(first.bytes, first.samples * 4) || next + 12 > end ||
+                        buffer.getInt(next) != buffer.getInt(start)) continue
+                    val second = core(buffer, next) ?: continue
+                    if (first.rate == second.rate && next - data + second.bytes <= length) return true
+                }
+                return false
+            }
+            if (length > size - data) return false
+            if (buffer.getInt(chunk) == 0x666d7420) pcm = stereoPcm16(bytes, data, length.toInt())
+            chunk = data + length.toInt() + (length.toInt() and 1)
+        }
+        return false
+    }
+
+    // Packed DTS carries the last four sync bits in word three.
+    private fun dts(buffer: ByteBuffer, start: Int) = when (buffer.getInt(start)) {
+        0x7ffe8001, 0xfe7f0180.toInt() -> true
+        0x1fffe800 -> (buffer.getShort(start + 4).toInt() and 0xfff0) == 0x07f0
+        0xff1f00e8.toInt() -> (buffer.getShort(start + 4).toInt() and 0xf0ff) == 0xf007
+        else -> false
+    }
+
+    // Opus and ordinary WAV still go through Media3.
+    fun accepts(bytes: ByteArray, size: Int = bytes.size): Boolean {
         val buffer = ByteBuffer.wrap(bytes)
         return when (buffer.int) {
-            0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b, // MAC , wvpk, DSD , TTA1, tBaK, MPCK
-            0x7ffe8001, 0xfe7f0180.toInt(), 0x1fffe800, 0xff1f00e8.toInt() -> true
+            0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b -> true // MAC , wvpk, DSD , TTA1, tBaK, MPCK
+            0x52494646 -> wave(bytes) && dtsWave(bytes, size)
             0x464f524d -> buffer.getInt(8) == 0x41494646 || buffer.getInt(8) == 0x41494643
             0x46524d38 -> buffer.getInt(12) == 0x44534420
             0x3026b275 -> buffer.getInt(4) == 0x8e66cf11.toInt()
-            else -> buffer.getInt(0) ushr 8 == 0x4d502b
+            else -> dts(buffer, 0) || buffer.getInt(0) ushr 8 == 0x4d502b
         }
     }
 
@@ -86,7 +158,7 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
     private lateinit var spec: DataSpec
     private data class Layout(val rate: Long, val channels: Long, val frames: Long)
     private var layout: Layout? = null
-    private val prefix = ByteArray(16)
+    private var prefix = ByteArray(16)
     private var prefixSize = 0
     private var position = 0L
     private var cursor = 0L
@@ -108,15 +180,21 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         cursor = 0L
         position = 0L
         prefixSize = 0
-        while (prefixSize < prefix.size) {
-            val n = source.read(prefix, prefixSize, prefix.size - prefixSize)
-            if (n <= 0) break
-            prefixSize += n
+        fun readPrefix(count: Int) {
+            if (prefix.size < count) prefix = prefix.copyOf(count)
+            while (prefixSize < count) {
+                val n = source.read(prefix, prefixSize, count - prefixSize)
+                if (n <= 0) break
+                prefixSize += n
+            }
         }
-        if (prefixSize < prefix.size || !LocalFormats.accepts(prefix)) {
+        readPrefix(16)
+        val probe = if (prefixSize == 16 && LocalFormats.wave(prefix)) 32 * 1024 else 16
+        if (probe > prefixSize) readPrefix(probe)
+        if (prefixSize < 16 || !LocalFormats.accepts(prefix, prefixSize)) {
             // A damaged signature still belongs to the declared original. Never treat a
             // shortened network response as a codec failure.
-            if (length > prefixSize && prefixSize < prefix.size) throw IOException("音频读取中断")
+            if (length > prefixSize && prefixSize < probe) throw IOException("音频读取中断")
             if (layout != null || LocalFormats.isOriginalType(header("Content-Type"))) broken()
             return length
         }

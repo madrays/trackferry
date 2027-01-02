@@ -524,7 +524,8 @@ public sealed record SongTech(
     string OriginName = "",
     string Brand = "",
     string Upstream = "",
-    string Source = "")
+    string Source = "",
+    string OriginalFormat = "")
 {
     /// <summary>窄处显示的简写：无损写成 FLAC 24/96，其余用服务端给的标签，如 MP3 320k。</summary>
     public string ShortLabel

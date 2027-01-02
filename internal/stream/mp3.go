@@ -155,6 +155,8 @@ func (m *MP3) pathOf(key string) string {
 	ext := ".mp3"
 	if strings.HasSuffix(key, aacMark) {
 		ext = ".m4a"
+	} else if strings.HasPrefix(key, copyKeyPrefix) && strings.HasSuffix(key, "#dts") {
+		ext = ".dts"
 	}
 	return filepath.Join(m.Where(), hex.EncodeToString(sum[:16])+ext)
 }
@@ -163,9 +165,9 @@ func (m *MP3) pathOf(key string) string {
 // as it sounds better than MP3 at the same rate. Speakers always get MP3.
 const aacMark = "#aac"
 
-// Converted is whether a file of the directory is a converted copy: MP3, or AAC in .m4a.
+// Converted is whether a file belongs to the shared audio cache.
 func Converted(name string) bool {
-	return strings.HasSuffix(name, ".mp3") || strings.HasSuffix(name, ".m4a")
+	return strings.HasSuffix(name, ".mp3") || strings.HasSuffix(name, ".m4a") || strings.HasSuffix(name, ".dts")
 }
 
 // variantAs is variant, as AAC when aac.
@@ -456,6 +458,11 @@ func (m *MP3) runEncoder(ctx context.Context, in string, stdin io.Reader, closer
 	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"}
 	if strict {
 		args = append(args, "-xerror", "-protocol_whitelist", "file", "-format_whitelist", musicDemuxers)
+		if strings.EqualFold(filepath.Ext(in), ".wav") {
+			// Only DTS-CD WAV files use the extended-format encoder. Never
+			// transcode the apparent PCM if automatic probing misses DTS.
+			args = append(args, "-c:a", "dca")
+		}
 	}
 	if NeedsTranscode(filepath.Ext(in)) {
 		// HLS .m3u8 可能引用本地分片或远程 HTTP(S) 分片及密钥，需要放开协议白名单与扩展名校验。
@@ -676,7 +683,7 @@ func (s *Server) HasAt(rel string, kbps int, aac bool) bool {
 		_, ok := s.MP3.Cached(variantAs(rel, kbps, aac))
 		return ok
 	}
-	if ext := filepath.Ext(rel); strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != "" || strings.EqualFold(ext, ".strm") && s.extendedPointer(rel) {
+	if ext := filepath.Ext(rel); strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != "" || (strings.EqualFold(ext, ".strm") || strings.EqualFold(ext, ".wav")) && s.extendedTarget(rel) {
 		return s.hasCopy(rel, kbps, aac)
 	}
 	key, err := s.localKey(rel)
@@ -837,7 +844,7 @@ func (s *Server) remoteCopy(rel, ext string) bool {
 	return strings.EqualFold(ext, ".wma") || audio.ExtendedFormat(ext) != ""
 }
 
-func (s *Server) extendedPointer(rel string) bool {
+func (s *Server) extendedTarget(rel string) bool {
 	_, ext, err := s.file(rel, "")
 	return err == nil && audio.ExtendedFormat(ext) != ""
 }

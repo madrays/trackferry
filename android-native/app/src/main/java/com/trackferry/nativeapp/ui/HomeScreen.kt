@@ -327,7 +327,8 @@ fun HomeScreen(
         }
         var tries = 0
         while (tries < 6) {
-            val fetched = liveApp.networkRepository.fetchSongTech(cur, kbps = reqKbps, codec = "aac").getOrNull()
+            val fetched = liveApp.networkRepository.fetchSongTech(cur, kbps = reqKbps, codec = "aac",
+                localOriginal = activeOutput.kind == OutputKind.Local && playback.qualityTier.key == "original").getOrNull()
             if (fetched != null) {
                 songTech = fetched
                 val making = reqKbps != null && fetched.from.isBlank() &&

@@ -552,6 +552,7 @@ impl SharedAtomics {
             match info.codec_name.as_str() {
                 "MP3" => 1,
                 "AAC" => 2,
+                "DTS" => 3,
                 _ => 0,
             },
             Ordering::Release,

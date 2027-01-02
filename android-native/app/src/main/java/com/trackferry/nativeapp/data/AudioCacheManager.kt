@@ -676,6 +676,11 @@ class AudioCacheManager(
                 var shouldRetryClean = false
                 val committed: File? = readDownload(reqBuilder.build()) { resp ->
                     job.ensureActive()
+                    if (resp.dtsFallback()) {
+                        // Never append a fallback to a previously verified DTS range.
+                        if (existingOffset == 0L) indexStore.delete(trackId, normalizedQuality)
+                        throw IOException("暂时只能播放兼容 MP3，请稍后重试下载 DTS 原件")
+                    }
                     if (resp.code == 304 && finalFile.isFile) {
                         indexStore.upsert(
                             AudioCacheEntry(

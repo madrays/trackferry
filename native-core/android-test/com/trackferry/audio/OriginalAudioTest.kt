@@ -57,6 +57,77 @@ class OriginalAudioTest {
         if (System.getProperty("trackferry.test.decoder") == null) assertEquals("opus", LocalFormats.originals)
     }
 
+    @Test fun dtsOnlyInsideWaveData() {
+        val sync = byteArrayOf(-1, 31, 0, -24)
+        val wave = "RIFF....WAVEJUNK".toByteArray() + byteArrayOf(4, 0, 0, 0) + sync +
+            "data".toByteArray() + byteArrayOf(16, 0, 0, 0)
+        assertFalse(LocalFormats.accepts(wave + ByteArray(16)))
+        // One sync word without a valid fmt chunk and another frame is not DTS.
+        assertFalse(LocalFormats.accepts(wave + ByteArray(12) + sync))
+    }
+
+    @Test fun sharedDtsWaveCases() {
+        val cases = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { it.resolve("native-core/testdata/dts-wave.tsv") }.first { it.isFile }
+        fun hex(text: String) = ByteArray(text.length / 2) {
+            text.substring(it * 2, it * 2 + 2).toInt(16).toByte()
+        }
+        for (line in cases.readLines().drop(1)) {
+            val v = line.split('\t')
+            val fmt = hex(v[1])
+            val data = ByteArray(8192)
+            hex(v[2]).copyInto(data)
+            hex(v[4]).copyInto(data, v[3].toInt())
+            val wave = java.nio.ByteBuffer.allocate(28 + fmt.size + data.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF....WAVEfmt ".toByteArray()).putInt(fmt.size).put(fmt)
+                .put("data".toByteArray()).putInt(data.size).put(data).array()
+            assertEquals(v[0], v[5] == "1", LocalFormats.accepts(wave))
+        }
+    }
+
+    @Test fun packedDtsAndCoreProduceIdenticalPcm() {
+        val dir = System.getProperty("trackferry.test.samples")?.let(::File) ?: return
+        assertTrue("dts-wav" in LocalFormats.supported)
+        fun pcm(name: String): ByteArray {
+            val data = dir.resolve(name).readBytes()
+            val source = LocalFormats.wrap(ByteArrayDataSource(data))
+            val spec = DataSpec(Uri.parse("https://music.example.com/track"))
+            try {
+                source.open(spec)
+                val bytes = java.io.ByteArrayOutputStream()
+                val block = ByteArray(4096)
+                while (true) {
+                    val n = source.read(block, 0, block.size)
+                    if (n == C.RESULT_END_OF_INPUT) break
+                    bytes.write(block, 0, n)
+                }
+                val decoded = bytes.toByteArray()
+                assertEquals("TFPCM001", String(decoded, 0, 8))
+                assertEquals(176640 * 4 + 24, decoded.size)
+                assertEquals(176640L, java.nio.ByteBuffer.wrap(decoded).getLong(16))
+                source.close()
+                val at = 24 + 44100 * 4
+                source.open(spec.subrange(at.toLong()))
+                val n = source.read(block, 0, block.size)
+                assertTrue(n > 0)
+                assertArrayEquals(decoded.copyOfRange(at, at + n), block.copyOf(n))
+                return decoded.copyOfRange(24, decoded.size)
+            } finally { source.close() }
+        }
+        val expected = pcm("core.dts")
+        assertArrayEquals(expected, pcm("packed.wav"))
+        assertArrayEquals(expected, pcm("padded.wav"))
+        val ordinary = dir.resolve("pcm-sync.wav").readBytes()
+        val source = LocalFormats.wrap(ByteArrayDataSource(ordinary))
+        try {
+            val spec = DataSpec(Uri.parse("https://music.example.com/pcm"))
+            val input = DefaultExtractorInput(source, 0, source.open(spec))
+            val copy = ByteArray(ordinary.size)
+            input.readFully(copy, 0, copy.size)
+            assertArrayEquals(ordinary, copy)
+        } finally { source.close() }
+    }
+
     @Test fun playbackThroughMedia3() {
         val dir = System.getProperty("trackferry.test.samples")?.let(::File)
         if (dir == null) {

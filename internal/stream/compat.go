@@ -232,11 +232,23 @@ func (c *compatCopy) inspect(f *os.File, fi os.FileInfo, duration time.Duration,
 	h := sha256.New()
 	io.WriteString(h, c.key+"\x00")
 	r := io.TeeReader(io.NewSectionReader(f, 0, fi.Size()), h)
-	measured, err := checkConversion(r, c.kbps, duration, allowMissingTail, c.source)
-	if err != nil {
-		return err
+	if c.kbps == 0 {
+		if fi.Size() != c.source.Size {
+			return io.ErrUnexpectedEOF
+		}
+		if err := media.CheckDTS(f, fi.Size(), c.source.Format == "dts-wav", duration); err != nil {
+			return err
+		}
+		if n, err := io.Copy(io.Discard, r); err != nil || n != fi.Size() {
+			return io.ErrUnexpectedEOF
+		}
+	} else {
+		measured, err := checkConversion(r, c.kbps, duration, allowMissingTail, c.source)
+		if err != nil {
+			return err
+		}
+		c.duration = measured
 	}
-	c.duration = measured
 	c.info, c.tag = fi, fmt.Sprintf(`"%x"`, h.Sum(nil))
 	return nil
 }

@@ -10,19 +10,20 @@ type fileFormat struct {
 }
 
 var extended = map[string]fileFormat{
-	"alac": {"audio/mp4", true},
-	"ape":  {"audio/x-ape", true},
-	"wv":   {"audio/x-wavpack", true},
-	"aiff": {"audio/aiff", true},
-	"aif":  {"audio/aiff", true},
-	"opus": {"audio/ogg", false},
-	"dsf":  {"audio/x-dsf", true},
-	"dff":  {"audio/x-dff", true},
-	"mpc":  {"audio/x-musepack", false},
-	"tta":  {"audio/x-tta", true},
-	"tak":  {"audio/x-tak", true},
-	"dts":  {"audio/vnd.dts", false},
-	"oga":  {"audio/ogg", false},
+	"alac":    {"audio/mp4", true},
+	"ape":     {"audio/x-ape", true},
+	"wv":      {"audio/x-wavpack", true},
+	"aiff":    {"audio/aiff", true},
+	"aif":     {"audio/aiff", true},
+	"opus":    {"audio/ogg", false},
+	"dsf":     {"audio/x-dsf", true},
+	"dff":     {"audio/x-dff", true},
+	"mpc":     {"audio/x-musepack", false},
+	"tta":     {"audio/x-tta", true},
+	"tak":     {"audio/x-tak", true},
+	"dts":     {"audio/vnd.dts", false},
+	"dts-wav": {"audio/vnd.dts", false},
+	"oga":     {"audio/ogg", false},
 }
 
 // ExtendedFormat normalizes a suffix or a server's format/codec name.

@@ -1,4 +1,5 @@
 """Generate local decoder samples. Requires ffmpeg, Monkey's Audio 'mac' and Musepack 'mpcenc'."""
+import dts
 import struct
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def tak():
 
 
 def generate(folder):
-    folder.mkdir(exist_ok=True, parents=True)
+    dts.generate(folder)
     for ext, contents in [*dsd(), ('tak', tak())]:
         (folder / ('tone.' + ext)).write_bytes(contents)
 

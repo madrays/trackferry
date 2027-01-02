@@ -1632,6 +1632,10 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     // ==================== 5. 实时流转与点歌记录 ====================
 
+    internal static string? DtsOriginalFormat(JsonElement tech) =>
+        tech.TryGetProperty("original_format", out var format) && format.ValueKind == JsonValueKind.String &&
+        format.GetString() is "dts" or "dts-wav" ? format.GetString() : null;
+
     public async Task<SongTech?> GetSongTechAsync(string trackId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(trackId)) return null;
@@ -1650,7 +1654,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             OriginName: Str("origin_name"),
             Brand: Str("brand"),
             Upstream: Str("upstream"),
-            Source: Str("source"));
+            Source: Str("source"),
+            OriginalFormat: DtsOriginalFormat(r) ?? "");
         return tech.Label.Length == 0 && tech.Format.Length == 0 && tech.Origin.Length == 0 && tech.Source.Length == 0 && tech.Upstream.Length == 0
             ? null
             : tech;

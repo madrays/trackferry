@@ -194,7 +194,7 @@ func (s *Server) tvQueueItems(refs []tv.Ref, snapshot bool) []tvTrack {
 		if t, ok := s.Library.Track(ref.ID); ok && ref.ID > 0 {
 			item := tvTrackFrom(t)
 			if snapshot {
-				item.Format = t.Format
+				item.Format = clientFormat(t)
 			}
 			rows = append(rows, item)
 			continue

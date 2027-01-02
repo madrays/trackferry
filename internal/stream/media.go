@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/media"
 )
 
@@ -53,6 +54,24 @@ func (s *Server) registerMedia(ctx context.Context, m *media.Representation, lab
 	return s.register(mediaItem(m, label), "."+m.Format)
 }
 
+// DTSFallbackHeader marks a playable MP3 that must not be saved as an
+// explicitly requested DTS original. Ordinary MP3 tracks have no marker.
+const DTSFallbackHeader = "X-TrackFerry-DTS-Fallback"
+
+// SongHereDTS never falls through to an ordinary remote opener, even when
+// a scan replaces the row between negotiation and delivery.
+func (s *Server) SongHereDTS(w http.ResponseWriter, r *http.Request, rel, label, file, attachment string) {
+	m := s.representation(rel)
+	if m == nil {
+		w.Header().Del("Content-Disposition")
+		http.Error(w, "这首歌已更新，请重新取歌", http.StatusBadGateway)
+		return
+	}
+	it := mediaItem(m, label)
+	it.dtsFile, it.dtsAttachment = file, attachment
+	s.heard(w, r, it, rel)
+}
+
 func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
 	ctx := r.Context()
 	if it.preload {
@@ -60,6 +79,19 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
 	}
 	m, err := it.media.Ready(ctx)
 	var f media.Reader
+	if err == nil && it.dtsFile != "" && m.DTS != nil && it.dtsFile == m.DTS.File {
+		if original, tag, openErr := m.DTS.Open(ctx); openErr == nil {
+			defer original.Close()
+			w.Header().Set("ETag", tag)
+			w.Header().Set("Content-Type", audio.OriginalType(m.DTS.Format))
+			if it.dtsAttachment != "" {
+				w.Header().Set("Content-Disposition", it.dtsAttachment)
+			}
+			http.ServeContent(w, r, it.name, time.Time{}, io.NewSectionReader(original, 0, m.DTS.Size))
+			return
+		}
+		// Only the already verified MP3 may replace an unavailable original.
+	}
 	if err == nil {
 		f, err = m.Open(ctx)
 	}
@@ -79,6 +111,9 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer f.Close()
+	if it.dtsFile != "" {
+		w.Header().Set(DTSFallbackHeader, "1")
+	}
 	w.Header().Set("ETag", m.ETag(it.head, it.off))
 	http.ServeContent(w, r, it.name, time.Time{}, m.View(f, it.head, it.off))
 }
