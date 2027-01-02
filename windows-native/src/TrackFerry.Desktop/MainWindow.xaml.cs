@@ -1206,7 +1206,7 @@ public sealed partial class MainWindow : Window
             if (split) choicesForWrite.RemoveAll(c => c.Lists.Any(l => l.SourceKind == "local"));
             var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
             choices.ItemsSource = choicesForWrite.Select(p => $"{p.Title} · {p.Detail}").Append(split ? $"新建 {plan!.Count} 张本地歌单" : "新建本地歌单").ToList();
-            var name = new TextBox { PlaceholderText = "歌单名称", MaxLength = 40 };
+            var name = new TextBox { PlaceholderText = "歌单名称", MaxLength = plan?.TitleLimit ?? 40 };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var preview = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var creations = new PlaylistCreations();
@@ -1216,7 +1216,10 @@ public sealed partial class MainWindow : Window
             var dialog = new ContentDialog
             {
                 XamlRoot = owner ?? Content.XamlRoot, Title = plan == null ? $"把已选的 {tracks.Count} 首歌加入" : $"保存 {tracks.Count:N0} 首 · 跳过 {plan.Skipped:N0} 首",
-                Content = new StackPanel { Spacing = 10, Children = { choices, name, preview, status } },
+                Content = new ScrollViewer
+                {
+                    Content = new StackPanel { Spacing = 10, Children = { choices, name, preview, status } }
+                },
                 PrimaryButtonText = "加入歌单", CloseButtonText = "取消"
             };
             void Update()

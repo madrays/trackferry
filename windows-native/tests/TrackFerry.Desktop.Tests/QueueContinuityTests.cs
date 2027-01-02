@@ -17,6 +17,7 @@ public sealed class QueueContinuityTests
         var plan = new QueuePlaylists(Enumerable.Range(1, 2002).Select(Song).Append(Song(1))
             .Append(Song(9) with { IsMissing = true }).ToArray());
         Assert.Equal((2, 2), (plan.Skipped, plan.Count));
+        Assert.Equal(40, plan.Name(new string('琴', plan.TitleLimit), plan.Count - 1).Length);
         var created = new List<string>();
         var parts = new List<TrackItem[]>();
         Task Save(bool current) => plan.SaveAsync("旅程", name =>

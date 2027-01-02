@@ -10,6 +10,7 @@ public sealed class QueuePlaylists(IReadOnlyList<TrackItem> rows)
         .DistinctBy(t => t.Id).ToArray();
     public int Skipped => rows.Count - Songs.Count;
     public int Count => (Songs.Count + Limit - 1) / Limit;
+    public int TitleLimit => Count <= 1 ? 40 : 40 - $" · {Count}".Length;
     public int Saved { get; private set; }
     public string Name(string title, int index) => Count == 1 ? title : $"{title} · {index + 1}";
     private PlaylistWrite? _write;
