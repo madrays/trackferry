@@ -205,7 +205,9 @@ internal fun TrackFerryScreen(backdrop: Boolean = true, content: @Composable () 
     val car by CarMode.on.collectAsState()
     MotionHost {
         SmoothScrolling {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)) {
+            MaterialTheme(colorScheme = if (ScreenSettings.day)
+                androidx.tv.material3.lightColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)
+            else darkColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)) {
                 Box(Modifier.fillMaxSize().background(StageVoid), contentAlignment = Alignment.Center) {
                     if (car) CarScreen {
                         if (backdrop) TideBackdrop(Teal)
@@ -1031,9 +1033,9 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
 
 /** 预载情况的字和颜色。 */
 private fun prepLabel(state: String): Pair<String, Color>? = when (state) {
-    "ready" -> "已备好" to Color(0xFF96EBC8)
+    "ready" -> "已备好" to (if (ScreenSettings.day) DayColors.ok else Color(0xFF96EBC8))
     "asking" -> "在准备" to Muted
-    "dead" -> "放不了" to Color(0xFFFFAA96)
+    "dead" -> "放不了" to (if (ScreenSettings.day) DayColors.bad else Color(0xFFFFAA96))
     else -> null
 }
 
@@ -1127,7 +1129,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
             jump = LyricJump(jump.seq + 1, px, to, System.currentTimeMillis())
             list.scrollToItem(to)
         }
-        val sung = remember(tone) { lerp(Color(0xFFFFD9B8), tone, .18f) }
+        val sung = if (ScreenSettings.day) Accent else remember(tone) { lerp(Color(0xFFFFD9B8), tone, .18f) }
         val inset = if (centered) (top / maxHeight.coerceAtLeast(1.dp)).coerceIn(.05f, .30f) else .30f
         // 换句时各行独立平移，字形也可能伸出行框。等整列画完再渐隐，避免按行裁掉笔画。
         val fade = remember(inset) { Brush.verticalGradient(0f to Color.Transparent, inset to Color.Black, 1f - inset to Color.Black, 1f to Color.Transparent) }
@@ -1281,7 +1283,7 @@ private fun TvLyricsSourcePanel(
         }
 
         if (error != null) {
-            Text(error.orEmpty(), color = Color(0xFFFF9B8A), fontSize = 14.sp)
+            Text(error.orEmpty(), color = (if (ScreenSettings.day) DayColors.bad else Color(0xFFFF9B8A)), fontSize = 14.sp)
         }
         if (loading) {
             Text("正在检索内置与各在线平台歌词候选…", color = Muted, fontSize = 16.sp, modifier = Modifier.padding(top = 24.dp))

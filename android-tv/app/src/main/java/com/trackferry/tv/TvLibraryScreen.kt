@@ -888,8 +888,8 @@ private fun HeroLyricsStrip(
     val timed = lines.firstOrNull()?.atMs?.let { it >= 0L } == true
     val activeLine = if (timed && activeIdx in lines.indices) lines[activeIdx] else null
     // 扫字高光色柔和跟随封面主色：既有鲜明的专辑氛围色，又保持高对比清晰易读
-    val sungTint = remember(tone) { lerp(Color.White, enrichStageTone(tone), 0.42f) }
-    val unsungTint = Color(0xFFEAF1F3).copy(alpha = 0.48f)
+    val sungTint = if (ScreenSettings.day) Accent else remember(tone) { lerp(Color.White, enrichStageTone(tone), 0.42f) }
+    val unsungTint = if (ScreenSettings.day) Muted else Color(0xFFEAF1F3).copy(alpha = 0.48f)
 
     val prevText: String
     val currText: String
@@ -1028,8 +1028,8 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            StageIcon(if (active) TvGlyph.Lyrics else TvGlyph.Play, Modifier.size(12.dp), Ink.copy(alpha = 0.90f))
-                            Text(if (active) "进入播放页" else "随便听听", color = Ink.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            StageIcon(if (active) TvGlyph.Lyrics else TvGlyph.Play, Modifier.size(12.dp), OnArt.copy(alpha = 0.90f))
+                            Text(if (active) "进入播放页" else "随便听听", color = OnArt.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -1288,7 +1288,7 @@ private fun EntryTile(nas: NasConnection, kind: Discover, line: String, covers: 
                     }
                     .drawWithContent {
                         drawContent()
-                        drawRect(Brush.horizontalGradient(0f to Color.Transparent, .6f to Color.Transparent, 1f to Color.Black.copy(alpha = .5f)))
+                        drawRect(Brush.horizontalGradient(0f to Color.Transparent, .6f to Color.Transparent, 1f to if (ScreenSettings.day) DayColors.bg.copy(alpha = .76f) else Color.Black.copy(alpha = .5f)))
                         drawRect(EntryFade, blendMode = BlendMode.DstIn)
                     },
             ) {
@@ -1475,8 +1475,8 @@ private fun ListCard(nas: NasConnection, item: Collection, index: Int, wide: Boo
             val base = remember(bitmap, item.title) { lerp(Color(0xFF1D2937), coverTone(bitmap, item.title), .21f) }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, .45f to Color.Transparent, 1f to base.copy(alpha = .96f))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 9.dp, vertical = 7.dp)) {
-                FitText(title, color = Ink, fontSize = if (short) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
-                if (note.isNotEmpty()) Text(note, color = Ink.copy(alpha = if (focused) .90f else .70f), fontSize = 11.sp)
+                FitText(title, color = OnArt, fontSize = if (short) 12.sp else 14.sp, fontWeight = FontWeight.SemiBold)
+                if (note.isNotEmpty()) Text(note, color = OnArt.copy(alpha = if (focused) .90f else .70f), fontSize = 11.sp)
             }
         }
     }
@@ -1611,7 +1611,7 @@ private fun NowCapsule(player: Player, nas: NasConnection, gutter: Dp, dock: Doc
                 val y = size.height - 1.5.dp.toPx()
                 val inset = 26.dp.toPx()
                 val w = size.width - inset * 2
-                drawLine(Color.White.copy(alpha = .10f), Offset(inset, y), Offset(inset + w, y), 2.dp.toPx())
+                drawLine(DetailLine.copy(alpha = .10f), Offset(inset, y), Offset(inset + w, y), 2.dp.toPx())
                 drawLine(Brush.horizontalGradient(listOf(FishLow, FishHigh), inset, inset + w), Offset(inset, y), Offset(inset + w * f, y), 2.dp.toPx())
             }
             .padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

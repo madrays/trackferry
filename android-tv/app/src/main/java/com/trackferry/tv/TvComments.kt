@@ -200,7 +200,7 @@ private fun Bubble(c: TvComment, modifier: Modifier) {
         Text(c.text, color = Ink.copy(alpha = .93f), fontSize = 17.sp, lineHeight = 26.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             FitText(c.user, Modifier.weight(1f, fill = false), color = Ink.copy(alpha = .55f), fontSize = 12.sp)
-            Text("♥\uFE0E ${likes(c.likes)}", color = Color(0xFFF28B95), fontSize = 12.sp)
+            Text("♥\uFE0E ${likes(c.likes)}", color = if (ScreenSettings.day) DayColors.heart else Color(0xFFF28B95), fontSize = 12.sp)
         }
     }
 }
@@ -245,7 +245,7 @@ internal fun CommentsPanel(nas: NasConnection, title: String, artist: String, on
                             FitText(c.user, Modifier.widthIn(max = 420.dp), color = Ink.copy(alpha = .72f), fontSize = 14.sp)
                             year(c.at).takeIf { it.isNotEmpty() }?.let { Text(it, color = Muted, fontSize = 13.sp) }
                             Box(Modifier.weight(1f))
-                            Text("♥\uFE0E ${likes(c.likes)}", color = Color(0xFFF28B95), fontSize = 13.sp)
+                            Text("♥\uFE0E ${likes(c.likes)}", color = if (ScreenSettings.day) DayColors.heart else Color(0xFFF28B95), fontSize = 13.sp)
                         }
                         Text(c.text, Modifier.padding(top = 6.dp), color = Ink, fontSize = 20.sp, lineHeight = 33.sp)
                     }

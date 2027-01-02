@@ -100,7 +100,7 @@ internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buil
     add(SettingItem.About)
 }
 
-private val OnlineGreen = Color(0xFF6FE0B8)
+private val OnlineGreen get() = if (ScreenSettings.day) DayColors.ok else Color(0xFF6FE0B8)
 
 /**
  * 电视设置页：左栏分组，右边直接铺在背景上，中间只隔一条两头渐隐的细线。
@@ -280,7 +280,7 @@ internal fun TvMineScreen(
         }
 
         Box(Modifier.padding(horizontal = if (car?.slim == true) 14.dp else if (short) 22.dp else 36.dp).fillMaxHeight().padding(bottom = 18.dp).width(1.dp)
-            .background(Brush.verticalGradient(0f to Color.Transparent, .2f to Color.White.copy(alpha = .16f), .75f to Color.White.copy(alpha = .10f), 1f to Color.Transparent)))
+            .background(Brush.verticalGradient(0f to Color.Transparent, .2f to DetailLine.copy(alpha = .16f), .75f to DetailLine.copy(alpha = .10f), 1f to Color.Transparent)))
 
         Box(
             Modifier
@@ -435,7 +435,7 @@ private fun InfoRow(label: String, value: String, short: Boolean, valueColor: Co
 
 @Composable
 private fun Hairline() = Box(Modifier.fillMaxWidth().height(1.dp)
-    .background(Brush.horizontalGradient(0f to Color.White.copy(alpha = .13f), .6f to Color.White.copy(alpha = .08f), 1f to Color.Transparent)))
+    .background(Brush.horizontalGradient(0f to DetailLine.copy(alpha = .13f), .6f to DetailLine.copy(alpha = .08f), 1f to Color.Transparent)))
 
 @Composable
 private fun OptionRow(
@@ -524,7 +524,7 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
             }
             val zeroY = gainToY(0f)
             drawLine(
-                color = Color.White.copy(alpha = .16f),
+                color = DetailLine.copy(alpha = .16f),
                 start = Offset(padX, zeroY),
                 end = Offset(w - padX, zeroY),
                 strokeWidth = 1.dp.toPx(),
@@ -615,6 +615,11 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
             modifier = if (!awake) Modifier.focusRequester(focus) else Modifier,
             onClick = { onChoose(false) },
         )
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        FitText("外观", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        TvButton("深色", selected = !ScreenSettings.day) { ScreenSettings.chooseLight(context, false) }
+        TvButton("浅色", selected = ScreenSettings.day) { ScreenSettings.chooseLight(context, true) }
     }
     PaneTitle("画面动效", short, LocalFrames.current?.motion?.status ?: "系统关闭动画时，动效会简化")
     Column {
@@ -831,7 +836,7 @@ private fun ThinProgressLine(fraction: Float?, pulsing: Boolean) {
     Canvas(Modifier.fillMaxWidth().height(4.dp)) {
         val h = size.height
         val r = CornerRadius(h / 2f)
-        drawRoundRect(Color.White.copy(alpha = .14f), Offset.Zero, Size(size.width, h), r)
+        drawRoundRect(DetailLine.copy(alpha = .14f), Offset.Zero, Size(size.width, h), r)
         when {
             fraction != null -> {
                 val f = fraction.coerceIn(0f, 1f)

@@ -101,6 +101,7 @@ private class LightNode(
     )
     private var line: Brush? = null
     private var lineWidth = 0f
+    private var lineInk = Color.Unspecified
 
     fun set(focused: Boolean, selected: Boolean, axis: LightAxis, enabled: Boolean, divider: Boolean, inset: Dp) {
         val f = this.focused != focused
@@ -128,9 +129,10 @@ private class LightNode(
         val lit = if (enabled) 1f else .45f
         val under = axis == LightAxis.Under
         if (divider && f < 1f) {
-            if (line == null || lineWidth != size.width) {
+            if (line == null || lineWidth != size.width || lineInk != DetailLine) {
+                lineInk = DetailLine
                 lineWidth = size.width
-                line = Brush.horizontalGradient(0f to Color.White.copy(alpha = .10f), .7f to Color.White.copy(alpha = .06f), 1f to Color.Transparent, endX = size.width)
+                line = Brush.horizontalGradient(0f to lineInk.copy(alpha = .10f), .7f to lineInk.copy(alpha = .06f), 1f to Color.Transparent, endX = size.width)
             }
             drawRect(line!!, Offset(12.dp.toPx(), size.height - 1f), Size((size.width - 12.dp.toPx()).coerceAtLeast(0f), 1f), alpha = 1f - f)
         }
@@ -190,7 +192,7 @@ internal fun TvButton(
         primary -> Accent
         tone != null -> tone
         focused || selected -> Ink
-        else -> Ink.copy(alpha = look.rest)
+        else -> Ink.copy(alpha = if (ScreenSettings.day) maxOf(.82f, look.rest) else look.rest)
     }
     val text = if (primary) (look.text.value + 2f).sp else look.text
     val car = LocalCarFrame.current

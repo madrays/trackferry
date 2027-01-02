@@ -430,4 +430,4 @@ private fun ChartRow(nas: NasConnection, e: ChartEntry, short: Boolean, current:
     }
 }
 
-internal val Gold = Color(0xFFE8C468)
+internal val Gold get() = if (ScreenSettings.day) Accent else Color(0xFFE8C468)

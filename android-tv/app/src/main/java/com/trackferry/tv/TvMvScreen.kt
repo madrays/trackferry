@@ -116,6 +116,10 @@ private enum class MvAside { Swap, Talk }
 /** 全屏看 MV。单独一层窗口：底下那页的焦点原样留着，关掉就回到原处。 */
 @Composable
 internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        ScreenSettings.video = true
+        onDispose { ScreenSettings.video = false }
+    }
     RetryMotion(show.selected?.id ?: show.song?.id)
     if (LocalCarFrame.current != null) CarMvWatch(show)
     var aside by remember { mutableStateOf<MvAside?>(null) }

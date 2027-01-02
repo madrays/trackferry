@@ -28,6 +28,35 @@ import org.robolectric.shadows.ShadowVMRuntime
 @Config(sdk = [34], qualifiers = "w960dp-h540dp-land-television-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AmbientContrastTest {
+    @Test fun dayThemeRemembersEachModeAndKeepsFocusLegible() {
+        val host = StageHost(scale = 0f)
+        val app = host.activity
+        lateinit var view: View
+        try {
+            CarMode.choose(app, false)
+            val dark = StageVoid
+            ScreenSettings.chooseLight(app, true)
+            CarMode.choose(app, true)
+            assertEquals(dark, StageVoid)
+            CarMode.choose(app, false)
+            assertTrue(ScreenSettings.day)
+            val cover = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+            host.show {
+                view = LocalView.current
+                AmbientStage(cover, Color.Black, false, settings = true)
+            }
+            host.advance()
+            val shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(shot))
+            val colors = listOf(Ink, Muted, Accent, FocusRing, CurrentTrackInk, Teal)
+            for (x in 0 until view.width step 50) for (y in 0 until view.height step 50) {
+                val base = Color(shot.getPixel(x, y))
+                for (ink in colors) assertTrue("$base $ink", (base.luminance() + .05f) / (ink.luminance() + .05f) >= 4.5f)
+            }
+            assertTrue(frost(Color.Black).luminance() > .65f)
+        } finally { ScreenSettings.chooseLight(app, false); host.close() }
+    }
+
     @Test fun settingsOn32BitBox() = checkSettings(is64Bit = false)
     @Test fun settingsOnLowRamTvEvenWithFullMotion() = checkSettings(lowRam = true)
     @Test fun settingsWithSimpleMotion() = checkSettings(simple = true)

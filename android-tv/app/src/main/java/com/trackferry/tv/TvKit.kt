@@ -62,8 +62,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** The two ends of the 小鱼 bar, as in the browser (.swim). */
-internal val FishLow = Color(0xFF8FC9DC)
-internal val FishHigh = Color(0xFFFFC2A4)
+internal val FishLow get() = if (ScreenSettings.day) Teal else Color(0xFF8FC9DC)
+internal val FishHigh get() = if (ScreenSettings.day) Accent else Color(0xFFFFC2A4)
 
 /** What the player does, kept current; without the queue when it is not needed. */
 @Composable
@@ -111,7 +111,7 @@ internal fun FishTrack(position: LongState, duration: Long, modifier: Modifier, 
             val f = if (duration > 0) (position.longValue.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val y = size.height / 2
             val h = 3.dp.toPx()
-            drawRoundRect(Color.White.copy(alpha = .20f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
+            drawRoundRect(DetailLine.copy(alpha = .20f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
             drawRoundRect(progress, Offset(0f, y - h / 2), Size(size.width * f, h), CornerRadius(h))
             val side = fish.toPx()
             translate(size.width * f - side * anchor, y - side / 2) { with(painter) { draw(Size(side, side)) } }
@@ -180,7 +180,7 @@ internal fun FishSeekBar(
                 val f = if (duration > 0) (at.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 val y = size.height * .62f
                 val h = (3 + 3 * grow).dp.toPx()
-                drawRoundRect(Color.White.copy(alpha = .20f + .08f * grow), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
+                drawRoundRect(DetailLine.copy(alpha = .20f + .08f * grow), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
                 if (buffering && !calm) {
                     val p = (shimmerClock.floatValue % 1.75f) / 1.75f
                     val sx = -bandW + (size.width + bandW * 2f) * p
@@ -330,7 +330,7 @@ internal fun SpectrumWave(modifier: Modifier, playing: Boolean, tone: Color = Fi
         val fillBrush = Brush.verticalGradient(listOf(tone.copy(alpha = .55f), low.copy(alpha = .18f), Color.Transparent), 0f, base)
         val edgeBrush = Brush.horizontalGradient(listOf(Color.Transparent, low, tone, Color(0xFFFFE6DA), tone, low, Color.Transparent))
         val reflectBrush = Brush.verticalGradient(listOf(tone.copy(alpha = .16f), Color.Transparent), base, size.height)
-        val baseline = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .22f), Color.Transparent))
+        val baseline = Brush.horizontalGradient(listOf(Color.Transparent, DetailLine.copy(alpha = .22f), Color.Transparent))
         val wide = Stroke(6.dp.toPx(), cap = StrokeCap.Round)
         val fine = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
         val xs = FloatArray(points * 2)
