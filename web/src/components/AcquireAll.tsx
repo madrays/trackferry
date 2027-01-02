@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { api, type AcquireOverview, type AcquireTask, type ListEntry } from '../api';
 import { experienceVersion } from '../experience';
 import { BatchSheet, acquireChanged, openAcquireSettings, useAcquire } from './Acquire';
@@ -19,6 +19,23 @@ export function AcquireAll(props: ListProps) {
   return overview && <AcquireAction {...props} overview={overview} />;
 }
 
+function OwnedMore() {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <span className="acq-owned">
+    <button type="button" className="btn btn-quiet btn-small" aria-haspopup="menu" aria-expanded={open} aria-controls={id}
+      onClick={() => setOpen(!open)} onBlur={() => setOpen(false)} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+      更多
+    </button>
+    <span id={id} role="menu" aria-label="更多" hidden={!open}>
+      <button type="button" role="menuitem" disabled>
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 8 3.4 3.5L13 4.5" /></svg>
+        已全部在曲库
+      </button>
+    </span>
+  </span>;
+}
+
 type Props = { overview: AcquireOverview } & (ListProps | { name: string; entries: Candidate[]; missing?: boolean });
 
 export function AcquireAction(props: Props) {
@@ -32,6 +49,7 @@ export function AcquireAction(props: Props) {
   const [watch, setWatch] = useState('');
   const [target, setTarget] = useState<string | AcquireTask[]>();
   const [toast, say] = useToast();
+  const owned = !!id && entries.length > 0 && entries.every((e) => e.state === 'library');
   const source = filtered && !all ? filtered : entries;
   const plan = planAcquire(source, overview.tasks);
   const count = plan.songs.length;
@@ -85,10 +103,10 @@ export function AcquireAction(props: Props) {
     : upgrade ? `${count} 首存进家庭曲库，可能升级无损` : `${count} 首将存进家庭曲库，全家都能听`;
   const show = () => { setAll(false); setOpen(true); };
   return <>
-    {id ? <button type="button" className="btn btn-quiet btn-small" aria-haspopup="dialog" onClick={show} disabled={!!busy}>{busy || '更多'}</button>
+    {owned ? <OwnedMore /> : id ? <button type="button" className="btn btn-quiet btn-small" aria-haspopup="dialog" onClick={show} disabled={!!busy}>{busy || '更多'}</button>
       : (count > 0 || busy) ? <button type="button" className="btn btn-primary btn-small" aria-haspopup="dialog" disabled={!!busy} onClick={show}>{busy || (ready ? label : '设置转存')}</button>
       : entries.length > 0 && <small className="muted">{skippedText(plan)}</small>}
-    {open && <Sheet title={name} className="acq-sheet" onClose={() => setOpen(false)}
+    {open && !owned && <Sheet title={name} className="acq-sheet" onClose={() => setOpen(false)}
       footer={count > 0 && <div className="acq-sheet-foot">
         <button type="button" className="btn btn-primary" onClick={ready ? start : () => { setOpen(false); openAcquireSettings(); }}>{ready ? label : '设置转存'}</button>
       </div>}>

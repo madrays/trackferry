@@ -3,7 +3,7 @@ import type { AcquireTask } from '../api';
 type TaskResult = Pick<AcquireTask, 'status' | 'result' | 'track_id' | 'saved_path' | 'message' | 'want_favorites' | 'want_playlists'>;
 
 // 重试沿用原任务，旧的曲目编号可能还在。优先看这次明确的结果，再用编号和保存路径补足旧消息。
-function acquireOutcome(t: TaskResult) {
+export function acquireOutcome(t: TaskResult) {
   const message = t.message?.trim() ?? '';
   if (t.status !== 'done' && t.status !== 'failed') return t.status;
   if (t.result === 'imported') return 'done';
@@ -67,5 +67,6 @@ export function acquireResult(t: TaskResult, retryHere = false) {
     }
   }
   if (outcome === 'unsynced') message = message.replace(/^已入库，歌单未同步/, '歌已入库，歌单未同步');
-  return { ...meta, outcome, message, summary };
+  const reason = outcome === 'downloadFailed' ? message.replace(/^(下载失败|未完成)[。，：:！!\s]*/, '') : '';
+  return { ...meta, outcome, message, summary, reason };
 }

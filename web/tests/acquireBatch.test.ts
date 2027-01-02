@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AcquireTask } from '../src/api';
-import { planAcquire, legacyProgress, submitLegacy } from '../src/components/acquireBatch.ts';
+import { groupTasks, planAcquire, legacyProgress, submitLegacy } from '../src/components/acquireBatch.ts';
 import { acquireResult } from '../src/components/acquireResult.ts';
 
 const task = (id: string, fields: Partial<AcquireTask> = {}): AcquireTask =>
@@ -53,4 +53,26 @@ test('结果字段优先于旧消息和编号，旧服丢失的活动任务不�
   const b = legacyProgress(replies, [task('d', { status: 'done', result: 'imported' })]);
   assert.deepEqual(b.tasks.map((t) => acquireResult(t).outcome), ['saved', 'unsynced', 'downloadFailed', 'done']);
   assert.deepEqual([b.imported, b.pending_scan, b.failed, b.unsynced, b.missing, b.finished], [1, 1, 1, 1, 1, false]);
+});
+
+test('队列按歌曲入库阶段分组，回写失败与尚未扫到的歌仍可重试', () => {
+  const tasks = [
+    task('a', { status: 'failed', result: 'unsynced' }),
+    task('b', { status: 'done', result: 'imported' }),
+    task('c', { status: 'done', result: 'pending_scan' }),
+    task('d', { status: 'failed', result: 'pending_scan', track_id: 6 }),
+    task('e', { status: 'failed', result: 'failed', message: '下载失败。没有匹配项' }),
+    task('f', { status: 'scanning' }),
+    task('g', { status: 'existed' }),
+    task('h', { status: 'failed', track_id: 1 }),
+    task('i', { status: 'failed', saved_path: 'demo.flac' }),
+  ];
+  const groups = groupTasks(tasks);
+  const ids = (items: AcquireTask[]) => items.map((t) => t.id);
+  assert.deepEqual(ids(groups.imported), ['a', 'b', 'g', 'h']);
+  assert.deepEqual(ids(groups.pending_scan), ['c', 'd', 'i']);
+  assert.deepEqual(ids(groups.failed), ['e']);
+  assert.deepEqual(ids(groups.active), ['f']);
+  assert.deepEqual(tasks.map((t) => acquireResult(t).reason).filter(Boolean), ['没有匹配项']);
+  assert.equal(acquireResult({ status: 'failed', message: '下载失败。' }).reason, '');
 });

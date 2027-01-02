@@ -1,5 +1,5 @@
 import type { AcquireBatch, AcquireSongReq, AcquireTask, ListEntry } from '../api';
-import { acquireResult } from './acquireResult.ts';
+import { acquireOutcome } from './acquireResult.ts';
 
 export type Candidate = AcquireSongReq & Partial<Pick<ListEntry, 'state' | 'ref' | 'why' | 'by_name'>>;
 const active = new Set(['queued', 'downloading', 'tagging', 'scanning']);
@@ -15,7 +15,7 @@ function identities(song: Candidate) {
 export function planAcquire(entries: Candidate[], tasks: AcquireTask[]) {
   const reserved = new Map<string, AcquireTask>();
   for (const t of tasks) {
-    const saved = t.status === 'done' && acquireResult(t).outcome !== 'done';
+    const saved = t.status === 'done' && acquireOutcome(t) !== 'done';
     const retry = t.status === 'failed' && (t.saved_path || t.want_favorites?.length || t.want_playlists?.length || t.result === 'unsynced');
     if (isTaskActive(t) || saved || retry) {
       for (const key of identities(t)) reserved.set(key, t);
@@ -49,9 +49,38 @@ export function skippedText(b: Pick<AcquireBatch, 'existing' | 'duplicates' | 's
   ].filter(Boolean).join(' · ');
 }
 
+const resultGroups = [
+  { id: 'imported', label: '已入库' },
+  { id: 'pending_scan', label: '待扫描' },
+  { id: 'failed', label: '未完成' },
+] as const;
+
+export const taskGroups = [{ id: 'active', label: '处理中' }, ...resultGroups] as const;
+
+// 入库与回写是两件事。任务仍可重试时，也按歌曲是否已入库归类。
+function taskResult(t: AcquireTask) {
+  switch (acquireOutcome(t)) {
+    case 'done': case 'existed': return 'imported';
+    case 'unsynced': return 'unsynced';
+    case 'saved': case 'unindexed': return 'pending_scan';
+    case 'downloadFailed': case 'failed': return 'failed';
+    default: return 'active';
+  }
+}
+
+export function groupTasks(tasks: AcquireTask[]) {
+  const groups: Record<typeof taskGroups[number]['id'], AcquireTask[]> = { active: [], imported: [], pending_scan: [], failed: [] };
+  for (const t of tasks) {
+    const result = taskResult(t);
+    groups[result === 'unsynced' ? 'imported' : result].push(t);
+  }
+  return groups;
+}
+
 export function progressText(b: Pick<AcquireBatch, 'imported' | 'pending_scan' | 'failed' | 'unsynced' | 'submitted' | 'finished'>) {
   if (!b.finished) return `已处理 ${b.imported + b.pending_scan + b.failed + b.unsynced} / ${b.submitted}`;
-  return `已入库 ${b.imported + b.unsynced} · 待扫描 ${b.pending_scan} · 未完成 ${b.failed}`;
+  const counts = { ...b, imported: b.imported + b.unsynced };
+  return resultGroups.map(({ id, label }) => `${label} ${counts[id]}`).join(' · ');
 }
 
 export function legacyProgress(receipts: AcquireTask[], recent: AcquireTask[]) {
@@ -62,11 +91,8 @@ export function legacyProgress(receipts: AcquireTask[], recent: AcquireTask[]) {
     const t = latest.get(receipt.id) ?? receipt;
     if (isTaskActive(t) && !latest.has(t.id)) { counts.missing++; continue; }
     tasks.push(t);
-    const { outcome } = acquireResult(t);
-    if (outcome === 'unsynced') counts.unsynced++;
-    else if (outcome === 'done' || outcome === 'existed') counts.imported++;
-    else if (outcome === 'saved' || outcome === 'unindexed') counts.pending_scan++;
-    else if (t.status === 'failed') counts.failed++;
+    const result = taskResult(t);
+    if (result !== 'active') counts[result]++;
   }
   return { ...counts, submitted: receipts.length, tasks, finished: !counts.missing && !tasks.some(isTaskActive) };
 }

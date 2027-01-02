@@ -7,7 +7,7 @@ import { useToast } from './Toast';
 import { More, useGrow } from './More';
 import { useSession } from '../session';
 import { href } from '../nav';
-import { isTaskActive, legacyProgress, progressText, skippedText } from './acquireBatch';
+import { groupTasks, isTaskActive, legacyProgress, progressText, skippedText, taskGroups } from './acquireBatch';
 import { Sheet } from './Sheet';
 import { size } from './Storage';
 import { timeAgo } from '../copy';
@@ -139,14 +139,8 @@ export function AcquireButton({ song }: { song: AcquireSongReq }) {
   );
 }
 
-type Filter = 'all' | 'active' | 'failed' | 'done';
-const needsAttention = (t: AcquireTask) => t.status === 'failed' || t.status === 'done' && acquireResult(t).outcome !== 'done';
-const filters: { id: Filter; label: string; has: (t: AcquireTask) => boolean }[] = [
-  { id: 'all', label: '全部', has: () => true },
-  { id: 'active', label: '处理中', has: isTaskActive },
-  { id: 'failed', label: '待处理', has: needsAttention },
-  { id: 'done', label: '已完成', has: (t) => t.status === 'done' && !needsAttention(t) || t.status === 'existed' },
-];
+const filters = [{ id: 'all', label: '全部' }, ...taskGroups] as const;
+type Filter = typeof filters[number]['id'];
 
 /** 正在处理的排在前面，其余按最近变动。 */
 const byRecent = (tasks: AcquireTask[]) => [...tasks].sort((a, b) => Number(isTaskActive(b)) - Number(isTaskActive(a)) || b.updated_ms - a.updated_ms);
@@ -160,8 +154,7 @@ export function AcquireQueue({ tasks, batches, onClear, onRetry }: { tasks: Acqu
   const [shown, setShown] = useState<string | null>(null);
   const [batch, setBatch] = useState<string>();
   if (!tasks.length && !batches?.length && !batch) return null;
-  const count = (f: Filter) => tasks.filter(filters.find((x) => x.id === f)!.has).length;
-  const active = count('active'), failed = count('failed'), done = count('done');
+  const groups = groupTasks(tasks);
   const recent = byRecent(tasks).slice(0, 3);
   const detail = shown ? tasks.find((t) => t.id === shown) : undefined;
 
@@ -170,9 +163,9 @@ export function AcquireQueue({ tasks, batches, onClear, onRetry }: { tasks: Acqu
       <header className="acq-queue-head">
         <b>转存队列</b>
         <span className="acq-counts num">
-          {active > 0 && <em className="is-active"><span className="spinner spinner-tiny" />{active} 处理中</em>}
-          {failed > 0 && <em className="is-failed">{failed} 待处理</em>}
-          {done > 0 && <em className="is-done">{done} 已完成</em>}
+          {taskGroups.map(({ id, label }) => groups[id].length > 0 && (
+            <em key={id} className={`is-${id}`}>{id === 'active' && <span className="spinner spinner-tiny" />}{label} {groups[id].length}</em>
+          ))}
         </span>
       </header>
       {!!batches?.length && <div className="acq-batches">
@@ -195,17 +188,13 @@ export function AcquireQueue({ tasks, batches, onClear, onRetry }: { tasks: Acqu
 
 function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
   const st = acquireResult(t);
-  const note = st.outcome === 'unsynced' ? st.message.split('。')[0] : st.summary || (t.status === 'failed' || st.outcome === 'saved' ? st.message : '');
-  const srcLabel = t.source ? sourceDisplayName(t.source, t.origin, t.key) : '';
   return (
     <li className={`acq-item is-${t.status}`}>
       <button type="button" className="acq-task" onClick={onOpen} aria-label={`${t.title}，${st.label}，看详情`}>
         <span className="acq-lead">{t.source ? <SourceIcon name={t.source} origin={t.origin} keyHint={t.key} /> : downloadIcon}</span>
         <span className="acq-main">
           <b>{t.title}{t.artist && <small> · {t.artist}</small>}</b>
-          <small style={st.summary ? { whiteSpace: 'normal' } : undefined}>
-            {note || [srcLabel, t.format?.toUpperCase(), t.bytes ? size(t.bytes) : ''].filter(Boolean).join(' · ') || timeAgo(new Date(t.updated_ms).toISOString())}
-          </small>
+          {st.reason && <small>{st.reason}</small>}
         </span>
         <span className={`tag ${st.tone ? `tag-${st.tone}` : ''}`}>{isTaskActive(t) && <span className="spinner spinner-tiny" />}{st.label}</span>
       </button>
@@ -217,8 +206,9 @@ function TaskRow({ t, onOpen }: { t: AcquireTask; onOpen: () => void }) {
 function QueueSheet({ tasks, onClose, onOpen, onClear, onRetry, title, children }: { title?: string; children?: ReactNode; tasks: AcquireTask[]; onClose: () => void; onOpen: (id: string) => void; onClear?: () => void; onRetry?: (id: string) => void }) {
   const [f, setF] = useState<Filter>('all');
   const { shown: limit, grow, reset } = useGrow();
-  const has = filters.find((x) => x.id === f)!.has;
-  const shown = byRecent(tasks.filter(has));
+  const groups = { all: tasks, ...groupTasks(tasks) };
+  const selected = groups[f].length ? f : 'all';
+  const shown = byRecent(groups[selected]);
   const failed = tasks.filter((t) => t.status === 'failed');
   const finished = tasks.filter((t) => !isTaskActive(t)).length;
   return (
@@ -232,8 +222,9 @@ function QueueSheet({ tasks, onClose, onOpen, onClear, onRetry, title, children 
       {children}
       {!!tasks.length && <div className="acq-filters" role="tablist" aria-label="按状态看">
         {filters.map((x) => {
-          const n = tasks.filter(x.has).length;
-          return <button key={x.id} type="button" role="tab" aria-selected={f === x.id} disabled={!n && x.id !== 'all'} onClick={() => { reset(); setF(x.id); }}>{x.label}<small className="num">{n}</small></button>;
+          const n = groups[x.id].length;
+          if (!n && x.id === 'active') return null;
+          return <button key={x.id} type="button" role="tab" aria-selected={selected === x.id} disabled={!n && x.id !== 'all'} onClick={() => { reset(); setF(x.id); }}>{x.label}<small className="num">{n}</small></button>;
         })}
       </div>}
       {shown.length ? <ul className="acq-list">{shown.slice(0, limit).map((t) => <TaskRow key={t.id} t={t} onOpen={() => onOpen(t.id)} />)}</ul> : !!tasks.length && <p className="acq-none">这里没有歌</p>}
@@ -318,20 +309,17 @@ export function BatchSheet({ target, onClose }: { target: string | AcquireTask[]
   const retained = batch?.retained_tasks ?? [];
   const detail = b?.tasks?.find((t) => t.id === selected) ?? retained.find((t) => t.id === selected);
   return <>
-    <QueueSheet title={batch?.name || '转存进度'} tasks={b?.tasks ?? []} onClose={onClose} onOpen={select} onRetry={retry}>
+    <QueueSheet title={batch?.name || '转存进度'} tasks={b?.tasks ?? []} onClose={onClose} onOpen={select}>
       {error && <p role="alert" className="field-error">{error}</p>}
       {!b && !error && <p className="center"><span className="spinner" /></p>}
       {b && <div className="acq-summary" role="status">
-        <b className="num">{b.submitted ? progressText(b) : '本次没有新增任务'}</b>
-        {batch && skippedText(batch) && <small>{skippedText(batch)}</small>}
-        {!!legacy?.missing && <small>{legacy.missing} 首进度已失效，请重新核对曲库</small>}
-        {b.pending_scan > 0 && <small>已存到服务器，扫描后才会入库</small>}
-        {b.unsynced > 0 && <small>其中 {b.unsynced} 首的歌单或收藏未同步</small>}
+        <b className="num">{legacy?.missing ? `${legacy.missing} 首进度已失效，请重新核对曲库`
+          : b.submitted ? progressText(b) : batch && skippedText(batch) || '本次没有新增任务'}</b>
       </div>}
-      {!!retained.length && <>
-        <p className="sheet-note">已保留原任务，未重复提交</p>
+      {!!retained.length && <details>
+        <summary>原任务 · {retained.length} 首</summary>
         <ul className="acq-list">{retained.map((t) => <TaskRow key={t.id} t={t} onOpen={() => select(t.id)} />)}</ul>
-      </>}
+      </details>}
     </QueueSheet>
     {detail && <TaskSheet t={detail} onClose={() => select('')} onRetry={retry} />}
   </>;

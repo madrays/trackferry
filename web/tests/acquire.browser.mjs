@@ -103,10 +103,16 @@ async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin =
 
 test('全在库时不提交，成员没有管理入口', async (t) => {
   const { page, sent, shot, confirm } = await open(t, 'library/playlist/local:1', { present: 4 });
-  await page.locator('.acq-play button[aria-haspopup=dialog]').last().click();
-  await page.locator('.acq-confirm').waitFor();
+  const more = page.locator('.acq-play button[aria-haspopup=menu]');
+  await more.click();
+  const item = page.getByRole('menu').getByRole('menuitem');
+  await item.waitFor();
+  assert.equal(await item.isDisabled(), true);
+  assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await confirm.count(), 0);
   await shot('owned');
+  await more.press('Escape');
+  await item.waitFor({ state: 'hidden' });
   assert.deepEqual(sent, []);
   const member = await open(t, 'library/playlist/local:1', { admin: false });
   await member.page.locator('.entries').waitFor();
@@ -127,6 +133,21 @@ test('缺歌按来源提交，进度和重试只指向这一批', async (t) => {
   assert.deepEqual((await page.locator('dialog .acq-summary b').innerText()).match(/\d+/g), ['2', '1', '1']);
   assert.ok(reads.includes('/api/acquire/batches/group'));
   await shot('results');
+  const summary = page.locator('dialog .acq-summary');
+  assert.equal(await summary.innerText(), await summary.locator('b').innerText());
+  assert.deepEqual(await rows.locator('.acq-main > small').allTextContents(), ['没有找到匹配的歌曲']);
+  const tabs = page.getByRole('dialog').getByRole('tab');
+  const values = (await summary.innerText()).split(' · ');
+  const expected = [[names[2], names[3]], [names[0]], [names[1]]];
+  assert.equal(await tabs.count(), 1 + expected.length);
+  for (const [i, titles] of expected.entries()) {
+    const tab = tabs.nth(i + 1);
+    assert.equal((await tab.innerText()).replace(/\s/g, ''), values[i].replace(/\s/g, ''));
+    await tab.click();
+    assert.deepEqual(await rows.locator('b').evaluateAll((els) => els.map((el) => el.firstChild.textContent)), titles);
+    if (i === 0) await shot('imported');
+  }
+  await tabs.first().click();
   await rows.first().click();
   assert.equal(await page.locator('dialog .acq-sheet-foot button').count(), 0);
   await page.keyboard.press('Escape');
