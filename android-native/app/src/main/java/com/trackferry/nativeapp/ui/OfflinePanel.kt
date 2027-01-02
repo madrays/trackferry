@@ -50,7 +50,7 @@ internal fun DownloadCollection(
     var confirm by remember(owner, tracks, total, catalog?.sort) { mutableStateOf(false) }
     val count = if (catalog != null) total else remember(tracks) { tracks.filter { it.downloadable }.distinctBy { it.id }.size }
     if (count == 0) return
-    QueueTool("下载到本机（$count 首）") { confirm = true }
+    QueueTool("下载到本机", songCount = count) { confirm = true }
     if (!confirm) return
     val sort = catalog?.sort ?: "added"
     DownloadConfirmation(total, onDismiss = { confirm = false }, read = {

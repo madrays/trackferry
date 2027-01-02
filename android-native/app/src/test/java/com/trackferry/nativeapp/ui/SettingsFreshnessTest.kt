@@ -190,12 +190,12 @@ class SettingsFreshnessTest {
     private val librarySong get() = SandboxRepository().library.value.tracks.first()
         .copy(id = "42", title = "河岸", sourceKey = "library", coverUrl = null, isOfflineCached = false)
 
-    private fun checkAction(id: String, old: String? = null): SemanticsNodeInteraction {
+    private fun checkAction(id: String): SemanticsNodeInteraction {
         val actions = rule.onAllNodes(hasClickAction() and
             (hasText("下载", substring = true) or hasText("转存", substring = true) or hasText(FeatureTerms.SERVER)))
         val nodes = actions.fetchSemanticsNodes()
         val title = nodes.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text
-        phoneFeatures().check(id, nodes.size, title, old)
+        phoneFeatures().check(id, nodes.size, title)
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
@@ -234,11 +234,13 @@ class SettingsFreshnessTest {
         rule.onNodeWithTag("queue.manage").assertExists()
         rule.onNodeWithText("下载", substring = true).assertDoesNotExist()
         rule.runOnIdle { output.value = "local" }
-        checkAction("queue.download", "下载整份").performClick()
+        checkAction("queue.download").assert(hasText("（2 首）")).performClick()
         rule.onNodeWithTag("downloads.confirm", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText(FeatureTerms.LOCAL, useUnmergedTree = true).assertIsDisplayed()
+        // 入口和确认框现在同名，单独核对弹窗标题，避免命中底页的按钮。
+        rule.onNode(hasText(FeatureTerms.LOCAL) and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("开始下载").performClick()
         until { count("GET /api/client/v1/download/42") == 1 && count("GET /api/client/v1/download/43") == 1 }
+        assertEquals(0, count("POST /api/acquire/tasks") + count("POST /api/acquire/batches"))
     }
 
     @Test fun featureServerSwitchChangesOnlyTheSelectedServer() {
@@ -247,7 +249,7 @@ class SettingsFreshnessTest {
         show { MusicServerRows(app, rows, null, null, {}, {}) }
         val old = "听过的存到本机"
         val titles = rule.onAllNodes(hasText(old) or hasText(FeatureTerms.SERVER)).fetchSemanticsNodes()
-        phoneFeatures().check("server.cache", titles.size, titles.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text, old)
+        phoneFeatures().check("server.cache", titles.size, titles.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text)
         rule.onNode(isOff() and isToggleable()).assertIsDisplayed().performClick()
         val path = "/api/sources/subsonic/one/keep"
         until { count("PUT $path") == 1 }

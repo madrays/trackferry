@@ -736,7 +736,7 @@ internal fun QueueSongRow(
 
 /** 播放列表顶上的小按钮（网页 `.q-tools button`）。 */
 @Composable
-internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, songCount: Int? = null, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val layer = when {
@@ -750,8 +750,14 @@ internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean 
             .clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
             .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceXsDp),
     ) {
-        Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
+        val color = if (enabled) palette.ink else palette.ink3
+        val style = androidx.compose.ui.text.TextStyle(fontSize = DesignTokens.TypeSize.caption,
             lineHeight = DesignTokens.TypeSize.captionLineHeight, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        if (songCount == null) Text(text, color = color, style = style)
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, color = color, style = style)
+            Text("（$songCount 首）", color = color, style = style)
+        }
     }
 }
 
@@ -924,8 +930,10 @@ internal fun TrackMenuSheetContent(
     val session = LocalListSession.current
     val isLive = AdminApiHelper.rememberIsLive(app)
     val listen = LocalListening.current
-    var acquireReady by remember(app, canAcquire, listen, isLive) { mutableStateOf(!entryMenu && canAcquire && !listen && !isLive) }
-    LaunchedEffect(app, canAcquire, listen, isLive) {
+    val acquire = onAcquireEntry ?: if (app != null && session != null && canAcquire && !listen)
+        rememberEntryAcquire(app, session, LocalTransfers.current) else null
+    var acquireReady by remember(app, canAcquire, session, listen, isLive) { mutableStateOf(!entryMenu && canAcquire && !listen && !isLive) }
+    LaunchedEffect(app, canAcquire, session, listen, isLive) {
         acquireReady = when {
             !canAcquire || listen || app == null -> false
             !isLive -> !entryMenu
@@ -1064,22 +1072,13 @@ internal fun TrackMenuSheetContent(
                     onClick = { onOpenVersions() },
                 )
             }
-            if (canAcquire && !listen && acquireReady && onAcquireEntry != null && isLive) {
-                TrackMenuActionRow(icon = TfIcon.Download, label = "转存到曲库",
-                    onClick = { onAcquireEntry(track); onDismiss() })
-            } else if (!entryMenu && isOnlineTrack && !listen && acquireReady) {
-                TrackMenuActionRow(
-                    icon = TfIcon.Download,
-                    label = acquireNote ?: "转存到曲库",
-                    onClick = {
-                        if (!AdminApiHelper.isLive(app)) {
-                            acquireNote = "已加入转存队列（演示）"
-                        } else {
-                            onAcquireEntry?.invoke(track)
-                            onDismiss()
-                        }
-                    },
-                )
+            if (canAcquire && !listen && acquireReady && (!isLive || acquire != null)) {
+                TrackMenuActionRow(icon = TfIcon.Download, label = acquireNote ?: "转存到曲库", onClick = {
+                    if (isLive) {
+                        acquire?.invoke(track)
+                        onDismiss()
+                    } else acquireNote = "已加入转存队列（演示）"
+                })
             }
             if (!missing && (if (entryMenu) localSong && track.albumId.isNotBlank() else track.album.isNotBlank())) {
                 TrackMenuActionRow(
