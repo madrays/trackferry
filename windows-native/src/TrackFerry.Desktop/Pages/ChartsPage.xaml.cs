@@ -545,7 +545,7 @@ public sealed partial class ChartsPage : Page
 
     private async void OnPlayAllChartClick(object sender, RoutedEventArgs e)
     {
-        var pool = _currentEntries.Where(VisibleSong)
+        var pool = _currentEntries.Where(x => VisibleSong(x) && x.Track.CanPlay)
             .Select(x => x.Track)
             .ToList();
         if (pool.Count > 0)

@@ -123,23 +123,25 @@ public sealed partial class OnlineShelfPage : Page
         DeadBar.IsOpen = dead > 0;
         FilterBox.Visibility = d.Total > 30 ? Visibility.Visible : Visibility.Collapsed;
 
-        EntriesTable.BindTracks(PlayableTracks(), albumTrackNumbers: _shelf.Kind == "album");
+        EmptySelection.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var table = shown.Where(OnTable).Select(x => x.Track).ToList();
+        EntriesTable.Visibility = table.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EntriesTable.BindTracks(table, albumTrackNumbers: _shelf.Kind == "album");
         RenderMissing();
     }
 
     private bool Matches(FixedListEntry entry) => _filter.Includes(entry.Track, FilterBox.Text.Trim());
 
     // 刚试过放不了的留在原位（放的时候跳过）；在线哪里都没有的收到最后
+    private static bool OnTable(FixedListEntry entry) => entry.State != "missing" || entry.Why is not null;
+
     private IReadOnlyList<TrackItem> PlayableTracks() =>
-        _detail?.Entries
-            .Where(x => Matches(x) && (x.State != "missing" || x.Why is not null))
-            .Select(x => x.Track)
-            .ToList() ?? new List<TrackItem>();
+        _detail?.Entries.Where(x => Matches(x) && x.Track.CanPlay).Select(x => x.Track).ToList() ?? [];
 
     private void RenderMissing()
     {
         var p = _services.ThemeManager.CurrentPalette;
-        var cannot = _detail?.Entries.Where(x => x.State == "missing" && x.Why is null && Matches(x)).ToList() ?? new();
+        var cannot = _detail?.Entries.Where(x => !OnTable(x) && Matches(x)).ToList() ?? new();
         MissingPanel.Children.Clear();
         MissingExpander.Visibility = cannot.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         MissingHeader.Text = $"暂时放不了的 {cannot.Count} 首";

@@ -98,6 +98,8 @@
             <TextBox x:Name="FilterBox" PlaceholderText="在这里面找" MaxWidth="360" HorizontalAlignment="Left" Width="360" Visibility="Collapsed" TextChanged="OnFilterChanged" />
         </StackPanel>
 
+        <TextBlock x:Name="EmptySelection" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Foreground="{ThemeResource TfInk2Brush}" Visibility="Collapsed" Text="没有符合条件的歌曲" />
         <pages:TrackTableView x:Name="EntriesTable" Grid.Row="2" />
 
         <Expander x:Name="MissingExpander" Grid.Row="3" Margin="0,0,0,104" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">

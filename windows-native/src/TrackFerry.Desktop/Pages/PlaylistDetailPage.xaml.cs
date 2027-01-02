@@ -67,6 +67,7 @@ public sealed partial class PlaylistDetailPage : Page
         PlayPlaylistText.Text = "播放全部";
         AboutView.Show(null, _services.ThemeManager.CurrentPalette);
         _tracks = [];
+        EmptySelection.Visibility = Visibility.Collapsed;
         PlaylistTrackTable.BindTracks(_tracks);
         using (_loading = _services.MainWindow?.BeginLoading("正在读取歌单…"))
         {
@@ -169,6 +170,9 @@ public sealed partial class PlaylistDetailPage : Page
             }
         }
 
+        var emptyFilter = _tracks.Count == 0 && _filter != SongFilter.All;
+        EmptySelection.Visibility = emptyFilter ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistTrackTable.Visibility = emptyFilter ? Visibility.Collapsed : Visibility.Visible;
         PlaylistTrackTable.BindTracks(_tracks, PlaybackId, _ordered);
     }
 
