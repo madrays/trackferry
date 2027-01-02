@@ -276,7 +276,7 @@ public sealed partial class PlaylistDetailPage : Page
 
     private async Task EditAsync(string title, object content, string submit, Func<HttpTrackFerryApiClient, PlaylistItem, Task<ApiActionResult>> apply)
     {
-        if (_playlist is not { Editable: true } list || _services.LiveApiClient is not { } api) return;
+        if (!EditButton.IsEnabled || _playlist is not { Editable: true } list || _services.LiveApiClient is not { } api) return;
         var request = _loadRequest;
         var scope = _services.SearchScope;
         bool Current() => request == _loadRequest && scope == _services.SearchScope && api == _services.LiveApiClient;
@@ -286,7 +286,7 @@ public sealed partial class PlaylistDetailPage : Page
             Title = title, Content = content, PrimaryButtonText = submit, CloseButtonText = "取消"
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
-        PlaylistActions.IsEnabled = false;
+        EditButton.IsEnabled = false;
         try
         {
             var result = await apply(api, list);
@@ -297,7 +297,7 @@ public sealed partial class PlaylistDetailPage : Page
             await LoadPlaylistAsync();
         }
         catch (Exception ex) { if (Current()) _services.MainWindow?.ShowToast(ex.Message); }
-        finally { PlaylistActions.IsEnabled = true; }
+        finally { EditButton.IsEnabled = true; }
     }
 
     private async void OnChangeCover(object sender, RoutedEventArgs e)
@@ -330,7 +330,7 @@ public sealed partial class PlaylistDetailPage : Page
     }
 
     private Task RemoveEntryAsync(TrackItem song) =>
-        EditAsync("从歌单移除", $"移除《{song.Title}》？曲库文件会保留。", "移除",
+        !_tracks.Contains(song, ReferenceEqualityComparer.Instance) ? Task.CompletedTask : EditAsync("从歌单移除", $"移除《{song.Title}》？曲库文件会保留。", "移除",
             (api, list) => api.RemovePlaylistEntryAsync(list, song.EntryRef));
 
     private async void OnRules(object sender, RoutedEventArgs e)
@@ -362,7 +362,10 @@ public sealed partial class PlaylistDetailPage : Page
 
     private async void OnDeletePlaylistClick(object sender, RoutedEventArgs e)
     {
-        if (_playlist is null || _services.ActiveRepository is not CoreMusicRepository repository) return;
+        if (_playlist is not { Editable: true } list || _services.ActiveRepository is not CoreMusicRepository repository) return;
+        var scope = _services.SearchScope;
+        var owner = _services.LiveApiClient;
+        bool Current() => IsLoaded && owner != null && owner == _services.LiveApiClient && scope == _services.SearchScope && _playlist == list;
         var where = _playlist.SourceKind == "local" ? "" : "在曲库服务器上";
         var dialog = new ContentDialog
         {
@@ -376,9 +379,10 @@ public sealed partial class PlaylistDetailPage : Page
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
         DeletePlaylistBtn.IsEnabled = false;
-        var result = await repository.DeletePlaylistAsync(_playlist.Id);
+        var result = await repository.DeletePlaylistAsync(list.Id);
+        if (!Current()) return;
         _services.MainWindow?.ShowToast(result.Message);
         if (!result.Ok)
         {
