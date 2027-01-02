@@ -3279,8 +3279,8 @@ internal fun EqSheetContent(
             val normalize by controller.normalizeVolume.collectAsState()
             ListenSwitch("响度均衡", normalize, tag = "eq.normalize", change = controller::setNormalizeVolume)
             val fade by controller.fadeMillis.collectAsState()
-            Box(Modifier.spec("eq.fade").padding(horizontal = DesignTokens.Layout.gutterDp)) {
-                EqProSliderRow("切歌淡化", if (fade == 0) "关闭" else "${fade / 1000f} 秒",
+            Box(Modifier.spec("eq.fade").padding(horizontal = DesignTokens.Layout.space2xlDp)) {
+                EqProSliderRow("切歌淡化", if (fade == 0) "关闭" else if (fade % 1000 == 0) "${fade / 1000} 秒" else "${fade / 1000f} 秒",
                     fade.toFloat(), 0f..8000f, true, { controller.setFadeMillis((it / 500).roundToInt() * 500) },
                     { controller.setFadeMillis(0) })
             }

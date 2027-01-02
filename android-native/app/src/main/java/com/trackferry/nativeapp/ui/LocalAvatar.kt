@@ -61,7 +61,7 @@ internal fun AccountAvatar(app: TrackFerryApp, me: ClientMeInfo, content: @Compo
                 val preset = avatar?.preset
                 when {
                     photo != null -> Image(photo.asImageBitmap(), null, Modifier.fillMaxSize())
-                    preset != null -> Image(painterResource(BrandCatalog.specOf(preset).markRes), null, Modifier.fillMaxSize())
+                    preset != null -> Image(painterResource(BrandCatalog.specOf(preset).markRes), null, Modifier.fillMaxSize().padding(layout.spaceXsDp))
                     else -> Text(me.displayName.ifBlank { "我" }.let { it.substring(0, it.offsetByCodePoints(0, 1)) },
                         color = LocalPalette.current.stone, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.SemiBold)
                 }
@@ -117,7 +117,8 @@ private fun AvatarPicker(app: TrackFerryApp, owner: String, avatar: LocalAvatar?
                                 Modifier.size(layout.trackCoverSizeDp).clip(CircleShape)
                                     .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
                                     .border(DesignTokens.Glass.borderWidth, if (selected) palette.stone else palette.line, CircleShape)
-                                    .clickable(enabled = !busy) { save { LocalAvatar(preset = item.id) } })
+                                    .clickable(enabled = !busy) { save { LocalAvatar(preset = item.id) } }
+                                    .padding(layout.spaceXsDp))
                         }
                     }
                 }

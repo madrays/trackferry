@@ -82,7 +82,7 @@ internal fun DownloadConfirmation(
         GlassBottomSheet(visible = true, title = "下载到本机", onDismiss = ::cancel) {
             Column(Modifier.fillMaxWidth().spec("downloads.confirm").verticalScroll(rememberScrollState())) {
                 if (range.isBlank()) QueueNote("共 $total 首。只保存允许下载的曲库歌曲，已有下载会保留。下载可能占用较多空间和流量。")
-                else QueueNote("$range · 可存 $total 首，跳过已有下载，注意空间和流量。")
+                else QueueNote("$range · 可存 $total 首，跳过已下载")
                 if (error.isNotEmpty()) QueueNote(error, true)
                 ListenOption(if (busy) "正在读取列表…" else "开始下载", enabled = !busy) {
                     if (busy) return@ListenOption
@@ -226,7 +226,7 @@ internal fun FollowDownloads(id: String, name: String) {
         }
     }
     if (confirm) UpdateDialog(if (id == "favorites") "自动下载全部收藏" else "自动下载整张歌单", { confirm = false }) {
-        QueueNote("前台使用非计费网络时补存曲库歌，移出后仍保留。")
+        QueueNote("前台非计费网络补存曲库歌，移出仍保留")
         ListenOption("开启自动下载") {
             if (session.current()) follows.set(owner, id, name)
             confirm = false

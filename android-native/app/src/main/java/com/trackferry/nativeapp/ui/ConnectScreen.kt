@@ -110,21 +110,21 @@ fun ConnectScreen(app: TrackFerryApp) {
         error = null
     }
 
-    ConnectShell {
+    ConnectShell(choosing = current == null) {
         notice?.let { ConnectHint(it, bad = true) }
         if (current != null && current.baseUrl.toHttpUrlOrNull()?.let(ServerGate::isPublicCleartext) == true) {
             ConnectHint(PUBLIC_HTTP_WARNING, bad = true)
         }
         when {
             current == null -> {
-                ConnectTitle("连接服务端", "TrackFerry 装在 NAS 或电脑上，手机要先连上它。")
+                ConnectTitle("连接服务端", "")
                 found.forEach { item ->
                     ConnectServerRow(name = item.name, address = item.baseUrl, enabled = !busy) {
                         address = item.baseUrl
                         open(item.baseUrl)
                     }
                 }
-                if (found.isEmpty()) ConnectHint("正在找同一 Wi-Fi 下的服务端，也可以直接填地址。")
+                if (found.isEmpty()) ConnectHint("正在查找同一 Wi-Fi 下的服务端…")
                 ConnectField(
                     label = "服务端地址",
                     value = address,
@@ -261,11 +261,11 @@ private fun phoneName(): String {
 }
 
 @Composable
-private fun ConnectShell(content: @Composable ColumnScope.() -> Unit) {
+private fun ConnectShell(choosing: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalPalette.current
     Box(modifier = Modifier.fillMaxSize().background(
         androidx.compose.ui.graphics.Brush.verticalGradient(listOf(palette.waterTop, palette.bg, palette.waterBot)),
-    ), contentAlignment = Alignment.BottomCenter) {
+    ), contentAlignment = if (choosing) Alignment.Center else Alignment.BottomCenter) {
         Column(
             modifier = Modifier
                 .systemBarsPadding()
@@ -299,7 +299,7 @@ private fun ConnectTitle(title: String, lead: String) {
             lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(lead, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyLineHeight)
+        if (lead.isNotBlank()) Text(lead, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyLineHeight)
     }
 }
 
