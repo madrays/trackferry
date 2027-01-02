@@ -159,6 +159,30 @@ internal class TvRemote(
     private var playlistId = ""
     private var playlistSession = 0L
 
+    fun keepCurrent() {
+        val nas = NasPlayback.connection ?: return
+        if (link?.pairing != nas.pairing || player.currentMediaItem?.identity == null) return
+        val snapshot = player.snapshot()
+        val position = player.currentPosition
+        val name = queueName
+        scope.launch {
+            try { TvArchive(context, nas.link).keep(snapshot, position, name) }
+            catch (e: CancellationException) { throw e }
+            catch (_: java.io.IOException) { PlaybackService.refusals.tryEmit("先前列表未能保存") }
+        }
+    }
+
+    fun restoreList(nas: NasConnection, snapshot: Playback, past: PastList): Boolean {
+        if (nas.queuePlayer(snapshot) !== player) return false
+        keepCurrent()
+        pending?.let { reply(it.id, false, "已在本机更换列表") }
+        confirmedLoad = null
+        setContinuation(false, past.title)
+        past.putBack(player)
+        save(true)
+        return true
+    }
+
     fun setContinuation(automatic: Boolean, name: String = "", playlist: String = "", session: Long = 0) {
         goesOn = automatic
         queueName = name
@@ -626,6 +650,7 @@ internal class TvRemote(
                         return
                     }
                     val start = if (action == "insert") 0 else index.coerceIn(0, media.lastIndex)
+                    keepCurrent()
                     player.setMediaItems(media,start,pos)
                     player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))

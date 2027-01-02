@@ -40,6 +40,8 @@ class PlaybackService : MediaSessionService() {
             private set
         internal var localQueue: Player? = null
             private set
+        internal var restoreList: ((NasConnection, Playback, PastList) -> Boolean)? = null
+            private set
         internal var playCatalog: ((List<NasTrack>, Int, Boolean, ListeningQueue?, Long) -> Boolean)? = null
             private set
         internal var stopPlayback: (() -> Unit)? = null
@@ -103,11 +105,13 @@ class PlaybackService : MediaSessionService() {
         stopPlayback = { player.pause(); player.stop() }
         canResume = { CarStore.playable(player.currentMediaItem?.localConfiguration?.uri) }
         playingTrack = { player.currentMediaItem?.identity?.toLongOrNull() }
+        restoreList = remote!!::restoreList
         playCatalog = { tracks, index, goesOn, listening, position ->
             val nas = NasPlayback.connection
             if (nas == null || tracks.size > MAX_QUEUE || index !in tracks.indices) false
             else {
                 val media = tracks.map { it.mediaItem(true) }
+                remote?.keepCurrent()
                 player.setMediaItems(media, index, position)
                 player.startMode(if (listening?.ordered == true) "order" else if (listening?.shuffled == true) "shuffle" else player.modeName())
                 listening?.let { showQueueSize(it.total, tracks.size) }
@@ -211,6 +215,7 @@ class PlaybackService : MediaSessionService() {
         sleep?.close()
         sleep = null
         localQueue = null
+        restoreList = null
         playCatalog = null
         clearPreload = null
         ahead.close()

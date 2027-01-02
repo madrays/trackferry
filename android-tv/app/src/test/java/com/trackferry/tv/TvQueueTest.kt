@@ -60,6 +60,31 @@ class TvQueueTest {
         assertEquals(3, player.mediaItemCount)
     }
 
+    @Test fun archivesKeepRepeatedSlotsAndPauseWithoutReusingCommands() = withQueue { player ->
+        kotlinx.coroutines.runBlocking {
+            val app = RuntimeEnvironment.getApplication()
+            val link = CarPageKit.link()
+            val store = TvArchive(app, link)
+            val now = player.snapshot()
+            repeat(6) { n ->
+                player.enqueue(listOf(song(12L + n)))
+                store.keep(player.snapshot(), 1200, "列表")
+            }
+            store.keep(now, 5400, "")
+            store.keep(now, 6100, "")
+            val previous = TvArchive(app, link).previous()
+            assertEquals(4, previous.size)
+            assertTrue(TvArchive(app, link.copy(token = "other")).previous().isEmpty())
+            player.playWhenReady = true
+            previous.first().putBack(player)
+            assertFalse(player.playWhenReady)
+            assertEquals(listOf("1", "2", "1"), player.snapshot().items.map { it.identity })
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(6100L, player.currentPosition)
+            assertNotEquals(now.mediaId, player.currentMediaItem?.mediaId)
+        }
+    }
+
     @Test fun relatedGroupsAndAppend() = withQueue { player ->
         val now = player.snapshot()
         val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },

@@ -886,6 +886,8 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
     val coming = remember(playback.items.size, playback.itemIndex, mode) { ListRules.upcoming(playback.items.size, playback.itemIndex, mode) }
     var finding by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var past by remember { mutableStateOf(false) }
+    if (past && nas != null) PastLists(nas, playback) { past = false }
     var selecting by remember(playback.items, playback.mediaId) { mutableStateOf(false) }
     val picked = remember(playback.items, playback.mediaId) { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
     var asking by remember(selecting) { mutableStateOf(false) }
@@ -918,6 +920,7 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
         } else {
             FitText("播放队列 · ${playback.items.size} 首", Modifier.weight(1f), color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
             TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
+            if (nas != null) TvButton("先前列表") { past = true }
             if (!selecting && nas != null && playback.items.size > 1) TvButton("多选") { selecting = true; finding = true }
         }
     }
