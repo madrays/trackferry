@@ -100,7 +100,7 @@ class CarCacheTest {
         if (rejectRange && start > 0) return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .message("Range").code(416).header("Content-Range", "bytes */5").body(ByteArray(0).toResponseBody()).build()
         val end = minOf(100, total)
-        val bytes = ByteArray(end - start) { rate.toByte() }
+        val bytes = ByteArray(end - start) { if (type == "audio/vnd.dts") 42 else rate.toByte() }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(206)
             .header("Content-Type", type).header("Content-Length", bytes.size.toString())
             .apply {
@@ -563,6 +563,101 @@ class CarCacheTest {
             from.open(DataSpec(uri))
             assertEquals(10, from.read(ByteArray(10), 0, 10))
         } finally { from.close(); CarStore.ended(uri) }
+    }
+
+    private fun original() = DataSpec(android.net.Uri.parse(MEDIA_ORIGIN).buildUpon()
+        .appendQueryParameter("track", "1").appendQueryParameter("kbps", "0").build())
+
+    @Test fun sharedDtsTracksKeepTheVerifiedMp3AsTheirNormalCopy() {
+        // A shared album has no standalone original. Its MP3 has no fallback marker.
+        tag = "\"verified-mp3\""
+        CarStore.writer(1, 0)!!.cache()
+        assertEquals(setOf(0), CarStore.stored(1))
+        CarNet.lost()
+        assertEquals(0.toByte(), read(original().subrange(24)))
+        assertEquals(listOf(0), rates)
+    }
+
+    @Test fun fallbackSeekNeverReadsOrSpoilsALaterOriginal() {
+        val spec = original()
+        val playing = source()
+        fallback = true
+        tag = "\"mp3\""
+        try {
+            playing.open(spec)
+            assertEquals(10, playing.read(ByteArray(10), 0, 10))
+        } finally { playing.close() }
+        // The player still has buffered MP3. No media-item transition occurred.
+        fallback = false
+        tag = "\"dts\""
+        type = "audio/vnd.dts"
+        CarStore.writer(1, 0)!!.cache()
+        assertEquals(setOf(0), CarStore.stored(1))
+        assertThrows(SongChanged::class.java) {
+            try {
+                playing.open(spec.subrange(10))
+                playing.read(ByteArray(1), 0, 1)
+            } finally { playing.close() }
+        }
+        assertFalse(CarStore.spoil(spec.uri))
+        assertEquals(setOf(0), CarStore.stored(1))
+        val calls = rates.size
+        assertEquals(42.toByte(), read(spec.subrange(10)))
+        assertEquals(calls, rates.size)
+    }
+
+    @Test fun fallbackReopensCheckTheNetworkVersionEvenWhenStorageWasOff() {
+        val spec = original()
+        val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(NasPlayback.calls).createDataSource()
+        val playing = CarStore.Source(http)
+        fun sample(at: Long): Byte {
+            try {
+                playing.open(spec.subrange(at))
+                val bytes = ByteArray(1)
+                assertEquals(1, playing.read(bytes, 0, 1))
+                return bytes[0]
+            } finally { playing.close() }
+        }
+
+        CarMode.choose(app, CarKeep.Off)
+        fallback = true
+        tag = "\"mp3\""
+        assertEquals(0.toByte(), sample(0))
+        CarMode.choose(app, CarKeep.Half)
+        fallback = false
+        type = "audio/vnd.dts"
+        tag = "\"dts\""
+        CarStore.writer(1, 0)!!.cache()
+        fallback = true
+        type = "audio/mpeg"
+        tag = "\"mp3\""
+        assertEquals(0.toByte(), sample(25))
+        tag = "\"another-mp3\""
+        assertThrows(SongChanged::class.java) { sample(50) }
+        assertFalse(CarStore.spoil(spec.uri))
+        assertEquals(setOf(0), CarStore.stored(1))
+    }
+
+    @Test fun fallbackPlayingDoesNotLockOrOwnTheOriginalSlot() {
+        val spec = original()
+        val playing = source()
+        fallback = true
+        tag = "\"mp3\""
+        try {
+            playing.open(spec)
+            assertEquals(10, playing.read(ByteArray(10), 0, 10))
+            fallback = false
+            tag = "\"dts\""
+            type = "audio/vnd.dts"
+            CarStore.writer(1, 0)!!.cache()
+            assertEquals(setOf(0), CarStore.stored(1))
+            assertFalse(CarStore.spoil(spec.uri))
+            val bytes = ByteArray(10)
+            assertEquals(10, playing.read(bytes, 0, bytes.size))
+            assertEquals(0.toByte(), bytes[0])
+        } finally { playing.close() }
+        assertEquals(setOf(0), CarStore.stored(1))
+        assertEquals(listOf(0, 0), rates) // one playback and one writer, no second fetch on handover
     }
 
     @Test fun fallbackPlaysWithoutOccupyingOriginalSpans() {
