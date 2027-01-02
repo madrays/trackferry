@@ -624,3 +624,98 @@ test('本机头像可预设、裁图、还原，退出清理且不写全家形�
   assert.equal(await saved(), 0);
   assert.deepEqual(writes, []);
 });
+
+test('全功能空闲可在设置开启本机分钟定时，不发送音箱指令', async (t) => {
+  const { page, requests } = await settingsPage(t, 'account/timer');
+  const row = page.locator('#set-timer');
+  await row.click();
+  const dialog = page.getByRole('dialog', { name: '本机睡眠定时' });
+  assert.equal(await dialog.getByText('播完这首暂停').count(), 0);
+  await dialog.getByText('15 分钟后暂停').tap();
+  await row.click();
+  await dialog.getByText('取消定时').tap();
+  assert.ok(!requests.some((p) => p.includes('sleep-timer')));
+});
+
+test('本页播放后顺着听、保存整队及跨筛选移出都保留当前歌曲', async (t) => {
+  const { NAS, makeMp3 } = await import('./nas.mjs');
+  const page = await phone(t, 'search');
+  const nas = new NAS();
+  const items = ['清晨', '云间', '湖畔', '晚风'].map((title, i) => ({ ...song, id: i + 1, title, album_id: 'demo', album: '小岛' }));
+  nas.names = Object.fromEntries(items.map((s) => [s.id, s]));
+  await page.route('**/api/client/v1/play-sessions**', (r) => {
+    const q = r.request(), u = new URL(q.url());
+    const { status, json } = nas.http(q.method(), u.pathname + u.search, q.postDataJSON());
+    return r.fulfill({ status, json });
+  });
+  await page.route('**/api/here/audio?*', (r) => r.fulfill({ contentType: 'audio/mpeg', body: makeMp3(60) }));
+  await page.route('**/api/library/tracks?*', (r) => r.fulfill({ json: { items: items.slice(0, 3), page: 1, pages: 1, total: 3 } }));
+  await page.route('**/api/library/artist?*', (r) => r.fulfill({ json: { tracks: items } }));
+  await page.route('**/api/library/albums/demo*', (r) => r.fulfill({ json: { tracks: items } }));
+  await page.route('**/api/library/online/**', (r) => r.fulfill({ json: { items: [] } }));
+  const saves = [];
+  await page.route('**/api/lists', (r) => r.fulfill({ json: { guid: 'local:1', local: true } }));
+  await page.route('**/api/lists/playlist-writes/batch', (r) => {
+    const { songs, ids } = r.request().postDataJSON();
+    saves.push(songs.map((s) => s.track_id));
+    return r.fulfill({ json: { targets: [{ id: ids[0], added: songs.length, status: 'changed' }] } });
+  });
+  await page.goto('http://localhost/#/library/tracks');
+  await page.locator('.catalog-tools .play button').tap();
+  await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0);
+  assert.deepEqual(nas.ids(), [1,2,3]);
+  await page.goto('http://localhost/#/home');
+  await page.getByRole('button', { name: '顺着听' }).tap();
+  const insert = page.waitForResponse(/\/ops$/);
+  await page.locator('.follow-group header button').first().tap();
+  await insert;
+  assert.deepEqual(nas.ids(), [1,2,3,4]);
+  await page.locator('.ctl-list').tap();
+  await page.getByText('存成歌单', { exact: true }).tap();
+  await page.locator('.new-list .btn-primary').tap();
+  await page.getByText('完成', { exact: true }).tap();
+  assert.deepEqual(saves, [[1,2,3,4]]);
+  await page.getByText('批量移出', { exact: true }).tap();
+  const panel = page.getByRole('dialog', { name: '批量移出' });
+  await panel.getByText('云间').tap();
+  await panel.getByRole('searchbox').fill('晚风');
+  await panel.getByText('晚风').tap();
+  const remove = panel.locator('.remove-actions .btn-primary');
+  for (const approved of [false,true]) {
+    const asked = page.waitForEvent('dialog').then((d) => approved ? d.accept() : d.dismiss());
+    await Promise.all([asked, remove.tap()]);
+    if (!approved) assert.deepEqual(nas.ids(), [1,2,3,4]);
+  }
+  await panel.waitFor({ state: 'detached' });
+  assert.deepEqual(nas.ids(), [1,3]);
+  assert.equal(nas.playing(), 1);
+});
+
+test('榜单和在线歌手保留缺失条目，播放缺歌只请求曲库外的可播部分', async (t) => {
+  const page = await phone(t, 'search');
+  const entries = [
+    { ...song, state: 'library', track: song, ref: 'lib:1' },
+    { title: '晚风', artist: '林间', state: 'online', ref: 'on:demo:2', key: 'demo:2' },
+    { title: '未收录', artist: '林间', state: 'missing', ref: 'm3' },
+  ];
+  const charts = [{ key: 'first', title: '新歌' }];
+  await page.route('**/api/charts', (r) => r.fulfill({ json: { platforms: [{ key: 'demo', name: '示例', plays: true, charts }] } }));
+  await page.route('**/api/charts/*', (r) => r.fulfill({ json: { charts: [] } }));
+  await page.route('**/api/lists/**', (r) => r.fulfill({ json: {
+    list: { name: '新歌', guid: 'chart:demo:first' }, entries, tracks: [song],
+    summary: { library: 1, total: 3, online: 1, missing: 1, by_name: 0 },
+  } }));
+  await page.route('**/api/library/online/**', (r) => r.fulfill({ json: { items: [] } }));
+  for (const [path, rows] of [['charts', '.bd-row'], ['library/playlist/artist:demo:1', '.entry']]) {
+    await page.goto('http://localhost/#/' + path);
+    await page.getByRole('button', { name: '只看可播' }).tap();
+    assert.equal(await page.locator(rows).count(), 2);
+    assert.equal(await page.locator(rows).filter({ hasText: '未收录' }).count(), 0);
+    await page.getByRole('button', { name: '只看缺歌' }).tap();
+    assert.equal(await page.locator(rows).count(), 2);
+    assert.equal(await page.locator(rows).filter({ hasText: '未收录' }).count(), 1);
+  }
+  const request = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/play-sessions'));
+  await page.locator('.fixed-acts .play button').first().tap();
+  assert.deepEqual((await request).postDataJSON().source, { type: 'playlist', id: 'artist:demo:1', only: 'online' });
+});
