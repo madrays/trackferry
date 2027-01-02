@@ -445,6 +445,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
   const sign = (d: string) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
   const tail = <>
     {listen ? <TimerButton /> : tv ? <SwitchOutput key={ear} source={tvTarget(tv.id)} devices={devices} /> : isHere ? <SwitchOutput key={ear} source={HERE} devices={devices} /> : deck ? <SwitchOutput key={ear} source={deck.device_id} devices={devices} /> : null}
+    {!listen && local && <TimerButton standalone />}
     {!listen && deck?.device_id === ear && deck.mode === 'takeover' && deck.takeover_allowed &&
       <SpeakerSleepButton key={`sleep:${experienceVersion()}:${ear}`} device={deck} />}
     {scene && !tv && !isHere && <button type="button" className="foot-btn foot-flow" onClick={() => navigate(flowOf)} aria-label="看它怎么走" title="流转">{sign('M4 7h7c3 0 3 10 6 10h3M4 17h5M16 7h4M17.5 4.5 20 7l-2.5 2.5M17.5 14.5 20 17l-2.5 2.5')}</button>}

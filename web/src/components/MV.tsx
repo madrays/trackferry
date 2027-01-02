@@ -618,7 +618,7 @@ function Screen({ s }: { s: Showing }) {
   // 睡眠定时到了：MV 一起停，关掉以后歌也不再响。
   const until = useSleepUntil(), wasUntil = useRef(until);
   useEffect(() => {
-    if (wasUntil.current && !until && Date.now() >= wasUntil.current) { video.pause(); s.leave?.drop(); }
+    if (typeof wasUntil.current === 'number' && wasUntil.current && !until && Date.now() >= wasUntil.current) { video.pause(); s.leave?.drop(); }
     wasUntil.current = until;
   }, [until]); // eslint-disable-line react-hooks/exhaustive-deps
   // 歌在本机响了，或那台设备又放起来了：声音只留一边。

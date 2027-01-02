@@ -1331,3 +1331,40 @@ test('重连未收到音频时，浏览器把 HTTP 失败报成不支持格式�
     assert.deepEqual([hereNow().on, hereNow().at], [false, 23000]);
   } finally { audio.readyState = 4; }
 });
+
+for (const mode of [session, listenSession]) {
+  test((mode === session ? '全功能' : '纯听') + '曲终优先于单曲循环，切换查看和定位不取消', async () => {
+    await bindPlayer(mode);
+    await play();
+    here.mode('one');
+    sleepAfter('song');
+    here.seek(12000);
+    audio.emit('seeked');
+    if (mode === session) { lookAt('speaker'); lookAt(HERE); }
+    const plays = audio.plays;
+    audio.tick(90);
+    audio.emit('ended');
+    assert.equal(hereNow().on, false);
+    assert.equal(hereSong(hereNow()).track_id, 1);
+    assert.equal(audio.plays, plays);
+    here.toggle();
+    audio.ready();
+    audio.emit('ended');
+    assert.equal(audio.plays, plays + 2);
+  });
+}
+
+test('手动切歌只取消曲终，分钟定时仍生效', async () => {
+  await play();
+  here.mode('loop');
+  sleepAfter('song');
+  here.next();
+  audio.ready();
+  audio.emit('ended');
+  assert.equal(hereSong(hereNow()).track_id, 3);
+  sleepAfter(0.0002);
+  here.next();
+  audio.ready();
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(hereNow().on, false);
+});

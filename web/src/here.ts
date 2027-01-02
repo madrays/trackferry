@@ -116,7 +116,8 @@ let listen = ''; // 纯听模式下是谁在听
 let source: Source | undefined;
 let sourceFallback = false; // 来源名暂为兜底文案，待会话返回真名后补齐
 let recent: HistoryItem[] = [];
-let sleepUntil = 0;
+let sleepUntil: number | 'song' = 0;
+let endKey = '';
 let sleepTimeout = 0;
 let lastHistoryLoad = -1;
 let autoAdvance = false;
@@ -139,15 +140,16 @@ export function clearRecent() {
   changed();
   if (listen) void saveHistory(listen, null).catch(() => {});
 }
-export function sleepAfter(minutes: number) {
+export function sleepAfter(minutes: number | 'song') {
+  endKey = minutes === 'song' ? hereSong(s)?.key ?? '' : '';
   clearTimeout(sleepTimeout);
-  sleepUntil = minutes ? Date.now() + minutes * 60_000 : 0;
-  if (sleepUntil) sleepTimeout = window.setTimeout(checkSleep, minutes * 60_000);
+  sleepUntil = minutes === 'song' ? endKey ? 'song' : 0 : minutes ? Date.now() + minutes * 60_000 : 0;
+  if (minutes !== 'song' && minutes) sleepTimeout = window.setTimeout(checkSleep, minutes * 60_000);
   reconcileNext();
   changed();
 }
 function checkSleep() {
-  if (!sleepUntil || Date.now() < sleepUntil) return false;
+  if (!sleepUntil || sleepUntil === 'song' || Date.now() < sleepUntil) return false;
   sleepAfter(0);
   stolen = null;
   if (s.on) here.toggle(); else cancelPendingPlay();
@@ -227,6 +229,7 @@ function newLine(): PlaySession {
 /** 页面照正在用的列表显示。 */
 function show() {
   if (!line) return;
+  if (endKey && endKey !== line.on?.key) sleepAfter(0);
   if (listen && source && sourceFallback && line.list) {
     source = { ...source, name: line.list };
     sourceFallback = false;
@@ -239,6 +242,7 @@ function show() {
 /** 换一张列表。原来那张留在服务端，能放回；同一个来源重新点的不留。 */
 function use(x: PlaySession) {
   discardNext();
+  if (endKey) sleepAfter(0);
   const old = line, same = old?.source;
   old?.leave();
   line = x;
@@ -265,7 +269,7 @@ export async function bindPlayer(session: Session | null) {
   discardNext();
   const preserve = sameUser && !!hereSong(s) && !ownerChanged;
   if (hereSong(s)) keep();
-  sleepAfter(0);
+  if (!preserve) sleepAfter(0);
   recent = [];
   source = undefined;
   sourceFallback = false;
@@ -662,7 +666,7 @@ function prediction() {
   const on = loaded || (status.ready ? recovery.key : '');
   if (!line || !version || !current || !owner || owner.startsWith('legacy:') || !audio || !on || on !== current.key ||
       pageLeft || checkingOwner || clearedLoad === loadID || choosingList || cancelReceive || mvHasKeys || currentPick() !== HERE || wireless(audio) ||
-      prefs.network === 'off' || !s.total || (sleepUntil && sleepUntil <= Date.now() + s.total - where())) return;
+      prefs.network === 'off' || !s.total || (sleepUntil === 'song' || sleepUntil && sleepUntil <= Date.now() + s.total - where())) return;
   const turn = line.next(false);
   if (typeof turn !== 'object' || (line.mode === 'shuffle' && turn.to < line.i)) return;
   const song = line.songs[turn.to];
@@ -876,7 +880,18 @@ function element() {
       savePlaylistPosition();
     }
   });
-  a.addEventListener('ended', () => { if (!loaded || s.reconnecting || checkSleep()) return; yieldNetwork(); savePlaylistPosition(true,true); go(1,false); });
+  a.addEventListener('ended', () => {
+    if (!loaded || s.reconnecting || checkSleep()) return;
+    yieldNetwork();
+    savePlaylistPosition(true, true);
+    if (endKey === loaded) {
+      sleepAfter(0);
+      stolen = null;
+      park();
+      return;
+    }
+    go(1, false);
+  });
   a.addEventListener('error', () => { void broken(a, a.error?.code); });
   const remoteChanged = () => {
     if (!wireless(a)) return;
@@ -1118,7 +1133,7 @@ async function broken(a: HTMLAudioElement, code?: number) {
   missed++;
   if (x.online || missed === 1) say(`《${x.title}》${why}`);
   const last = missed >= Math.min(5, s.count);
-  if (!last && s.on && (!listen || autoAdvance)) {
+  if (!last && !endKey && s.on && (!listen || autoAdvance)) {
     const was = x.key;
     const t = await line?.seek(1, true).catch(() => 'end' as const);
     if (load !== loadID || action !== intent) return;
@@ -1133,6 +1148,7 @@ async function broken(a: HTMLAudioElement, code?: number) {
 function start(i: number, at = 0, sound = true, automatic = false) {
   const x = line?.songs[i];
   if (!line || !x) return;
+  if (endKey && endKey !== x.key) sleepAfter(0);
   const next = status.ready && sound && !at ? prediction() : undefined;
   stableAt = undefined;
   autoAdvance = automatic;
@@ -1452,11 +1468,13 @@ export const here = {
     if (x !== hereSong(s)) { line.remove(x); return; }
     if (s.count < 2) { here.stop(); return; }
     newIntent();
+    if (endKey) sleepAfter(0);
     const on = s.on, then = line.removeOn();
     if (then === 'play') start(line.i, 0, on); else if (then === 'stop') park();
   },
   stop() {
-    if (listen) { sleepAfter(0); source = undefined; sourceFallback = false; changed(); }
+    sleepAfter(0);
+    if (listen) { source = undefined; sourceFallback = false; changed(); }
     newIntent();
     claim();
     line?.leave();

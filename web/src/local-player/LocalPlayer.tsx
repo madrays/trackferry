@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, type Device, type Session } from '../api';
-import { here, hereNow, hereRates, useHere, useSleepUntil, sleepAfter } from '../here';
+import { here, hereNow, hereRates, useHere } from '../here';
 import { Home } from '../pages/Home';
 import { Library } from '../pages/Library';
 import { Search, resetSearch } from '../pages/Search';
@@ -25,7 +25,7 @@ import { Sheet } from '../components/Sheet';
 import { MyAccountCard } from '../components/MyAccount';
 import { EQPicker } from '../components/Speaker';
 import { PreloadOptions } from '../components/PreloadCard';
-import { Recent, icon } from './PlayerTools';
+import { Recent, Timer, icon } from './PlayerTools';
 import '../pages/settings.css';
 import './listen.css';
 
@@ -65,24 +65,6 @@ function More({ show, place, targets }: { show: (name: Panel) => void; place: Pl
         <svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
       </a>
     </li>)}</ul>}
-  </div>;
-}
-
-function Timer({ close }: { close: () => void }) {
-  const until = useSleepUntil();
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!until) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [until]);
-  return <div className="picks">
-    {until > 0 && <button onClick={() => { sleepAfter(0); close(); }}>
-      <span><b>取消定时</b><small>还剩 {Math.max(1, Math.ceil((until - now) / 60000))} 分钟</small></span>
-    </button>}
-    {[15, 30, 45, 60].map((minutes) => <button key={minutes} onClick={() => { sleepAfter(minutes); close(); }}>
-      <b>{minutes} 分钟后暂停</b>
-    </button>)}
   </div>;
 }
 
