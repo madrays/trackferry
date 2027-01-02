@@ -466,6 +466,7 @@ public sealed partial class ChartsPage : Page
                 playItem.Click += async (_, _) => await PlayFromEntryAsync(entry);
                 flyout.Items.Add(playItem);
 
+                if (entry.Track.CanPlay) Controls.MvMark.AddFavoriteMenuItem(flyout, entry.Track, _services);
                 if (entry.State == "library") Controls.MvMark.AddMenuItems(flyout, entry.Track, _services, moreBtn.XamlRoot);
 
                 var addItem = new MenuFlyoutItem { Text = "加入歌单…" };
@@ -508,7 +509,7 @@ public sealed partial class ChartsPage : Page
                 UpdateFocusCard(entryIdx);
                 await PlayFromEntryAsync(entry);
             };
-            if (entry.State == "library") Controls.MvMark.AttachContextMenu(rowBtn, entry.Track, _services);
+            if (entry.Track.CanPlay) Controls.MvMark.AttachContextMenu(rowBtn, entry.Track, _services);
 
             ChartRowsStack.Children.Add(rowBtn);
         }

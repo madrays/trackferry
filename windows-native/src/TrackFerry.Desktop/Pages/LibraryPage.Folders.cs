@@ -1034,10 +1034,13 @@ public sealed partial class LibraryPage
     {
         if (FolderTracksList.SelectionMode != ListViewSelectionMode.None) return;
         if ((args.OriginalSource as FrameworkElement)?.DataContext is not TrackItem track) return;
-        if (!MvAdmin.WantsMenu(track, _services)) return;
+        var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+        var wantsMv = MvAdmin.WantsMenu(track, _services);
+        if (!canFavorite && !wantsMv) return;
         args.Handled = true;
         var menu = new MenuFlyout();
-        MvMark.AddMenuItems(menu, track, _services, FolderTracksList.XamlRoot);
+        if (canFavorite) MvMark.AddFavoriteMenuItem(menu, track, _services);
+        if (wantsMv) MvMark.AddMenuItems(menu, track, _services, FolderTracksList.XamlRoot);
         menu.ShowAt(FolderTracksList, args.GetPosition(FolderTracksList));
     }
 

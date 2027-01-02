@@ -2130,8 +2130,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     };
 
     /// <summary>
-    /// 收藏 / 取消收藏当前这首：按界面上看到的状态翻转，心形立刻变，失败了再变回来。
-    /// 成功返回 null，失败返回原因。
+    /// 收藏 / 取消收藏当前这首：沙盒沿用即时翻转，真实模式查位置并在多处收藏时拒绝默认全撤。
+    /// 成功返回 null，失败或需要选位置时返回说明。
     /// </summary>
     public async Task<string?> ToggleCurrentFavoriteAsync(CancellationToken ct = default)
     {
@@ -2139,24 +2139,156 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         if (track is null) return "现在没有在放的歌";
         if (!track.CanPlay) return "这首歌暂不可播";
         if (track.Id.StartsWith("remote:", StringComparison.Ordinal)) return "这首是音箱自己在放的，不在曲库里，收藏不了";
-        var want = !track.IsFavorite;
-        RunOnUi(() => ApplyFavorite(track.Id, want));
-        string? error;
+        if (_repository.IsSandboxMode)
+        {
+            var want = !track.IsFavorite;
+            RunOnUi(() => ApplyFavorite(track.Id, want));
+            string? error;
+            try
+            {
+                error = await _repository.SetFavoriteAsync(track, want, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                error = "收藏没改成，再试一次";
+            }
+            catch
+            {
+                error = "连不上服务器，收藏没改成";
+            }
+            if (error is not null) RunOnUi(() => ApplyFavorite(track.Id, !want));
+            return error;
+        }
+
+        var step = await ToggleTrackFavoriteAsync(track, ct).ConfigureAwait(false);
+        return step.Kind switch
+        {
+            FavoriteStepKind.Completed => null,
+            FavoriteStepKind.NeedsRetry => step.Outcome?.Problems is { Length: > 0 } p ? $"收藏未完全同步。{p}" : step.Message,
+            _ => step.Message
+        };
+    }
+
+    /// <summary>
+    /// 对任意曲目发起收藏或取消收藏：只收藏在一处时直接移除，多处时返回 NeedsChoice，旧服缺位置时按全撤执行并写明提示。
+    /// </summary>
+    public async Task<FavoriteStepResult> ToggleTrackFavoriteAsync(TrackItem track, CancellationToken ct = default)
+    {
+        if (!track.CanPlay)
+            return new FavoriteStepResult(FavoriteStepKind.Failed, track.IsFavorite, "这首歌暂不可播");
+        if (track.Id.StartsWith("remote:", StringComparison.Ordinal))
+            return new FavoriteStepResult(FavoriteStepKind.Failed, track.IsFavorite, "这首是音箱自己在放的，不在曲库里，收藏不了");
+
+        var isFav = _repository.IsTrackFavorited(track);
+        if (!isFav)
+        {
+            return await SubmitFavoriteWriteAsync(track, desired: true, targets: null, ct: ct).ConfigureAwait(false);
+        }
+
+        FavoriteState state;
         try
         {
-            error = await _repository.SetFavoriteAsync(track, want, ct).ConfigureAwait(false);
+            state = await _repository.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            error = "收藏没改成，再试一次";
+            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, "收藏没改成，再试一次");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, ex.Message);
         }
         catch
         {
-            error = "连不上服务器，收藏没改成";
+            return new FavoriteStepResult(FavoriteStepKind.Failed, isFav, "无法读取收藏位置，请稍后再试");
         }
-        if (error is not null) RunOnUi(() => ApplyFavorite(track.Id, !want));
-        return error;
+
+        if (state.NeedsChoice)
+        {
+            SyncFavoriteState(track.Id, true);
+            return new FavoriteStepResult(
+                FavoriteStepKind.NeedsChoice,
+                IsFavorite: true,
+                Message: $"《{track.Title}》收藏在多个位置，请选择要移除的位置",
+                Choices: state.Locations,
+                Desired: false);
+        }
+
+        if (!state.IsFavorite && state.Locations.Count == 0)
+        {
+            SyncFavoriteState(track.Id, false);
+            return new FavoriteStepResult(FavoriteStepKind.Completed, IsFavorite: false, Message: $"已取消收藏《{track.Title}》");
+        }
+
+        var single = state.Locations.Count == 1 ? state.Locations[0] : null;
+        return await SubmitFavoriteWriteAsync(
+            track,
+            desired: false,
+            targets: single is null ? null : new[] { single.Id },
+            legacyAll: !state.HasLocations,
+            pickedName: single?.Name,
+            ct: ct).ConfigureAwait(false);
     }
+
+    /// <summary>提交一次指定或全量的收藏写入，支持基于上次结果仅重试失败位置。</summary>
+    public async Task<FavoriteStepResult> SubmitFavoriteWriteAsync(
+        TrackItem track,
+        bool desired,
+        IReadOnlyList<string>? targets = null,
+        bool legacyAll = false,
+        string? pickedName = null,
+        FavoriteWriteOutcome? previous = null,
+        CancellationToken ct = default)
+    {
+        FavoriteWriteOutcome outcome;
+        try
+        {
+            outcome = await _repository.WriteFavoriteAsync(track, desired, targets, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return new FavoriteStepResult(FavoriteStepKind.Failed, _repository.IsTrackFavorited(track), "收藏没改成，再试一次", Outcome: previous, Desired: desired);
+        }
+        catch
+        {
+            return new FavoriteStepResult(FavoriteStepKind.Failed, _repository.IsTrackFavorited(track), "连不上服务器，收藏没改成", Outcome: previous, Desired: desired);
+        }
+
+        var merged = previous is not null
+            ? previous.WithRetry(outcome, targets ?? Array.Empty<string>())
+            : outcome;
+        if (!merged.Confirmed || !string.IsNullOrEmpty(merged.Error))
+        {
+            return new FavoriteStepResult(
+                FavoriteStepKind.Failed,
+                _repository.IsTrackFavorited(track),
+                merged.Error ?? "收藏没改成，再试一次",
+                Outcome: previous,
+                Desired: desired);
+        }
+
+        SyncFavoriteState(track.Id, merged.IsFavorite);
+        if (merged.Incomplete)
+        {
+            return new FavoriteStepResult(
+                FavoriteStepKind.NeedsRetry,
+                merged.IsFavorite,
+                $"《{track.Title}》的收藏没有全部完成",
+                Outcome: merged,
+                Desired: desired,
+                LegacyAll: legacyAll);
+        }
+
+        return new FavoriteStepResult(
+            FavoriteStepKind.Completed,
+            merged.IsFavorite,
+            FavoriteMessages.FormatSuccess(track, desired, merged, legacyAll, pickedName),
+            Outcome: merged,
+            Desired: desired,
+            LegacyAll: legacyAll);
+    }
+
+    public void SyncFavoriteState(string trackId, bool favorite) => RunOnUi(() => ApplyFavorite(trackId, favorite));
 
     private void ApplyFavorite(string trackId, bool favorite)
     {

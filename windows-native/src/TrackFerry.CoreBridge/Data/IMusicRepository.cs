@@ -34,6 +34,19 @@ public interface IMusicRepository
 
     Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default);
 
+    bool IsTrackFavorited(TrackItem track) => track.IsFavorite;
+
+    Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default)
+        => Task.FromResult(new FavoriteState(IsTrackFavorited(track), Array.Empty<FavoriteLocation>(), HasLocations: false));
+
+    async Task<FavoriteWriteOutcome> WriteFavoriteAsync(TrackItem track, bool favorite, IReadOnlyList<string>? targets = null, CancellationToken ct = default)
+    {
+        var error = await SetFavoriteAsync(track, favorite, ct).ConfigureAwait(false);
+        return error is null
+            ? new FavoriteWriteOutcome(true, favorite, Array.Empty<FavoriteWriteTarget>(), HasTargets: false)
+            : new FavoriteWriteOutcome(false, IsTrackFavorited(track), Array.Empty<FavoriteWriteTarget>(), HasTargets: false, Error: error);
+    }
+
     /// <summary>把这首歌的收藏设成指定状态。成功返回 null，失败返回能直接给人看的原因。</summary>
     async Task<string?> SetFavoriteAsync(TrackItem track, bool favorite, CancellationToken ct = default)
     {

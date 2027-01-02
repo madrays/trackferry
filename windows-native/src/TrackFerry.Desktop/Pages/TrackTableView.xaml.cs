@@ -38,13 +38,20 @@ public sealed partial class TrackTableView : UserControl
         {
             _services.MvTracks.Changed -= MarkMvs;
             _services.MvTracks.Changed += MarkMvs;
+            _services.FavoriteChanged -= OnFavoriteChanged;
+            _services.FavoriteChanged += OnFavoriteChanged;
+            _services.ThemeManager.ThemeChanged -= OnThemeChanged;
+            _services.ThemeManager.ThemeChanged += OnThemeChanged;
             MarkMvs();
+            MarkFavorites();
             ViewModel.DisplayedTracks.CollectionChanged += OnRowsChanged;
             QueueRowNumbers();
         };
         Unloaded += (_, _) =>
         {
             _services.MvTracks.Changed -= MarkMvs;
+            _services.FavoriteChanged -= OnFavoriteChanged;
+            _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             ViewModel.DisplayedTracks.CollectionChanged -= OnRowsChanged;
             TracksListView.LayoutUpdated -= RefreshRowNumbers;
             _opening?.Cancel();
@@ -82,6 +89,49 @@ public sealed partial class TrackTableView : UserControl
     {
         if (FindDescendant<Button>(root, "RowMvMark") is { } mark)
             MvMark.Apply(mark, track, !_picking && _services.MvTracks.Has(track.Id));
+    }
+
+    private void OnFavoriteChanged(object? sender, (string TrackId, bool IsFavorite) e)
+        => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) MarkFavorites(e.TrackId); });
+
+    private void OnThemeChanged(object? sender, TrackFerry.Desktop.Design.ThemePreset e)
+        => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) MarkFavorites(); });
+
+    private void MarkFavorites(string? onlyTrackId = null)
+    {
+        if (TracksListView.ItemsPanelRoot is not Panel panel) return;
+        foreach (var child in panel.Children)
+        {
+            if (child is ListViewItem { ContentTemplateRoot: { } root } row &&
+                TracksListView.ItemFromContainer(row) is TrackItem track &&
+                (onlyTrackId is null || track.Id == onlyTrackId))
+            {
+                MarkFavorite(root, track);
+            }
+        }
+    }
+
+    private void MarkFavorite(DependencyObject root, TrackItem track)
+    {
+        if (FindDescendant<Button>(root, "RowFavoriteButton") is not { } btn) return;
+        var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+        btn.Visibility = canFavorite ? Visibility.Visible : Visibility.Collapsed;
+        if (!canFavorite) return;
+        var isFav = _services.IsTrackFavorited(track);
+        ToolTipService.SetToolTip(btn, isFav ? "取消收藏" : "收藏");
+        if (FindDescendant<MorphIcon>(root, "RowFavoriteIcon") is { } icon)
+        {
+            var palette = _services.ThemeManager.CurrentPalette;
+            icon.SetActive(isFav);
+            icon.Foreground = new SolidColorBrush(isFav ? palette.Heart : palette.Ink2);
+        }
+    }
+
+    private async void OnRowFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track) return;
+        if (_services.MainWindow is { } main) await main.HandleFavoriteAsync(track);
+        else await _services.PlaybackStore.ToggleTrackFavoriteAsync(track);
     }
 
     private void OnRowMvClick(object sender, RoutedEventArgs e)
@@ -230,6 +280,7 @@ public sealed partial class TrackTableView : UserControl
                 srcIcon.SetSource(track.IsMissing ? null : srcKey, track.Origin, size: 13);
             }
             MarkMv(root, track);
+            MarkFavorite(root, track);
         }
     }
 
@@ -414,7 +465,11 @@ public sealed partial class TrackTableView : UserControl
         };
         flyout.Items.Add(playNow);
 
-        if (selected.Count == 1) MvMark.AddMenuItems(flyout, primary, _services, TracksListView.XamlRoot);
+        if (selected.Count == 1)
+        {
+            MvMark.AddFavoriteMenuItem(flyout, primary, _services);
+            MvMark.AddMenuItems(flyout, primary, _services, TracksListView.XamlRoot);
+        }
 
         var playNext = new MenuFlyoutItem { Text = "下一首播放" };
         playNext.Click += async (_, _) =>

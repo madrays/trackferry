@@ -63,6 +63,7 @@ public sealed partial class DiscoverHomePage : Page
             _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
+            _services.FavoriteChanged -= OnFavoriteChanged;
         };
     }
 
@@ -159,6 +160,8 @@ public sealed partial class DiscoverHomePage : Page
         _services.ThemeManager.ThemeChanged += OnThemeChanged;
         _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
         _services.CoreRepository.LibraryChanged += OnLibraryChanged;
+        _services.FavoriteChanged -= OnFavoriteChanged;
+        _services.FavoriteChanged += OnFavoriteChanged;
 
         ApplyPaletteBrushes();
         SyncHeroCard();
@@ -602,6 +605,9 @@ public sealed partial class DiscoverHomePage : Page
     private bool _picksPending;
     private bool _picksDrawn;
 
+    private void OnFavoriteChanged(object? sender, (string TrackId, bool IsFavorite) e)
+        => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) UpdatePickFavorite(e.TrackId, e.IsFavorite); });
+
     private void UpdatePickFavorite(string trackId, bool favorite)
     {
         var index = _quickPicks.FindIndex(track => track.Id == trackId);
@@ -610,25 +616,26 @@ public sealed partial class DiscoverHomePage : Page
         if (_pickHearts.TryGetValue(trackId, out var update)) update(favorite);
     }
 
-    private async Task SetPickFavoriteAsync(TrackItem track, bool favorite)
+    private async Task SetPickFavoriteAsync(TrackItem track)
     {
         if (!_pendingFavorites.Add(track.Id)) return;
         var batch = _quickPicks;
         var repository = _services.ActiveRepository;
         try
         {
-            var store = _services.PlaybackStore;
-            var current = store.CurrentTrack;
-            if (current?.Id == track.Id && current.IsFavorite == favorite)
+            bool? confirmed;
+            if (_services.MainWindow is { } main)
             {
-                UpdatePickFavorite(track.Id, favorite);
-                return;
+                confirmed = await main.HandleFavoriteAsync(track);
             }
-            var error = current?.Id == track.Id ? await store.ToggleCurrentFavoriteAsync()
-                : await repository.SetFavoriteAsync(track, favorite);
+            else
+            {
+                var step = await _services.PlaybackStore.ToggleTrackFavoriteAsync(track);
+                confirmed = step.Kind == FavoriteStepKind.Completed ? step.IsFavorite : null;
+            }
             if (!IsLoaded || !ReferenceEquals(repository, _services.ActiveRepository)) return;
-            if (error != null) _services.MainWindow?.ShowToast(error, MainWindow.ToastKind.Error);
-            else if (ReferenceEquals(batch, _quickPicks)) UpdatePickFavorite(track.Id, favorite);
+            if (confirmed.HasValue && ReferenceEquals(batch, _quickPicks))
+                UpdatePickFavorite(track.Id, confirmed.Value);
         }
         catch (Exception)
         {
@@ -761,7 +768,8 @@ public sealed partial class DiscoverHomePage : Page
             Grid.SetColumn(dur, 3);
             grid.Children.Add(dur);
 
-            var favoriteIcon = new MorphIcon { Kind = IconKind.Favorite, Active = t.IsFavorite, ActionSubject = $"《{t.Title}》", Size = 13 };
+            var isFav = _services.IsTrackFavorited(t);
+            var favoriteIcon = new MorphIcon { Kind = IconKind.Favorite, Active = isFav, ActionSubject = $"《{t.Title}》", Size = 13 };
             var hovered = false;
             var favBtn = new Button
             {
@@ -779,10 +787,10 @@ public sealed partial class DiscoverHomePage : Page
                 ShowHeart();
             }
             _pickHearts[t.Id] = UpdateHeart;
-            UpdateHeart(t.IsFavorite);
+            UpdateHeart(isFav);
             favBtn.GotFocus += (_, _) => ShowHeart();
             favBtn.LostFocus += (_, _) => ShowHeart();
-            favBtn.Click += async (_, _) => await SetPickFavoriteAsync(t, !favoriteIcon.Active);
+            favBtn.Click += async (_, _) => await SetPickFavoriteAsync(t);
             Grid.SetColumn(favBtn, 4);
             grid.Children.Add(favBtn);
 

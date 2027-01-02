@@ -104,14 +104,30 @@ internal static class MvMark
         }
     }
 
+    public static void AddFavoriteMenuItem(MenuFlyout menu, TrackItem track, AppServices services)
+    {
+        if (!track.CanPlay || track.Id.StartsWith("remote:", StringComparison.Ordinal)) return;
+        var isFav = services.IsTrackFavorited(track);
+        var item = new MenuFlyoutItem { Text = isFav ? "取消收藏" : "收藏" };
+        item.Click += async (_, _) =>
+        {
+            if (services.MainWindow is { } main) await main.HandleFavoriteAsync(track);
+            else await services.PlaybackStore.ToggleTrackFavoriteAsync(track);
+        };
+        menu.Items.Add(item);
+    }
+
     public static void AttachContextMenu(FrameworkElement row, TrackItem track, AppServices services)
     {
         row.RightTapped += (_, args) =>
         {
-            if (!MvAdmin.WantsMenu(track, services)) return;
+            var canFavorite = track.CanPlay && !track.Id.StartsWith("remote:", StringComparison.Ordinal);
+            var wantsMv = MvAdmin.WantsMenu(track, services);
+            if (!canFavorite && !wantsMv) return;
             args.Handled = true;
             var menu = new MenuFlyout();
-            MvAdmin.AddMenuItems(menu, track, services, row.XamlRoot);
+            if (canFavorite) AddFavoriteMenuItem(menu, track, services);
+            if (wantsMv) MvAdmin.AddMenuItems(menu, track, services, row.XamlRoot);
             menu.ShowAt(row, args.GetPosition(row));
         };
     }

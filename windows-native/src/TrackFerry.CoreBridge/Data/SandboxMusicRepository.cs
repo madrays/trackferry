@@ -391,6 +391,36 @@ public sealed class SandboxMusicRepository : IMusicRepository
         return Task.CompletedTask;
     }
 
+    public bool IsTrackFavorited(TrackItem track)
+    {
+        lock (_sync)
+        {
+            var idx = _tracks.FindIndex(t => t.Id == track.Id);
+            return idx >= 0 ? _tracks[idx].IsFavorite : track.IsFavorite;
+        }
+    }
+
+    public Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default)
+    {
+        var on = IsTrackFavorited(track);
+        var locations = on ? new[] { new FavoriteLocation("local", "TrackFerry 本地") } : Array.Empty<FavoriteLocation>();
+        return Task.FromResult(new FavoriteState(on, locations, HasLocations: true));
+    }
+
+    public Task<FavoriteWriteOutcome> WriteFavoriteAsync(TrackItem track, bool favorite, IReadOnlyList<string>? targets = null, CancellationToken ct = default)
+    {
+        lock (_sync)
+        {
+            var idx = _tracks.FindIndex(t => t.Id == track.Id);
+            if (idx < 0)
+            {
+                return Task.FromResult(new FavoriteWriteOutcome(false, track.IsFavorite, Array.Empty<FavoriteWriteTarget>(), HasTargets: false, Error: "收藏没改成，再试一次"));
+            }
+            _tracks[idx] = _tracks[idx] with { IsFavorite = favorite };
+            return Task.FromResult(new FavoriteWriteOutcome(true, favorite, new[] { new FavoriteWriteTarget("local", "TrackFerry 本地", "changed") }, HasTargets: true));
+        }
+    }
+
     public Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default)
     {
         lock (_sync)
