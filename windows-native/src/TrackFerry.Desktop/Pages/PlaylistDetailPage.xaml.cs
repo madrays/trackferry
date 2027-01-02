@@ -140,6 +140,8 @@ public sealed partial class PlaylistDetailPage : Page
             PlayPlaylistBtn.Visibility = playable ? Visibility.Visible : Visibility.Collapsed;
             PushPlaylistBtn.Visibility = playable && _services.CanUseHomeControl ? Visibility.Visible : Visibility.Collapsed;
             PlaylistActions.Visibility = Visibility.Visible;
+            FollowButton.Visibility = _services.CanFollow ? Visibility.Visible : Visibility.Collapsed;
+            FollowButton.Content = _services.FollowLabel(_playlistId);
             SyncButton.Visibility = _playlist.IsReadOnly && _playlist.Id.StartsWith("mirror:", StringComparison.Ordinal) &&
                 _services.CanSettings && !_services.IsSandboxMode && HttpTrackFerryApiClient.CanSync(_services.CurrentMe)
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -228,6 +230,13 @@ public sealed partial class PlaylistDetailPage : Page
     {
         if (_playlist is null) return;
         await LibraryPage.ExportPlaylistWithPickerAsync(this, _playlist.Id, _playlist.Name);
+    }
+
+    private async void OnFollow(object sender, RoutedEventArgs e)
+    {
+        if (_playlist == null) return;
+        await _services.ChangeFollowAsync(this, _playlist.Id, _playlist.Name);
+        FollowButton.Content = _services.FollowLabel(_playlistId);
     }
 
     private async void OnSyncChange(object sender, RoutedEventArgs e)

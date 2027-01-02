@@ -92,6 +92,7 @@ public sealed partial class AppServices
     /// <summary>主窗口最小化或收进托盘就停下，不转成只放声音。</summary>
     internal void SetWindowShown(bool shown)
     {
+        if (_windowShown != shown) RestartDownloads();
         _windowShown = shown;
         Mv.SetVisible(_windowShown && !_sessionLocked);
     }
@@ -103,6 +104,7 @@ public sealed partial class AppServices
         else if (args.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock or Microsoft.Win32.SessionSwitchReason.ConsoleConnect
             or Microsoft.Win32.SessionSwitchReason.RemoteConnect) _sessionLocked = false;
         else return;
+        RestartDownloads();
         Mv.SetVisible(_windowShown && !_sessionLocked);
         MainWindow?.UpdateSleepTimerVisibility();
     });

@@ -85,6 +85,10 @@ public sealed partial class DownloadsPage : Page
         {
             if (!_services.IsSandboxMode)
             {
+                var follows = _services.Following;
+                FollowingPanel.Visibility = follows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                FollowingList.ItemsSource = follows;
+                FollowingList.SelectedIndex = follows.Length > 0 ? 0 : -1;
                 var failed = _services.CoreRepository.FailedDownloads();
                 FailedItems.ItemsSource = failed;
                 FailedItems.SelectedIndex = failed.Count > 0 ? 0 : -1;
@@ -154,6 +158,13 @@ public sealed partial class DownloadsPage : Page
             _saving = false;
             EnableEditing(true);
         }
+    }
+
+    private async void OnStopFollowing(object sender, RoutedEventArgs e)
+    {
+        if (FollowingList.SelectedItem is not DownloadFollow follow || !_services.Following.Contains(follow)) return;
+        await _services.ChangeFollowAsync(this, follow.Id, follow.Name);
+        await RefreshAsync();
     }
 
     private async void OnRemoveDownload(object sender, RoutedEventArgs e)

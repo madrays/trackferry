@@ -156,6 +156,8 @@ public sealed partial class LibraryPage : Page
         SyncPlaylistBtn.Visibility = mode == "playlists" && _services.CanSettings && !_services.IsSandboxMode &&
             HttpTrackFerryApiClient.CanSync(_services.CurrentMe) ? Visibility.Visible : Visibility.Collapsed;
         ImportPlaylistTopBtn.Visibility = mode == "playlists" ? Visibility.Visible : Visibility.Collapsed;
+        FollowFavoritesBtn.Visibility = mode == "favorites" && _services.CanFollow ? Visibility.Visible : Visibility.Collapsed;
+        FollowFavoritesBtn.Content = _services.FollowLabel("favorites");
         ExportFavoritesTopBtn.Visibility = mode == "favorites" ? Visibility.Visible : Visibility.Collapsed;
 
         LoadingRing.IsActive = true;
@@ -736,6 +738,12 @@ public sealed partial class LibraryPage : Page
         {
             await _services.PlaybackStore.PlayQueueAsync(_wallRandomPicks);
         }
+    }
+
+    private async void OnFollowFavorites(object sender, RoutedEventArgs e)
+    {
+        await _services.ChangeFollowAsync(this, "favorites", "我的收藏");
+        FollowFavoritesBtn.Content = _services.FollowLabel("favorites");
     }
 
     private async void OnSyncPlaylist(object sender, RoutedEventArgs e)

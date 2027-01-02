@@ -715,6 +715,7 @@ public sealed partial class MainWindow : Window
         var store = _services.PlaybackStore;
         store.SyncFromClock();
         _services.TickMv();
+        _services.CheckDownloads();
         _services.Smtc?.SyncTimeline();
         _services.DesktopLyricsWindow?.RenderFrame();
 

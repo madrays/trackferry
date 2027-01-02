@@ -126,6 +126,27 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Fact]
+    public async Task AutomaticDownloadsWaitForUnmeteredAndKeepRemovedSongs()
+    {
+        using var s = new Scene();
+        var task = await s.Repo.EnqueueDownloadAsync(Wma, AudioQuality.Original);
+        var count = s.Http.WmaRequests.Count;
+        var pending = await s.Repo.PlanDownloadsAsync([Wma with { Id = "999" }]);
+        foreach (var connection in new[] { PreloadConnection.Unknown, PreloadConnection.Metered, PreloadConnection.Restricted, PreloadConnection.Offline })
+        {
+            s.Network = connection;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Repo.DownloadAsync(pending, default, automatic: true));
+        }
+        Assert.Equal(count, s.Http.WmaRequests.Count);
+        s.Network = PreloadConnection.Unmetered;
+        await s.Repo.DownloadAsync(pending, default, automatic: true);
+        Assert.Contains(task, await s.Repo.GetDownloadTasksAsync());
+        Assert.Empty((await s.Repo.PlanDownloadsAsync(pending.Pending)).Pending);
+        s.Cache.Bind("demo:9");
+        Assert.Single((await s.Repo.PlanDownloadsAsync(pending.Pending)).Pending);
+    }
+
+    [Fact]
     public async Task DownloadPlanOnlyTakesEligibleSongsFromFilteredChart()
     {
         using var s = new Scene();

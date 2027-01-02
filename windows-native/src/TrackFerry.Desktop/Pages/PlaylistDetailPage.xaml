@@ -61,6 +61,7 @@
                         <Button Style="{StaticResource TfActionIconStyle}" Padding="15,3" Click="OnExportPlaylistClick" BorderBrush="{ThemeResource TfLineBrush}">
                             <TextBlock Text="导出整张歌单" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
+                        <Button x:Name="FollowButton" Style="{StaticResource TfSecondaryButtonStyle}" Click="OnFollow" Visibility="Collapsed" />
                         <DropDownButton x:Name="SyncButton" Content="管理同步" Visibility="Collapsed">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>

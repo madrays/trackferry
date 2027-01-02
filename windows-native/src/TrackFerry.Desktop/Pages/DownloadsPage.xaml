@@ -88,6 +88,10 @@
                             <TextBlock Text="更改后，新下载和播放缓存放在所选目录的 TrackFerry 文件夹中。原有下载留在原处，仍可播放。" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TfInk2Brush}" />
                         </StackPanel>
                     </Border>
+                    <StackPanel x:Name="FollowingPanel" Spacing="6" Visibility="Collapsed">
+                        <ComboBox x:Name="FollowingList" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
+                        <Button Content="停止自动下载" Click="OnStopFollowing" />
+                    </StackPanel>
                     <StackPanel x:Name="RetryPanel" Spacing="6" Visibility="Collapsed">
                         <TextBlock Text="本次未完成 · 选择后按原方式重试" TextWrapping="Wrap" />
                         <ComboBox x:Name="FailedItems" DisplayMemberPath="Description" HorizontalAlignment="Stretch" />
