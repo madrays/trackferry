@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { features, webEntry, noDownload } from './features.ts';
 import { launchBrowser } from './browser.mjs';
 
 const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
@@ -14,7 +15,7 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(() => browser?.close());
 
-async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin = true, present = 0 } = {}) {
+async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin = true, alarms = '*', mode = 'home_control', present = 0 } = {}) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, serviceWorkers: 'block', colorScheme: theme });
   const errors = [], sent = [], entries = songs(n), reads = [];
   page.setDefaultTimeout(6000);
@@ -66,7 +67,7 @@ async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin =
     if (url.startsWith('/api/lists/') && !url.endsWith('cover')) return route.fulfill({ json: { list, entries, tracks: [], summary } });
     const json = {
       '/api/session': { authenticated: true, user: { id: 1, name: '演示', role: admin ? 'admin' : 'member' }, server_id: 'demo',
-        experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: admin, alarm_devices: '*' }, build: { version: 'test' } },
+        experience: { mode, policy: 'switchable', can_change_mode: true }, can: { settings: admin, alarm_devices: alarms }, build: { version: 'test' } },
       '/api/sources/subsonic': { max: 8, servers: [{ id: 'one', name: '海湾电台', source: 'subsonic-one', url: 'https://demo.invalid', user: 'demo',
         keep: true, keep_mp3: false, cast_mp3: false, added_ms: Date.now(), health: { enabled: true, ok: 12, failed: 0, last_at_ms: Date.now(), last_ms: 190 } }] },
       '/api/cache': cache, '/api/storage': { data: { dir: '/data' }, parts: [], songs: cache, songs_place: { place: 'cache', can_cache: true },
@@ -286,4 +287,61 @@ test('单曲菜单能直接提交，转存设置保留扫描控制', async (t) =
   assert.deepEqual(sent[0].body.songs.map((s) => s.key), ['demo:0']);
   await page.goto('http://localhost/#/account/acquire');
   await page.locator('#set-acquire.open .acq-opt [role=switch]').first().waitFor();
+});
+
+test('功能目录从设置行进入对应卡片、传声弹层和闹钟页', async (t) => {
+  const destinations = {
+    acquire: '#set-acquire.open .acq-opt [role=switch]',
+    'folders-view': '#set-folders-view.open .st-body',
+    announce: 'dialog.announce-sheet .announce-ball', alarms: '.alarms-wrap',
+  };
+  for (const f of features.filter(f => f.surface === 'settings')) {
+    const { page } = await open(t, 'account');
+    const button = page.locator(`#set-${f.id} .st-toggle`);
+    await button.waitFor();
+    webEntry(f.id, await button.count());
+    await button.click();
+    await page.locator(destinations[f.id]).first().waitFor();
+  }
+  const personal = await open(t, 'more', { mode: 'local_player' });
+  const field = personal.page.locator('.more-head input[type=search]');
+  for (const id of [...Object.keys(destinations), 'servers']) {
+    await field.fill(id);
+    await personal.page.locator('.st-results').waitFor();
+    assert.equal(await personal.page.locator('.st-results button').count(), 0, `web localPlayer ${id}`);
+  }
+  for (const granted of [false, true]) {
+    const { page } = await open(t, 'account', { admin: false, alarms: granted ? ['one'] : [] });
+    await page.locator('#set-announce .st-toggle').waitFor();
+    assert.equal(await page.locator('#set-acquire,#set-folders-view,#set-servers').count(), 0);
+    const alarm = page.locator('#set-alarms .st-toggle');
+    assert.equal(await alarm.count(), Number(granted));
+    if (granted) {
+      await alarm.click();
+      await page.locator(destinations.alarms).waitFor();
+    }
+  }
+});
+
+test('功能目录核对单曲去向和服务器缓存开关', async (t) => {
+  const { page, sent } = await open(t, 'library/playlist/local:1', { present: 1 });
+  await page.locator('.entry .track-more').first().click();
+  await noDownload(page.locator('dialog.track-menu-sheet'), 'song.download');
+  await page.keyboard.press('Escape');
+  await page.locator('.entry .track-more').nth(1).click();
+  const action = page.locator('dialog.track-menu-sheet .picks button').filter({ hasText: /转存|下载|缓存/ });
+  await action.waitFor();
+  assert.equal(await action.locator('b').innerText(), webEntry('song.acquire', await action.count()));
+  await action.click();
+  await page.locator('.play-act').waitFor();
+  assert.equal(sent[0].url, '/api/acquire/tasks');
+  assert.deepEqual(sent[0].body.songs.map(s => s.key), ['demo:1']);
+
+  await page.goto('http://localhost/#/account/servers');
+  const row = page.locator('#set-servers .srv-opts li').filter({ has: page.getByRole('switch') });
+  await row.waitFor();
+  assert.equal(await row.locator('.srv-opt-text b').innerText(), webEntry('server.cache', await row.count()));
+  const change = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/sources/subsonic/one/keep'));
+  await row.locator('label.switch').click();
+  assert.deepEqual((await change).postDataJSON(), { keep: false });
 });

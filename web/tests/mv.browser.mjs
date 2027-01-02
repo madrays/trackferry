@@ -8,6 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { webEntry, noDownload } from './features.ts';
 import { launchBrowser } from './browser.mjs';
 import { NAS } from './nas.mjs';
 
@@ -201,6 +202,25 @@ const still = async (page, what) => { await page.waitForTimeout(120); const a = 
 const moves = async (page, what) => { const a = await flies(page); await page.waitForTimeout(400); const b = await flies(page); assert.ok(b[0].x < a[0].x - 10, what); };
 
 const checks = {
+  async 功能目录播放页和本机队列() {
+    const { page, close } = await open('#/home');
+    await page.locator('.ctl-list').click();
+    await page.locator('.q-now .q-song').waitFor();
+    await noDownload(page.getByRole('dialog'), 'queue.download');
+    await page.keyboard.press('Escape');
+    const button = page.locator('.mv-tag-big');
+    await button.waitFor();
+    webEntry('player.mv', await button.count());
+    await button.click();
+    await page.locator('.mv').waitFor();
+    assert.ok(state.asked.includes('/api/mv/1'), 'web withMv player.mv 应打开当前歌');
+    await close();
+    state = { ...fresh(), mvs: {} };
+    const empty = await open('#/home');
+    await empty.page.locator('.ctl-list').waitFor();
+    assert.equal(await empty.page.locator('.mv-tag-big').count(), 0);
+    await empty.close();
+  },
   async 文件夹视频筛选和选集() {
     const { page, video, close } = await open('#/home');
     await playSong(page);
