@@ -70,6 +70,7 @@ class SettingsFreshnessTest {
                 path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" -> """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
                 path.startsWith("/api/client/v1/playlists/") -> followed
+                path == "/api/client/v1/download/64" -> { release.await(15, TimeUnit.SECONDS); "fLaC0123456789" }
                 path == "/api/playing" -> """{"single":true,"pool":"library","hours":3}"""
                 path == "/api/config/import" -> """{"applied_settings":3}"""
                 path == "/api/takeover/runs" -> """{"stream_ready":true,"runs":[]}"""
@@ -253,6 +254,24 @@ class SettingsFreshnessTest {
         until { count("GET /api/client/v1/download/42") == 1 && app.networkRepository.offlineDownloads.state.value.active == null }
         assertEquals(1, calls.count { "/download/" in it })
         assertEquals(0, count("GET /api/acquire"))
+    }
+
+    @Test fun removingTheOldBitrateDoesNotCancelAnOriginalInFlight() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320, wifiOnlyLosslessDownload = false))
+        val repo = app.networkRepository
+        val song = librarySong.copy(id = "64", qualityLabel = "FLAC")
+        val cache = app.audioCacheManager
+        val old = cache.putLocalFile(song.id, ByteArray(16), "192", isPinned = true)
+        kotlinx.coroutines.runBlocking {
+            repo.queueDownloads(listOf(song), repo.ListSession(), setOf(song.id))
+        }
+        until { count("GET /api/client/v1/download/64") == 1 }
+        repo.removeDownload(song.id, "192")
+        until { !old.exists() }
+        assertTrue(repo.offlineDownloads.contains(song.id))
+        release.countDown()
+        until { repo.offlineDownloads.state.value.active == null }
+        assertEquals(mapOf("original" to true), cache.pinnedVersions(song.id, "flac"))
     }
 
     @Test fun choosingTheOriginalOnlyOverridesThisDownload() {

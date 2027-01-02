@@ -1495,7 +1495,8 @@ class NetworkRepository(
         scope.launch(Dispatchers.IO) {
             synchronized(this@NetworkRepository) {
                 if (!session.current() || generation != syncGeneration.get()) return@launch
-                offlineDownloads.cancel(id)
+                // 指定副本已经落盘，仍在排队或取流的可能是同一首另存的原件。
+                if (quality == null) offlineDownloads.cancel(id)
                 val cache = audioCacheManagerProvider() ?: return@launch
                 cache.removePinned(id, quality)
                 updateDownload(id, cache.pinnedQualities(id).isNotEmpty(), generation)
