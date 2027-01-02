@@ -722,15 +722,6 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	var provisional int64
 	l.mu.Lock()
 	for _, t := range conflicts {
-		if t.Cue != nil && t.Cue.DTSFile != "" {
-			// A contradiction also invalidates the persisted permission after restart.
-			t.Cue.DTSFile = ""
-			if t.Cue.Version == "" {
-				t.Cue.CacheID = rand.Text()
-			}
-			changed = append(changed, t)
-			rep.Added++
-		}
 		if t.Cue != nil || files[t.FilePath].SongPath == t.Path {
 			continue
 		}

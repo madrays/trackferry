@@ -263,7 +263,9 @@ func (c *CueCache) OpenDTS(ctx context.Context, guid string, cue *media.Cue, dur
 		m.mu.RLock()
 		defer m.mu.RUnlock()
 		guard, seen := m.cue[guid]
-		return m.cl == client && (!seen || guard.dtsFile == cue.DTSFile)
+		// An incomplete scan keeps the old verified MP3 unchanged. Only
+		// a matching full listing can authorize the separate original.
+		return m.cl == client && seen && guard.listing == m.confirmedListing && guard.dtsFile == cue.DTSFile
 	}
 	if err != nil || !valid() {
 		return nil, "", ErrCueChanged

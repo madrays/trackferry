@@ -47,12 +47,13 @@ type Manager struct {
 	expired bool
 	lastErr string
 
-	lyrics        map[string]string
-	cue           map[string]cueGuard // also guards callers holding a pre-scan opener
-	cueListing    uint64
-	cueSlot       cueSlot
-	IndexedSingle func(guid, fileKey string) bool
-	IndexedCue    func(guid string) bool // persisted songs before the first listing
+	lyrics           map[string]string
+	cue              map[string]cueGuard // also guards callers holding a pre-scan opener
+	cueListing       uint64
+	confirmedListing uint64 // last stable listing committed by the library
+	cueSlot          cueSlot
+	IndexedSingle    func(guid, fileKey string) bool
+	IndexedCue       func(guid string) bool // persisted songs before the first listing
 }
 
 // NewManager loads a previous session from path.
@@ -515,6 +516,7 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 func (m *Manager) ConfirmOriginals(listed func(guid string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.confirmedListing = m.cueListing
 	for guid, guard := range m.cue {
 		if guard.listing != m.cueListing && listed(guid) {
 			delete(m.cue, guid)
