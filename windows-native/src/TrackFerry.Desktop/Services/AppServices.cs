@@ -27,6 +27,7 @@ public sealed partial class AppServices : IDisposable
         public bool WaterStageEnabled { get; set; } = true;
         public string[]? LibraryKinds { get; set; }
         public string? LibraryServer { get; set; }
+        public HashSet<string>? SpeakerSetupSeen { get; set; }
         public List<DownloadFollow>? Follows { get; set; }
         public OnlineSearchPreferences? OnlineSearch { get; set; }
         public PreloadOptions? Preload { get; set; }
@@ -1010,6 +1011,15 @@ public sealed partial class AppServices : IDisposable
         MainWindow?.DispatcherQueue.TryEnqueue(() => { if (IsCurrent(client)) SyncServerNetworkUrls(client, addresses); });
     }
 
+    private HashSet<string> _speakerSetupSeen = [];
+    internal bool CanOfferSpeakers => CanSettings && CurrentMe.User.IsAdmin && !IsSandboxMode &&
+        SearchScope.Length > 0 && !_speakerSetupSeen.Contains(SearchScope);
+
+    internal void FinishSpeakerGuide()
+    {
+        if (_speakerSetupSeen.Add(SearchScope)) SaveLocalPrefs();
+    }
+
     internal LocalAvatars Avatars { get; } = new(Path.GetDirectoryName(PrefsPath)!);
 
     internal void ForgetProfile(string scope)
@@ -1189,6 +1199,7 @@ public sealed partial class AppServices : IDisposable
             _preload = dto.Preload?.Sanitized() ?? new();
             _gainMode = Enum.IsDefined(dto.GainMode) ? dto.GainMode : ReplayGainMode.Off;
             _crossfadeMs = Math.Clamp(dto.CrossfadeMs, 0, 8000);
+            _speakerSetupSeen = dto.SpeakerSetupSeen ?? [];
             _follows = dto.Follows ?? [];
             _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
@@ -1225,6 +1236,7 @@ public sealed partial class AppServices : IDisposable
                 Shortcuts = _shortcuts,
                 LibraryKinds = _libraryKinds,
                 LibraryServer = _libraryServer,
+                SpeakerSetupSeen = _speakerSetupSeen,
                 Follows = _follows,
                 OnlineSearch = _onlineSearch,
                 Preload = _preload,

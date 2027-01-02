@@ -664,6 +664,7 @@ public sealed partial class SettingsPage : Page
             XiaomiMetaText.Text = snap.Xiaomi.Linked
                 ? $"小米 ID：{snap.Xiaomi.UserId} · 关联时间：{snap.Xiaomi.LinkedAt ?? "-"} · 令牌更新：{snap.Xiaomi.TokenObtainedAt ?? "-"}"
                 : "尚未关联小米账号";
+            ChooseSpeakersBtn.Visibility = snap.Xiaomi.Linked && !snap.Xiaomi.RelinkRequired ? Visibility.Visible : Visibility.Collapsed;
             XiaomiUnlinkBtn.Visibility = snap.Xiaomi.Linked ? Visibility.Visible : Visibility.Collapsed;
 
             // 8. 音箱取歌地址与在外地址
@@ -2200,6 +2201,11 @@ public sealed partial class SettingsPage : Page
         {
             NotifyFeedback(st?.Message ?? "小米账号登录失败。");
         }
+    }
+
+    private void OnChooseSpeakers(object sender, RoutedEventArgs e)
+    {
+        if (CanAdmin) OpenCard("speakers");
     }
 
     private async void OnUnlinkXiaomiClick(object sender, RoutedEventArgs e)

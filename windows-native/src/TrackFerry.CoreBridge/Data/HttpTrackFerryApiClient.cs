@@ -416,6 +416,20 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
 
     // ==================== 2. 小爱音箱与控制 ====================
 
+    public async Task<bool> NeedsSpeakerSetupAsync(ClientMeInfo me, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed || !me.CanUseHomeControl || !me.Can.Settings || !me.User.IsAdmin) return false;
+        var token = _bearerToken;
+        using var account = await GetJsonAsync("/api/xiaomi", ct);
+        if (account?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("account", out var info) || info.ValueKind != JsonValueKind.Object ||
+            !info.TryGetProperty("linked", out var linked) || linked.ValueKind != JsonValueKind.False ||
+            GetBool(info, "relink_required") || token != _bearerToken || !HomeControlAllowed) return false;
+        using var devices = await GetJsonAsync("/api/devices", ct);
+        return token == _bearerToken && HomeControlAllowed && devices?.RootElement is { ValueKind: JsonValueKind.Object } state &&
+            state.TryGetProperty("devices", out var rows) && rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() == 0;
+    }
+
     public async Task<IReadOnlyList<SpeakerDevice>> GetSpeakersAsync(CancellationToken ct = default)
     {
         try

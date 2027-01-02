@@ -89,6 +89,28 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task SetupRequiresKnownEmptyDevicesAndExplicitlyUnlinkedAdmin()
+    {
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var me = ClientMeInfo.DefaultAdmin;
+        Assert.False(await api.NeedsSpeakerSetupAsync(me with { User = me.User with { Role = "member" } }));
+        Assert.False(await api.NeedsSpeakerSetupAsync(me with { ExperienceMode = "local_player" }));
+        Assert.Empty(_calls);
+        var account = "{}";
+        var devices = """{"devices":[]}""";
+        _reply = path => (200, path == "/api/xiaomi" ? account : devices);
+        Assert.False(await api.NeedsSpeakerSetupAsync(me));
+        account = """{"account":{"linked":true}}""";
+        Assert.False(await api.NeedsSpeakerSetupAsync(me));
+        account = """{"account":{"linked":false}}""";
+        Assert.True(await api.NeedsSpeakerSetupAsync(me));
+        devices = """{"devices":[{}]}""";
+        Assert.False(await api.NeedsSpeakerSetupAsync(me));
+        devices = "{}";
+        Assert.False(await api.NeedsSpeakerSetupAsync(me));
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

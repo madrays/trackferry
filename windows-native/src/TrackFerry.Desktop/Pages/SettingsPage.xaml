@@ -458,6 +458,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="扫码登录" Click="OnXiaomiQrLoginClick" />
                             <Button Content="账号密码登录" Click="OnXiaomiPasswordLoginClick" Padding="12,3" />
                             <Button Content="刷新音箱" Click="OnRefreshServerClick" />
+                            <Button x:Name="ChooseSpeakersBtn" Content="选择音箱" Click="OnChooseSpeakers" Visibility="Collapsed" />
                             <Button x:Name="XiaomiUnlinkBtn" Content="解除关联" Click="OnUnlinkXiaomiClick" Visibility="Collapsed" />
                         </StackPanel>
                     </ScrollViewer>
