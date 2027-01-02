@@ -181,6 +181,41 @@ class SpecParityTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homeSpectrumTracksPlaybackVisibilityAndOutput() {
+        val songs = SandboxRepository().library.value.tracks.take(2)
+        val state = androidx.compose.runtime.mutableStateOf(PlaybackSnapshot(queue = songs, isPlaying = true, currentIndex = 0))
+        val active = androidx.compose.runtime.mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(com.trackferry.nativeapp.ui.LocalTabActive provides active.value) {
+                HomeFixture(false, state.value, listOf(LyricLine(0, 30_000, "港湾")))
+            }
+        }
+        fun checkVisible(expected: Boolean) {
+            rule.mainClock.advanceTimeBy(100)
+            val node = rule.onNodeWithTag("home.spectrum", useUnmergedTree = true)
+            if (expected) {
+                val right = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right
+                val tools = rule.onNodeWithContentDescription("选择歌词来源").fetchSemanticsNode().boundsInRoot
+                assertTrue(right < tools.left)
+            } else node.assertDoesNotExist()
+        }
+        checkVisible(true)
+        state.value = state.value.copy(isPlaying = false)
+        checkVisible(false)
+        state.value = state.value.copy(isPlaying = true, isScrubbing = true)
+        checkVisible(false)
+        state.value = state.value.copy(isScrubbing = false, currentIndex = 1)
+        checkVisible(true)
+        active.value = false
+        checkVisible(false)
+        active.value = true
+        state.value = state.value.copy(outputTargetId = "speaker")
+        checkVisible(false)
+    }
+
     private val spec: JSONObject by lazy {
         val candidates = listOf(
             File("../../design/parity/spec.json"),

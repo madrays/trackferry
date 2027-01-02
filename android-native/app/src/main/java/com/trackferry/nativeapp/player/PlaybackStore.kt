@@ -101,7 +101,10 @@ class PlaybackStore(
         queueHandle = 0
     }
 
-    private val _spectrum = MutableStateFlow(FloatArray(32) { 0.08f })
+    @Volatile internal var spectrumWindow: SpectrumWindow? = null
+        private set
+    private val silent = FloatArray(AudioDspController.SPECTRUM_BANDS)
+    private val _spectrum = MutableStateFlow(silent)
     val spectrum: StateFlow<FloatArray> = _spectrum.asStateFlow()
 
     private val _clock = MutableStateFlow(
@@ -687,8 +690,21 @@ class PlaybackStore(
         }
     }
 
-    fun updateSpectrum(frame: FloatArray) {
-        _spectrum.value = frame
+    internal suspend fun watchSpectrum() {
+        val window = SpectrumWindow()
+        spectrumWindow = window
+        try {
+            while (spectrumWindow === window) {
+                val frame = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { window.levels() }
+                if (spectrumWindow === window) _spectrum.value = frame ?: silent
+                kotlinx.coroutines.delay(33)
+            }
+        } finally {
+            if (spectrumWindow === window) {
+                spectrumWindow = null
+                _spectrum.value = silent
+            }
+        }
     }
 
 }

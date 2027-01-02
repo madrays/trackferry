@@ -626,7 +626,6 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (listen) SvgPathIcon(listenContext?.iconPath ?: LISTEN_ICON_SHUFFLE, palette.ink2, size = DesignTokens.Layout.gutterDp)
-                            else if (advancing) MiniWaveBars(isPlaying = true, tint = palette.ink2)
                             else OutputDeviceGlyph(kind = activeOutput.kind, tint = palette.ink2, iconSize = DesignTokens.Layout.deviceIconDp)
                             Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
                             Text(
@@ -1288,6 +1287,23 @@ fun HomeScreen(
                 }
             }
 
+            @Composable
+            fun StageFooter(modifier: Modifier) {
+                val controls = page == PlayerPage.Lyrics && lyrics.isNotEmpty()
+                Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Box(Modifier.weight(1f)) {
+                        if (app != null && advancing && performanceTier != PerformanceTier.Low &&
+                            playback.outputTargetId == "local" && activeOutput.kind == OutputKind.Local &&
+                            !playback.isBuffering && !playback.isScrubbing && playback.pendingSeekTargetMs == null &&
+                            page != PlayerPage.Details && !toolsVisible && !showLyricPicker && !pager.moving) {
+                            val inset = if (controls) DesignTokens.Layout.spaceXlDp else DesignTokens.Layout.chipHeightDp
+                            com.trackferry.nativeapp.stage.PlayerSpectrum(app.playbackStore, track, Modifier.padding(horizontal = inset))
+                        }
+                    }
+                    LyricToolsAnchor(Modifier)
+                }
+            }
+
             val artistAlbumText = listOf(track.artist, track.album)
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
@@ -1394,7 +1410,7 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                            StageFooter(Modifier.align(Alignment.BottomCenter))
                         }
 
                         Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
@@ -1442,7 +1458,7 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                            StageFooter(Modifier.align(Alignment.BottomCenter))
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1522,7 +1538,7 @@ fun HomeScreen(
                         .weight(1f),
                 ) {
                     SongPages()
-                    LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                    StageFooter(Modifier.align(Alignment.BottomCenter))
                 }
 
                 // 4. 小鱼进度条（Canvas 绘制阶段直读时钟插值，零外层重组）

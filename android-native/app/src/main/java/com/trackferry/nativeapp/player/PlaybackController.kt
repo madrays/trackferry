@@ -974,7 +974,7 @@ class PlaybackController(
                     .setEnableFloatOutput(false)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
                     .setAudioProcessors(arrayOf(TrackFerryPcmProcessor(dsp)))
-                    .build()
+                    .build().let { SpectrumSink(it, store) }
         }
         val builder = ExoPlayer.Builder(context, renderers)
             .setLoadControl(AudioLoadControl { networkStream && nextAudio?.settings?.value?.weakNetwork == true })
