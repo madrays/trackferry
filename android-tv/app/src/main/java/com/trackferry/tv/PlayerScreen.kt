@@ -581,11 +581,12 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 }
                 Row(Modifier.weight(1f).then(if (panel == PlayerPanel.Lyrics) Modifier.onFocusChanged { inside[0] = it.hasFocus } else Modifier).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (panel == PlayerPanel.Main) {
-                        GlyphButton(if (fav.favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
+                        val starred = fav.favorite == true
+                        GlyphButton(if (starred) "取消收藏" else "收藏", TvGlyph.Favorite,
                             Modifier.focusRequester(favoriteFocus),
                             size = 34.dp,
-                            selected = fav.favorite == true, enabled = nas != null && nasKey != null && !fav.busy) {
-                            nasKey?.let { fav.toggle(PlaylistSong(currentSongRef(it, nasTrack), playback.title)) }
+                            selected = starred, enabled = nas != null && nasKey != null && !fav.busy) {
+                            nasKey?.let { fav.toggle(PlaylistSong(currentSongRef(it, nasTrack), playback.title), starred) }
                         }
                         if (nas != null && nasKey != null) TopTool("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
                             playlistSong = PlaylistSong(if (nasTrack != null) SongRef(nasTrack) else SongRef(0, nasKey, playback.title, playback.artist, playback.album), playback.title)
@@ -628,19 +629,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     }
                 }
                 PlayerPanel.Favorite -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
-                    val active = fav.view
-                    if (nas != null && nasKey != null && active != null) {
-                        TvFavoritePanel(
-                            view = active,
-                            busy = fav.busy,
-                            error = fav.error,
-                            first = insideFocus,
-                            modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus },
-                            onRemove = fav::remove,
-                            onRetry = fav::retry,
-                            onClose = ::close,
-                        )
-                    }
+                    TvFavoritePanel(fav, insideFocus, Modifier.widthIn(max = 680.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus })
                 }
                 PlayerPanel.Versions -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
                     if (nas != null) VersionsPanel(nas, playback.title, playback.artist, nasKey.orEmpty(), Modifier.widthIn(max = 860.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus }, insideFocus, { landing.land(::content) }, ::swap)

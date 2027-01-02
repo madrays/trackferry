@@ -98,17 +98,16 @@ class TvFavoriteTest {
     @Test fun parsesLocationsTargetsLegacyResponsesAndTotalStateValidation() {
         val multi = parseFavoriteState(JSONObject("""{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}"""))
         assertTrue(multi.favorite)
-        assertTrue(multi.hasLocations)
         assertTrue(multi.needsConfirm)
         assertEquals(listOf("local", "feiniu"), multi.locations.map { it.id })
 
         val single = parseFavoriteState(JSONObject("""{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"}]}"""))
-        assertTrue(single.hasLocations)
+        assertEquals("local", single.locations.single().id)
         assertFalse(single.needsConfirm)
 
         val legacy = parseFavoriteState(JSONObject("""{"favorite":true}"""))
         assertTrue(legacy.favorite)
-        assertFalse(legacy.hasLocations)
+        assertTrue(legacy.locations.isEmpty())
         assertTrue(legacy.needsConfirm)
 
         val kept = parseFavoriteWrite(
@@ -123,7 +122,7 @@ class TvFavoriteTest {
 
         val legacyWrite = parseFavoriteWrite(JSONObject("""{"favorite":false}"""), desired = false, requestedTargets = emptyList())
         assertFalse(legacyWrite.favorite)
-        assertFalse(legacyWrite.hasTargets)
+        assertTrue(legacyWrite.targets.isEmpty())
         assertEquals("已从所有收藏位置移除", favoriteSuccessMessage(false, legacyWrite, null, null))
 
         // 定向缺 targets、添加回执 favorite:false、全撤回执 favorite:true 都必须拒收。
@@ -145,9 +144,26 @@ class TvFavoriteTest {
                 WriteTarget("feiniu", "飞牛音乐", "failed", "连接超时"),
             ),
             listOf(WriteTarget("feiniu", "飞牛音乐", "changed", "")),
-            listOf("feiniu"),
         )
         assertTrue(merged.all { it.ok })
+    }
+
+    @Test fun queuedOnlyAndRemainingFavoritesAreNotReportedAsComplete() {
+        val queued = parseFavoriteWrite(
+            JSONObject("""{"favorite":false,"targets":[{"id":"emby","status":"queued"}]}"""), true, emptyList()
+        )
+        assertFalse(queued.favorite)
+        assertTrue(queued.queued)
+        for (scan in listOf(true, false, null)) {
+            val message = favoriteSuccessMessage(true, queued, null, scan)
+            assertFalse(message.contains("已收藏"))
+            assertTrue(message.contains("转存"))
+        }
+        val retry = parseFavoriteWrite(
+            JSONObject("""{"favorite":true,"targets":[{"id":"emby","status":"changed"}]}"""), false, listOf("emby")
+        )
+        assertTrue(retry.favorite)
+        assertFalse(favoriteSuccessMessage(false, retry, null, null).contains("移除"))
     }
 
     @Test fun songActionsSingleLocationCancelsDirectlyWithTarget() {
@@ -245,7 +261,11 @@ class TvFavoriteTest {
         }
     }
 
-    @Test fun songActionsOnlineCarTouchRetriesOnlyFailedTargets() {
+    @Test fun songActionsOnlineCarTouchRetriesOnlyFailedTargets() = retryFromCar(remains = false)
+
+    @Test fun carRetryCannotClaimFullRemovalWhileStillFavorited() = retryFromCar(remains = true)
+
+    private fun retryFromCar(remains: Boolean) {
         CarMode.choose(app, true)
         val puts = CopyOnWriteArrayList<String>()
         val song = NasTrack(0, "晚风", "渡客", "", "", 180_000, online = "kuwo:99", source = "kuwo")
@@ -258,7 +278,7 @@ class TvFavoriteTest {
                     if (puts.size == 1) {
                         200 to """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"},{"id":"feiniu","name":"飞牛音乐","status":"failed","message":"连不上飞牛"}]}"""
                     } else {
-                        200 to """{"favorite":false,"targets":[{"id":"feiniu","name":"飞牛音乐","status":"changed"}]}"""
+                        200 to """{"favorite":$remains,"targets":[{"id":"feiniu","name":"飞牛音乐","status":"changed"}]}"""
                     }
                 }
                 method == "GET" && path.endsWith("/acquire") ->
@@ -284,7 +304,9 @@ class TvFavoriteTest {
             assertFalse("首次全撤不应带 targets", JSONObject(puts[0]).has("targets"))
 
             CarPageKit.tap(host, "重试失败的位置")
-            settle(host, view, { puts.size == 2 && "收藏" in CarPageKit.texts(host) }, "重试应只提交失败项并完成取消")
+            val action = if (remains) "取消收藏" else "收藏"
+            settle(host, view, { puts.size == 2 && action in CarPageKit.texts(host) }, "重试后红心跟随最终状态")
+            if (remains) assertFalse(CarPageKit.texts(host).any { it.contains("所有收藏位置") })
             val retry = JSONObject(puts[1])
             assertEquals("kuwo:99", retry.getString("key"))
             assertFalse(retry.getBoolean("on"))
@@ -308,28 +330,19 @@ class TvFavoriteTest {
                 else -> 200 to "{}"
             }
         })
-        val host = StageHost(scale = 0f)
-        lateinit var view: View
-        try {
-            host.show {
-                view = LocalView.current
-                CompositionLocalProvider(LocalGlassEffects provides false) {
-                    TvSongActions(nas, CarPageKit.song(7), onDismiss = {})
-                }
-            }
+        withSongMenu(nas) { host, view ->
             settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待旧服务端初始状态")
             CarPageKit.tap(host, "取消收藏")
-            settle(host, view, {
-                "从哪里移除收藏" in CarPageKit.texts(host) &&
-                    CarPageKit.texts(host).any { it.contains("未提供收藏位置") && it.contains("移除全部收藏") }
-            }, "旧服务端操作前应明确提示会移除全部收藏")
+            settle(host, view, { "保留" in CarPageKit.texts(host) }, "等待旧服全撤确认")
             assertTrue("确认前不能发取消请求", puts.isEmpty())
-
-            CarPageKit.tap(host, "从所有收藏位置移除")
+            press(host, KeyEvent.KEYCODE_DPAD_CENTER)
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "遥控默认应保留")
+            assertTrue(puts.isEmpty())
+            CarPageKit.tap(host, "取消收藏")
+            settle(host, view, { "全部移除" in CarPageKit.texts(host) }, "等待再次确认")
+            CarPageKit.tap(host, "全部移除")
             settle(host, view, { puts.size == 1 && "收藏" in CarPageKit.texts(host) }, "确认后应照旧取消")
             assertFalse("旧服务端不能发送 targets 字段", JSONObject(puts.single()).has("targets"))
-        } finally {
-            host.close()
         }
     }
 
@@ -347,21 +360,11 @@ class TvFavoriteTest {
                 else -> 200 to "{}"
             }
         })
-        val host = StageHost(scale = 0f)
-        lateinit var view: View
-        try {
-            host.show {
-                view = LocalView.current
-                CompositionLocalProvider(LocalGlassEffects provides false) {
-                    TvSongActions(nas, CarPageKit.song(7), onDismiss = {})
-                }
-            }
+        withSongMenu(nas) { host, view ->
             settle(host, view, { "收藏" in CarPageKit.texts(host) }, "等待未收藏初始状态")
             CarPageKit.tap(host, "收藏")
             settle(host, view, { "取消收藏" in CarPageKit.texts(host) && "已收藏" in CarPageKit.texts(host) }, "等待首次收藏完成")
             assertFalse("新版服务端首次收藏后不应误显会撤掉全部", CarPageKit.texts(host).any { it.contains("撤掉全部") })
-        } finally {
-            host.close()
         }
     }
 
@@ -452,19 +455,14 @@ class TvFavoriteTest {
             settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待播放页读取旧服收藏状态")
 
             CarPageKit.tap(host, "取消收藏")
-            settle(host, view, {
-                "从哪里移除收藏" in CarPageKit.texts(host) &&
-                    CarPageKit.texts(host).any { it.contains("未提供收藏位置") && it.contains("移除全部收藏") }
-            }, "播放页对缺位置的旧服应在操作前确认")
+            settle(host, view, { "保留" in CarPageKit.texts(host) }, "播放页对缺位置的旧服应在操作前确认")
             assertTrue("确认前不能发删除请求", puts.isEmpty())
-
-            CarPageKit.tap(host, "取消")
-            settle(host, view, { "从哪里移除收藏" !in CarPageKit.texts(host) && "取消收藏" in CarPageKit.texts(host) }, "点取消应保留原收藏不删除")
-            assertTrue("点取消不能发请求", puts.isEmpty())
-
+            CarPageKit.tap(host, "保留")
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "点保留应维持原收藏")
+            assertTrue("点保留不能发请求", puts.isEmpty())
             CarPageKit.tap(host, "取消收藏")
-            settle(host, view, { "从所有收藏位置移除" in CarPageKit.texts(host) }, "再次打开确认")
-            CarPageKit.tap(host, "从所有收藏位置移除")
+            settle(host, view, { "全部移除" in CarPageKit.texts(host) }, "再次打开确认")
+            CarPageKit.tap(host, "全部移除")
             settle(host, view, { puts.size == 1 && "收藏" in CarPageKit.texts(host) }, "确认后完成取消")
         } finally {
             host.close()
@@ -519,6 +517,63 @@ class TvFavoriteTest {
         }
     }
 
+    @Test fun unscannedFavoriteSurvivesContradictoryReplyAndRecheck() {
+        val calls = CopyOnWriteArrayList<String>()
+        val nas = NasConnection(CarPageKit.link(), fakeServer { method, _, _, _ ->
+            calls += method
+            when {
+                method == "PUT" -> 200 to """{"favorite":false,"targets":[{"id":"local","status":"changed"}]}"""
+                calls.size <= 2 -> 200 to """{"favorite":true,"locations":[{"id":"local"},{"id":"emby"}]}"""
+                else -> 200 to """{"favorite":false,"locations":null}"""
+            }
+        })
+        withSongMenu(nas) { host, view ->
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待读取收藏")
+            CarPageKit.tap(host, "取消收藏")
+            settle(host, view, { "local" in CarPageKit.texts(host) }, "等待选择位置")
+            CarPageKit.tap(host, "local")
+            settle(host, view, { calls.size > 3 && "取消收藏" in CarPageKit.texts(host) }, "未选远端仍在时保留红心")
+            assertEquals(listOf("GET", "GET", "PUT", "GET"), calls)
+        }
+    }
+
+    private fun withSongMenu(nas: NasConnection, changed: () -> Unit = {}, work: (StageHost, View) -> Unit) {
+        val host = StageHost(scale = 0f)
+        lateinit var view: View
+        try {
+            host.show {
+                view = LocalView.current
+                CompositionLocalProvider(LocalGlassEffects provides false) {
+                    TvSongActions(nas, CarPageKit.song(7), onDismiss = {}, changed = changed)
+                }
+            }
+            work(host, view)
+        } finally { host.close() }
+    }
+
+    @Test fun emptyHeartAfterReadFailureOnlyRefreshesAndEmptyRecheckNeverDeletes() {
+        val calls = CopyOnWriteArrayList<String>()
+        val nas = NasConnection(CarPageKit.link(), fakeServer { method, _, _, _ ->
+            calls += method
+            when (calls.size) {
+                1 -> 503 to "{}"
+                2 -> 200 to """{"favorite":true,"locations":[{"id":"local"}]}"""
+                else -> 200 to """{"favorite":false,"locations":null}"""
+            }
+        })
+        var changes = 0
+        withSongMenu(nas, { changes++ }) { host, view ->
+            settle(host, view, { calls.isNotEmpty() && "收藏" in CarPageKit.texts(host) }, "初次读取失败应为空心")
+            CarPageKit.tap(host, "收藏")
+            settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "空心重查发现已收藏只点亮")
+            assertEquals(listOf("GET", "GET"), calls)
+            CarPageKit.tap(host, "取消收藏")
+            settle(host, view, { calls.size >= 3 && "取消收藏" in CarPageKit.texts(host) }, "查询为空要保留原红心")
+            assertEquals(listOf("GET", "GET", "GET"), calls)
+            assertEquals(0, changes)
+        }
+    }
+
     @Test fun songActionsStateReadErrorDoesNotFallBackToDeletingAll() {
         val puts = CopyOnWriteArrayList<String>()
         var getCalls = 0
@@ -536,22 +591,12 @@ class TvFavoriteTest {
                 else -> 200 to "{}"
             }
         })
-        val host = StageHost(scale = 0f)
-        lateinit var view: View
-        try {
-            host.show {
-                view = LocalView.current
-                CompositionLocalProvider(LocalGlassEffects provides false) {
-                    TvSongActions(nas, CarPageKit.song(7), onDismiss = {})
-                }
-            }
+        withSongMenu(nas) { host, view ->
             settle(host, view, { "取消收藏" in CarPageKit.texts(host) }, "等待读取初始状态")
             CarPageKit.tap(host, "取消收藏")
             settle(host, view, { CarPageKit.texts(host).any { it.contains("曲库暂时不可用") } }, "读位置失败应提示错误")
             assertTrue("读位置报错时绝不能默认发取消请求", puts.isEmpty())
             assertTrue("红心状态应保持已收藏", "取消收藏" in CarPageKit.texts(host))
-        } finally {
-            host.close()
         }
     }
 

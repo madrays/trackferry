@@ -118,17 +118,9 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 }
                 return@Column
             }
-            fav.view?.let { active ->
+            if (fav.view != null) {
                 CarBack { closeSubOrDialog() }
-                TvFavoritePanel(
-                    view = active,
-                    busy = fav.busy,
-                    error = fav.error,
-                    first = favPanelFocus,
-                    onRemove = fav::remove,
-                    onRetry = fav::retry,
-                    onClose = ::closeSubOrDialog,
-                )
+                TvFavoritePanel(fav, favPanelFocus)
                 return@Column
             }
             Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -142,8 +134,9 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
             var focusSet = false
             fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
             if (key != null) {
-                ActionRow(if (fav.favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !locked, on = fav.favorite == true) {
-                    fav.toggle(PlaylistSong(track))
+                val starred = fav.favorite == true
+                ActionRow(if (starred) "取消收藏" else "收藏", TvGlyph.Favorite, mod(), enabled = !locked, on = starred) {
+                    fav.toggle(PlaylistSong(track), starred)
                 }
                 ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !locked) { said = ""; picking = true }
                 if (LocalCarFrame.current != null && !online) {

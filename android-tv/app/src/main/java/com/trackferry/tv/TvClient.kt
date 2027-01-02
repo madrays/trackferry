@@ -691,7 +691,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             cover = it.optString("coverId").takeUnless { value -> value == "null" }.orEmpty(), count = it.optInt("trackCount"),
             local = it.optBoolean("local"), readOnly = it.optBoolean("read_only"))
     }
-    /** 曲库或在线歌的收藏状态和所在位置。旧服务端没给位置时 hasLocations 为 false。 */
+    /** 曲库或在线歌的收藏状态和所在位置。 */
     fun favoriteState(song: SongRef): FavoriteState = parseFavoriteState(
         if (song.online) get("online/favorite", "key" to song.key)
         else get("tracks/${song.track}/favorite")
@@ -1237,45 +1237,37 @@ internal data class WriteTarget(
 }
 /** 收藏所在的一个位置：id 用于定点移除，name 展示给用户。 */
 internal data class FavoriteLocation(val id: String, val name: String)
-/** 一首歌当前的收藏状态。hasLocations 为 false 表示旧服务端没给位置信息，取消前需确认。 */
-internal data class FavoriteState(
-    val favorite: Boolean,
-    val locations: List<FavoriteLocation> = emptyList(),
-    val hasLocations: Boolean = false,
-) {
-    val needsChoice get() = locations.size > 1
-    val needsConfirm get() = locations.size > 1 || (favorite && !hasLocations)
+internal data class FavoriteState(val favorite: Boolean, val locations: List<FavoriteLocation> = emptyList()) {
+    val needsConfirm get() = favorite && locations.size != 1
+
+    fun missingFrom(current: FavoriteState) = (favorite && !current.favorite) ||
+        locations.any { old -> current.locations.none { it.id == old.id } }
 }
+
 /** 一次收藏写入回执。只移除其中一处时，favorite 仍可为 true。 */
-internal data class FavoriteWrite(
-    val favorite: Boolean,
-    val targets: List<WriteTarget>,
-    val hasTargets: Boolean = true,
-) {
+internal data class FavoriteWrite(val favorite: Boolean, val targets: List<WriteTarget>) {
     val incomplete get() = targets.any { !it.ok }
     val failedIds get() = targets.filter { it.retryable }.map { it.id }
     val queued get() = targets.any { it.status == "queued" }
-    val changed get() = !hasTargets || targets.any { it.status == "changed" || it.status == "queued" }
+    val changed get() = targets.isEmpty() || targets.any { it.status == "changed" || it.status == "queued" }
 }
+
 internal fun parseFavoriteState(root: JSONObject): FavoriteState {
     val favorite = root.opt("favorite") as? Boolean ?: throw IOException("无法确认收藏状态")
-    val raw = root.optJSONArray("locations") ?: return FavoriteState(favorite, emptyList(), hasLocations = false)
-    val locations = buildList {
-        val seen = HashSet<String>()
-        for (i in 0 until raw.length()) {
-            val item = raw.optJSONObject(i) ?: throw IOException("无法确认收藏位置")
-            val id = item.optString("id").trim()
-            if (id.isEmpty()) throw IOException("无法确认收藏位置")
-            if (seen.add(id)) add(FavoriteLocation(id, item.optString("name").ifBlank { id }))
-        }
-    }
-    return FavoriteState(favorite, locations, hasLocations = !favorite || locations.isNotEmpty())
+    if (root.isNull("locations")) return FavoriteState(favorite)
+    val raw = root.optJSONArray("locations") ?: throw IOException("无法确认收藏位置")
+    val locations = List(raw.length()) { i ->
+        val item = raw.optJSONObject(i) ?: throw IOException("无法确认收藏位置")
+        val id = (item.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: throw IOException("无法确认收藏位置")
+        FavoriteLocation(id, item.optString("name").ifBlank { id })
+    }.distinctBy { it.id }
+    return FavoriteState(favorite || locations.isNotEmpty(), locations)
 }
 internal fun parseFavoriteWrite(root: JSONObject, desired: Boolean, requestedTargets: List<String>): FavoriteWrite {
     val favorite = root.opt("favorite") as? Boolean ?: throw IOException("服务器未确认收藏状态")
     if (!root.has("targets") || root.isNull("targets")) {
         if (requestedTargets.isNotEmpty() || favorite != desired) throw IOException("服务器未确认收藏状态")
-        return FavoriteWrite(favorite, emptyList(), hasTargets = false)
+        return FavoriteWrite(favorite, emptyList())
     }
     val raw = root.optJSONArray("targets") ?: throw IOException("未收到有效的收藏结果")
     val parsed = buildList {
@@ -1294,17 +1286,14 @@ internal fun parseFavoriteWrite(root: JSONObject, desired: Boolean, requestedTar
     ) {
         throw IOException("未收到全部收藏结果，请刷新后核对")
     }
-    val incomplete = parsed.any { !it.ok }
-    val allQueued = parsed.all { it.status == "queued" }
-    if (!incomplete && ((desired && !favorite && !allQueued) || (!desired && requestedTargets.isEmpty() && favorite))) {
-        throw IOException("服务器未确认收藏状态")
-    }
-    return FavoriteWrite(favorite, parsed, hasTargets = true)
+    val queuedOnly = desired && parsed.all { it.status == "queued" }
+    val checkTotal = desired || requestedTargets.isEmpty()
+    if (checkTotal && favorite != desired && !queuedOnly && parsed.all { it.ok }) throw IOException("服务器未确认收藏状态")
+    return FavoriteWrite(favorite, parsed)
 }
-internal fun mergeFavoriteTargets(previous: List<WriteTarget>?, retry: List<WriteTarget>, retriedIds: List<String>): List<WriteTarget> {
-    if (previous == null) return retry
+internal fun mergeFavoriteTargets(previous: List<WriteTarget>, retry: List<WriteTarget>): List<WriteTarget> {
+    // parseFavoriteWrite 已确认重试回执与所选位置完全一致。
     val byId = retry.associateBy { it.id }
-    if (retriedIds.isEmpty() || byId.keys != retriedIds.toSet()) throw IOException("未收到全部重试结果，请刷新后核对")
     return previous.map { byId[it.id] ?: it }
 }
 private fun writeTarget(o: JSONObject) = WriteTarget(
