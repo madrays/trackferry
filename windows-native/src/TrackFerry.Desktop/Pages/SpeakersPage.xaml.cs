@@ -30,6 +30,7 @@ public sealed partial class SpeakersPage : Page
         new("zhipu", "智谱", "chat", "https://open.bigmodel.cn/api/paas/v4"),
         new("minimax", "MiniMax", "chat", "https://api.minimaxi.com/v1"),
         new("openrouter", "OpenRouter", "chat", "https://openrouter.ai/api/v1"),
+        new("aiapi-network", "AI API", "chat", "https://api.aiapi.network/v1"),
         new("ollama", "Ollama", "ollama", "http://127.0.0.1:11434"),
         new("lmstudio", "LM Studio", "chat", "http://127.0.0.1:1234/v1"),
         new("vllm", "vLLM", "chat", "http://127.0.0.1:8000/v1"),

@@ -165,6 +165,7 @@ private val AI_MODEL_PRESETS = listOf(
     AiPreset("zhipu", "智谱", "chat", "https://open.bigmodel.cn/api/paas/v4"),
     AiPreset("minimax", "MiniMax", "chat", "https://api.minimaxi.com/v1"),
     AiPreset("openrouter", "OpenRouter", "chat", "https://openrouter.ai/api/v1"),
+    AiPreset("aiapi-network", "AI API", "chat", "https://api.aiapi.network/v1"),
     AiPreset("ollama", "Ollama", "ollama", "http://127.0.0.1:11434"),
     AiPreset("lmstudio", "LM Studio", "chat", "http://127.0.0.1:1234/v1"),
     AiPreset("vllm", "vLLM", "chat", "http://127.0.0.1:8000/v1"),
@@ -402,7 +403,7 @@ internal fun AiModeEntryCard(
 }
 
 /**
- * 15 家大模型与 7 家语音厂商的原版彩色 Logo（对齐 AIMode.tsx Logo + ai-mode.css:36-38）。
+ * 16 家大模型与 7 家语音厂商的原版彩色 Logo（对齐 AIMode.tsx Logo + ai-mode.css:36-38）。
  */
 @Composable
 private fun AiVendorLogo(id: String) {
@@ -419,6 +420,7 @@ private fun AiVendorLogo(id: String) {
         "zhipu" -> R.drawable.ai_zhipu
         "minimax" -> R.drawable.ai_minimax
         "openrouter" -> R.drawable.ai_openrouter
+        "aiapi-network" -> R.drawable.ai_aiapi_network
         "ollama" -> R.drawable.ai_ollama
         "lmstudio" -> R.drawable.ai_lmstudio
         "vllm" -> R.drawable.ai_vllm

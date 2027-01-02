@@ -28,6 +28,7 @@ const models: Preset[] = [
   { id: 'zhipu', title: '智谱', kind: 'chat', url: 'https://open.bigmodel.cn/api/paas/v4' },
   { id: 'minimax', title: 'MiniMax', kind: 'chat', url: 'https://api.minimaxi.com/v1' },
   { id: 'openrouter', title: 'OpenRouter', kind: 'chat', url: 'https://openrouter.ai/api/v1' },
+  { id: 'aiapi-network', title: 'AI API', kind: 'chat', url: 'https://api.aiapi.network/v1' },
   { id: 'ollama', title: 'Ollama', kind: 'ollama', url: 'http://127.0.0.1:11434' },
   { id: 'lmstudio', title: 'LM Studio', kind: 'chat', url: 'http://127.0.0.1:1234/v1' },
   { id: 'vllm', title: 'vLLM', kind: 'chat', url: 'http://127.0.0.1:8000/v1' },
