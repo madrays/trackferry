@@ -21,7 +21,7 @@ export function useToast(className = ''): [React.ReactNode, (s: Said | null) => 
   useEffect(() => {
     if (!state) return;
     const rows = 'rows' in state;
-    if (rows ? reading : state.tone === 'busy') return;
+    if (rows ? reading || state.rows.some((r) => r.tone === 'bad') : state.tone === 'busy') return;
     const t = setTimeout(() => setState(null), rows || state.tone === 'bad' || state.act ? 12000 : 3500);
     return () => clearTimeout(t);
   }, [state, reading]);

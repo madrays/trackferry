@@ -80,7 +80,7 @@ export function playlistResults(t: PlaylistReply, single: boolean, autoScan?: bo
       detail: autoScan === false ? '自动扫描已关闭，扫描曲库后请手动加入' : autoScan ? '入库后自动加入' : '',
     });
   }
-  if (t.status === 'failed' || t.status === 'skipped' || t.failed || !rows.length) {
+  if (t.status === 'unconfirmed' || t.status === 'failed' || t.status === 'skipped' || t.failed || !rows.length) {
     rows.push({
       action: 'retry',
       title: t.failed ? `${t.failed} 首未加入` : t.status === 'failed' || t.status === 'skipped' ? '未加入' : '未确认加入',

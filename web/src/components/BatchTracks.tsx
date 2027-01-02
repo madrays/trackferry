@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, ApiError, type SongRef } from '../api';
-import { MAX_BATCH_SONGS, orderedSelectedIds, pruneSelection, selectionFilled, toggleAllSelection, toggleSelection } from '../batchSelection';
+import { orderedSelectedIds, pruneSelection, selectionFilled, toggleAllSelection, toggleSelection } from '../batchSelection';
 import { AddToSheet } from './AddTo';
 import { useToast } from './Toast';
 import './batch-tracks.css';
@@ -19,10 +19,6 @@ export interface BatchTrackController {
   selectedCount: number;
   totalCount: number;
   allSelected: boolean;
-  /** Selected as many as one batch can take. */
-  atLimit: boolean;
-  /** Bumps each time a pick was refused for the limit. */
-  refused: number;
   /** What "select all" covers, e.g. 本页 for a paged list. */
   scope: string;
   selectedSongs: SongRef[];
@@ -51,10 +47,6 @@ export function useTrackSelection(tracks: readonly { id: number; cover?: string 
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [active, setActive] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
-  const [refused, setRefused] = useState(0);
-  const current = useRef(selected);
-  current.current = selected;
-
   const trackIds = useMemo(() => tracks.map((t) => t.id), [tracks]);
 
   useEffect(() => {
@@ -80,25 +72,18 @@ export function useTrackSelection(tracks: readonly { id: number; cover?: string 
   }, []);
 
   const toggle = useCallback((id: number) => {
-    const cur = current.current;
-    if (!cur.has(id) && cur.size >= MAX_BATCH_SONGS) {
-      setRefused((n) => n + 1);
-      return;
-    }
-    setSelected((c) => !c.has(id) && c.size >= MAX_BATCH_SONGS ? c : toggleSelection(c, id));
+    setSelected((c) => toggleSelection(c, id));
   }, []);
 
   const toggleAll = useCallback(() => {
-    const cur = current.current;
-    if (!selectionFilled(cur, trackIds, MAX_BATCH_SONGS) && trackIds.length > MAX_BATCH_SONGS) setRefused((n) => n + 1);
-    setSelected((c) => toggleAllSelection(c, trackIds, MAX_BATCH_SONGS));
+    setSelected((c) => toggleAllSelection(c, trackIds));
   }, [trackIds]);
 
   const orderedIds = useMemo(() => orderedSelectedIds(tracks, selected), [tracks, selected]);
   const selectedSongs = useMemo<SongRef[]>(() => orderedIds.map((track_id) => ({ track_id })), [orderedIds]);
   const cover = useMemo(() => selected.size ? tracks.find((t) => selected.has(t.id) && t.cover)?.cover : undefined,
     [tracks, selected]);
-  const allSelected = useMemo(() => selectionFilled(selected, trackIds, MAX_BATCH_SONGS), [selected, trackIds]);
+  const allSelected = useMemo(() => selectionFilled(selected, trackIds), [selected, trackIds]);
   const selection = useMemo<TrackSelection>(() => ({ active, selected, onToggle: toggle }), [active, selected, toggle]);
 
   return {
@@ -108,8 +93,6 @@ export function useTrackSelection(tracks: readonly { id: number; cover?: string 
     selectedCount: orderedIds.length,
     totalCount: trackIds.length,
     allSelected,
-    atLimit: selected.size >= MAX_BATCH_SONGS,
-    refused,
     scope,
     selectedSongs,
     cover,
@@ -141,7 +124,7 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
   const [pending, setPending] = useState<SongRef[] | null>(null);
   const adding = pending !== null;
   const [toast, say] = useToast();
-  const { active, exit, refused, buttonRef } = batch;
+  const { active, exit, buttonRef } = batch;
   const cancel = useCallback(() => {
     exit();
     // 等操作条卸载、歌曲行移除 tabIndex 后，只接回丢失的焦点。
@@ -163,10 +146,6 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [active, cancel, adding]);
 
-  useEffect(() => {
-    if (refused > 0) say({ tone: 'bad', text: `一次最多选 ${MAX_BATCH_SONGS.toLocaleString('zh-CN')} 首，先加入这些，再选剩下的` });
-  }, [refused, say]);
-
   const openAdd = () => {
     if (batch.selectedCount === 0) return;
     say(null);
@@ -179,7 +158,7 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
       {batch.active && !adding && createPortal(
         <div className="batch-bar glass dock-glass" role="region" aria-label="批量操作">
           <strong className="num" aria-live="polite">
-            已选 {count} 首{batch.atLimit && <small>已到上限</small>}
+            已选 {count} 首
           </strong>
           <button type="button" className="btn btn-quiet batch-bar-all" onClick={batch.toggleAll}>
             {batch.allSelected ? '取消全选' : <>全选{batch.scope}<span className="num">{batch.totalCount.toLocaleString('zh-CN')} 首</span></>}
@@ -228,10 +207,6 @@ export function FolderAddAllButton({
 
   const open = async () => {
     if (busy) return;
-    if (totalTracks > MAX_BATCH_SONGS) {
-      say({ tone: 'bad', text: `单次最多加入 ${MAX_BATCH_SONGS} 首，请进入子目录操作` });
-      return;
-    }
     if (totalTracks === directTracks && directList.length === directTracks) {
       setCover(directList.find((t) => t.cover)?.cover);
       setSongs(directList.map((t) => ({ track_id: t.id })));
@@ -241,7 +216,9 @@ export function FolderAddAllButton({
     try {
       const detail = await api.folderDetail(folderID, { only: 'recursive' });
       const list = (detail.tracks ?? []).map((t) => ({ track_id: t.id }));
-      if (list.length === 0) {
+      if (list.length !== totalTracks) {
+        say({ tone: 'bad', text: '目录已变化，请刷新后再选' });
+      } else if (list.length === 0) {
         say({ tone: 'bad', text: '当前目录下没有可加入的歌曲' });
       } else {
         setCover(detail.tracks?.find((t) => t.cover)?.cover);
