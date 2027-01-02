@@ -7,6 +7,7 @@ import { Deck, playModes } from './Deck';
 import { HereQueue, SpeakerQueue } from './Queue';
 import { useToast } from './Toast';
 import { Sheet } from './Sheet';
+import { WaveSwitch } from './Spectrum';
 import { EQ_BANDS, EQ_PRESETS, eqPreset, type EQName } from '../eq';
 import { Pick } from './Pick';
 import { Takeover } from './Takeover';
@@ -426,6 +427,7 @@ export function EQPicker({ value, onPick }: { value: string; onPick: (name: EQNa
           {x.name === p.name && <svg viewBox="0 0 16 12" width="14" height="11" aria-hidden="true"><path d="M1.5 6.5l4 4 9-9" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
         </button>)}
       </div>
+      <WaveSwitch />
     </div>
   );
 }

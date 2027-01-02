@@ -1,0 +1,83 @@
+// 测试信号只在回环假服务生成。走真实媒体元素、均衡器和画布。
+import assert from 'node:assert/strict';
+import { build } from 'vite';
+import { launchBrowser } from './browser.mjs';
+import { NAS } from './nas.mjs';
+
+const entry = '/audio-test.tsx';
+const bundled = await build({ configFile: false, publicDir: false, logLevel: 'error',
+  define: { 'process.env.NODE_ENV': '"production"' },
+  build: { write: false, lib: { entry, formats: ['iife'], name: 'audioTest' } },
+  plugins: [{ name: 'local-audio', resolveId: (id) => id === entry ? entry : null,
+    load: (id) => id === entry ? `
+      import { createRoot } from 'react-dom/client';
+      import * as h from '/src/here.ts';
+      import { Spectrum } from '/src/components/Spectrum.tsx';
+      import React from 'react';
+      Object.assign(window, h, { mount() { createRoot(document.querySelector('main')).render(<Spectrum/>); } });
+    ` : null }],
+});
+const code = [bundled].flat()[0].output.find((x) => x.type === 'chunk').code;
+
+function signal(hz, seconds = 12) {
+  const rate = 24000, length = rate * seconds * 2;
+  const buf = Buffer.alloc(length + 44);
+  buf.write('RIFF'); buf.writeUInt32LE(36 + length, 4); buf.write('WAVEfmt ', 8);
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(2 * rate, 28); buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(length, 40);
+  for (let i = 0; i < length / 2; i++) buf.writeInt16LE(Math.round(400 * Math.sin(i * 2 * Math.PI * hz / rate)), 44 + i * 2);
+  return buf;
+}
+const browser = await launchBrowser();
+try {
+  const p = await browser.newPage();
+  const nas = new NAS();
+  p.on('pageerror', (e) => console.error(e));
+  p.setDefaultTimeout(6000);
+  await p.route('**/*', (r) => {
+    const req = r.request(), u = new URL(req.url());
+    if (req.isNavigationRequest()) return r.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    if (u.pathname.startsWith('/api/client/v1/play-sessions')) {
+      const { status, json } = nas.http(req.method(), u.pathname + u.search, req.postDataJSON());
+      return r.fulfill({ status, json });
+    }
+    if (u.pathname === '/api/here/audio') {
+      const body = signal(u.searchParams.get('track') === '1' ? 220 : 5000);
+      const start = Number(req.headers().range?.match(/bytes=(\d+)/)?.[1] || 0);
+      return r.fulfill({ status: 206, contentType: 'audio/wav', body: body.subarray(start),
+        headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${body.length - 1}/${body.length}` } });
+    }
+    return r.fulfill({ json: {} });
+  });
+  await p.goto('http://127.0.0.1/');
+  await p.addScriptTag({ content: code });
+  await p.evaluate(() => {
+    window.startTest = () => playSongsHere('测试', [1, 2].map((id) => trackHere({ id, title: '测试' + id, artist: '测试', duration_ms: 12000 })));
+    startTest();
+    window.peak = () => {
+      const c = document.querySelector('canvas');
+      if (!c) return -1;
+      const pixels = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) return (i >> 2) % c.width;
+      return -1;
+    };
+    window.hide = (hidden) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+  });
+  await p.waitForFunction(() => hereNow().on && !hereNow().waiting);
+  assert.equal(await p.evaluate(() => here.analyse()), undefined);
+  await p.evaluate(() => { here.wave(true); mount(); });
+  await p.waitForFunction(() => peak() >= 0 && peak() < 360);
+  await p.evaluate(() => here.toggle());
+  await p.waitForFunction(() => peak() < 0);
+  await p.evaluate(() => { here.seek(4000); here.toggle(); });
+  await p.waitForFunction(() => peak() >= 0 && hereNow().at >= 3900);
+  await p.evaluate(() => hide(true));
+  assert.equal(await p.evaluate(() => peak()), -1);
+  await p.evaluate(() => { hide(false); here.next(); });
+  await p.waitForFunction(() => peak() > 360);
+  console.log('本机真实音频：频段、暂停、拖动、切歌和隐藏通过');
+} finally { await browser.close(); }

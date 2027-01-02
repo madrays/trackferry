@@ -19,7 +19,7 @@ import { onlineFrom } from './route';
 export interface HereSong extends Entry { title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string }
 export type New = Omit<HereSong, 'index'>;
 /** songs 是手里的一段，i 是正在放的在这一段里第几个；整份共 count 首，在服务端的播放会话里。 */
-export interface Here extends Omit<QueueScope, 'drift'> { reconnecting?: boolean; songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
+export interface Here extends Omit<QueueScope, 'drift'> { reconnecting?: boolean; songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; wave?: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
 export const hereName = '本机';
@@ -414,15 +414,17 @@ function applyLevel(a: HTMLAudioElement) {
 }
 
 // Sound presets (eq.ts). Only where the volume is the page's: iOS stops Web Audio in the pocket.
+const WAVE_KEY = 'trackferry.wave';
 const EQ_KEY = 'trackferry.eq';
-if (s.canEQ) { try { s = { ...s, eq: eqPreset(localStorage.getItem(EQ_KEY) ?? 'flat').name }; } catch { /* 原声 */ } }
+if (s.canEQ) { try { s = { ...s, wave: localStorage.getItem(WAVE_KEY) === '1', eq: eqPreset(localStorage.getItem(EQ_KEY) ?? 'flat').name }; } catch { /* 原声 */ } }
 let graph: { ctx: AudioContext; pre: GainNode; bands: BiquadFilterNode[]; a: GainNode[]; b: GainNode[]; level: GainNode } | null = null;
 
 /** Routes the sound through the preset. The route stays once made; 原声 then sets it flat. */
 function applyEQ(a: HTMLAudioElement) {
   const p = eqPreset(s.eq);
   if (!graph) {
-    if (p.name === 'flat') return true;
+    if (p.name === 'flat' && !s.wave) return true;
+    if (!s.canEQ || wireless(a)) return false;
     try {
       const ctx = new AudioContext();
       const src = ctx.createMediaElementSource(a);
@@ -751,7 +753,7 @@ function element() {
   a.addEventListener('play', () => {
     // A route that the browser stopped (another tab, a call) starts again with the music.
     if (graph && graph.ctx.state !== 'running') void graph.ctx.resume().catch(() => {});
-    else if (!graph && s.eq !== 'flat' && !applyEQ(a)) set({ eq: 'flat' }); // a preset kept from before, made inside a tap
+    else if (!graph && (s.eq !== 'flat' || s.wave) && !applyEQ(a)) set({ eq: 'flat', wave: false }); // a preset kept from before, made inside a tap
     if (loaded && !a.paused) mark({ on: true, waiting: true });
     stolen = null;
   });
@@ -1328,6 +1330,26 @@ export const here = {
   /** 面板翻到底了，多取一段。 */
   more: () => void line?.more(),
   volume(v: number) { if (!s.canVolume) return; set({ volume: v }); applyLevel(element()); keep(); },
+  wave(enabled: boolean) {
+    if (!s.canEQ) return;
+    set({ wave: enabled });
+    if (enabled && !applyEQ(element())) { set({ wave: false }); return; }
+    try { localStorage.setItem(WAVE_KEY, enabled ? '1' : '0'); } catch { /* 仅本页 */ }
+  },
+  analyse() {
+    if (!s.wave || !graph || !audio || wireless(audio)) return;
+    const { ctx, level } = graph;
+    const node = ctx.createAnalyser();
+    node.fftSize = 4096;
+    node.smoothingTimeConstant = .65;
+    node.minDecibels = -85;
+    node.maxDecibels = -12;
+    level.connect(node);
+    return {
+      node, detach: () => level.disconnect(node),
+      live: () => ctx.state === 'running' && !!audio && !audio.paused && !audio.seeking && !wireless(audio) && !audio.muted,
+    };
+  },
   /** Picks a sound preset; false where it cannot be made, and then nothing changed. */
   eq(name: EQName) {
     if (!s.canEQ) return false;
