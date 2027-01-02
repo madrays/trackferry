@@ -549,6 +549,7 @@ class AudioCacheManager(
         isPinned: Boolean = true,
         authToken: String = "",
         wifiOnlyLossless: Boolean = false,
+        originalFormat: String? = null,
         stillCurrent: () -> Boolean = { true },
     ): Result<File> = withContext(Dispatchers.IO) {
         val job = coroutineContext.job
@@ -560,7 +561,7 @@ class AudioCacheManager(
             downloads[trackId] = job
         }
         try {
-            transfer(trackId, url, normalizedQuality, isPinned, authToken, wifiOnlyLossless, job)
+            transfer(trackId, url, normalizedQuality, isPinned, authToken, wifiOnlyLossless, job, originalFormat)
         } finally {
             synchronized(lock) {
                 downloads.remove(trackId)
@@ -619,12 +620,13 @@ class AudioCacheManager(
 
     private suspend fun transfer(
         trackId: String, url: String, normalizedQuality: String, isPinned: Boolean,
-        authToken: String, wifiOnlyLossless: Boolean, job: Job,
+        authToken: String, wifiOnlyLossless: Boolean, job: Job, originalFormat: String?,
     ): Result<File> {
         return runCatching {
             job.ensureActive()
             val existing = getCompleteFile(trackId, normalizedQuality)
             if (existing != null) {
+                originalFormat?.let { existing.verifyOriginal(it) }
                 val old = indexStore.get(trackId, normalizedQuality)
                 if (isPinned && old != null && !old.isPinned) {
                     indexStore.upsert(old.copy(isPinned = true, lastAccessedMs = clockMs()))
@@ -682,6 +684,7 @@ class AudioCacheManager(
                         throw IOException("暂时只能播放兼容 MP3，请稍后重试下载 DTS 原件")
                     }
                     if (resp.code == 304 && finalFile.isFile) {
+                        originalFormat?.let { finalFile.verifyOriginal(it) }
                         indexStore.upsert(
                             AudioCacheEntry(
                                 trackId = trackId,
@@ -763,6 +766,15 @@ class AudioCacheManager(
                         throw IOException("音频下载不完整：期望 $totalExpected 字节，实际 ${partFile.length()} 字节")
                     }
 
+                    if (originalFormat != null) {
+                        try {
+                            partFile.verifyOriginal(originalFormat)
+                        } catch (e: IOException) {
+                            partFile.delete()
+                            indexStore.delete(trackId, normalizedQuality)
+                            throw e
+                        }
+                    }
                     commitPartFile(trackId, partFile, finalFile, normalizedQuality, isPinned, version, job)
                     finalFile
                 }
@@ -880,16 +892,18 @@ class AudioCacheManager(
         }
     }
 
-    fun removeTrack(trackId: String): Boolean {
-        synchronized(lock) {
-            cancelDownload(trackId)
-            val matched = indexStore.getAll().filter { it.trackId == trackId }
-            if (matched.isEmpty()) return false
-            matched.forEach { File(it.filePath).delete() }
-            indexStore.delete(trackId)
-            refreshStats()
-            return true
+    internal fun pinnedQualities(id: String) = synchronized(lock) {
+        (downloadQualities + LibraryAudio.WMA_MP3_CACHE).filter { key ->
+            indexStore.get(id, key)?.let { it.isPinned && it.status == STATUS_COMPLETE && it.intactFile() != null } == true
         }
+    }
+
+    internal fun removePinned(id: String, quality: String?) = synchronized(lock) {
+        val key = quality ?: pinnedQualities(id).singleOrNull() ?: return@synchronized
+        val entry = indexStore.get(id, key)?.takeIf { it.isPinned && it.status == STATUS_COMPLETE } ?: return@synchronized
+        File(entry.filePath).delete()
+        indexStore.delete(id, key)
+        refreshStats()
     }
 
     fun partFileFor(trackId: String, quality: String = "original"): File {
@@ -906,7 +920,7 @@ class AudioCacheManager(
             val f = File(entry.filePath)
             if (f.isFile) f.length() else entry.sizeBytes
         }
-        val pinnedCount = entries.count { it.isPinned }
+        val pinnedCount = entries.filter { it.isPinned }.distinctBy { it.trackId }.size
         _cacheStats.value = CacheStats(
             usedBytes = used,
             limitBytes = limitBytes,

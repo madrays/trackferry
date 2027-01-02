@@ -38,6 +38,21 @@ class OfflineDownloadsTest {
         assertEquals(listOf("2", "6", "2"), attempts)
     }
 
+    @Test fun explicitOriginalKeepsItsQualityOnRetryAndDoesNotChangeTheNextRequest() = runBlocking {
+        val requests = mutableListOf<DownloadRequest>()
+        val work = OfflineDownloads(this) {
+            requests.add(it)
+            if (requests.size == 1) error("断线")
+        }
+        val pinned = setOf("1", "2")
+        assertEquals(1, work.enqueue(listOf(song("1"), song("2")), pinned, setOf("1")))
+        val failure = withTimeout(5000) { work.state.first { it.failed.isNotEmpty() } }.failed.single()
+        assertTrue(failure.original)
+        work.enqueue(listOf(failure.track, song("3")), pinned, setOf(failure.track.id))
+        withTimeout(5000) { work.state.first { it.active == null } }
+        assertEquals(listOf("1" to true, "1" to true, "3" to false), requests.map { it.id to it.original })
+    }
+
     @Test fun sustainedOutageParksRemainingDownloadsUntilRetry() = runBlocking {
         var offline = true
         val completed = mutableListOf<String>()

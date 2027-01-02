@@ -85,3 +85,35 @@ internal fun Response.dtsFallback(): Boolean {
     val type = body?.contentType()
     return type?.type == "audio" && (type.subtype == "mpeg" || type.subtype == "mp3")
 }
+
+// 旧服务端可能以成功状态交回兼容 MP3。断点拼接完再验文件头，不能只看扩展名或 MIME。
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun java.io.File.verifyOriginal(format: String) {
+    val header = ByteArray(65536)
+    val count = inputStream().buffered().use { input ->
+        input.mark(10)
+        val tag = ByteArray(10)
+        if (input.read(tag) == 10 && String(tag, 0, 3) == "ID3") {
+            var size = 0L
+            for (i in 6..9) size = size * 128 + (tag[i].toInt() and 127)
+            if (input.skip(size) != size) throw java.io.IOException("原文件标签不完整")
+        } else input.reset()
+        input.read(header)
+    }
+    val magic = String(header, 0, 4, Charsets.ISO_8859_1)
+    val bits = java.nio.ByteBuffer.wrap(header).int
+    val mp4 = String(header, 4, 4) == "ftyp"
+    val match = count >= 4 && when (format) {
+        "flac" -> magic == "fLaC"
+        "mp3" -> androidx.media3.extractor.MpegAudioUtil.getFrameSize(bits) > 0
+        "wav", "wave" -> LocalFormats.wave(header)
+        "ogg", "opus", "oga" -> magic == "OggS"
+        "m4a", "mp4", "alac" -> mp4
+        "aac" -> mp4 || bits ushr 20 == 0xfff && (bits ushr 17 and 3) == 0
+        "wma" -> bits == 0x3026b275 && LocalFormats.accepts(header, count)
+        "dts-wav" -> LocalFormats.wave(header) && LocalFormats.accepts(header, count)
+        in LocalFormats.supported -> LocalFormats.accepts(header, count)
+        else -> false
+    }
+    if (!match) throw java.io.IOException("未能确认原文件格式，请按当前音质下载")
+}

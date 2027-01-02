@@ -13,7 +13,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal val Track.downloadable get() = libraryNumber() != null && !restricted && dead.isBlank()
-internal data class OfflineFailure(val track: Track, val reason: String)
+internal data class DownloadRequest(val track: Track, val original: Boolean) {
+    val id get() = track.id
+}
+internal data class OfflineFailure(val track: Track, val reason: String, val original: Boolean = false)
 internal data class OfflineState(
     val active: Track? = null,
     val waiting: Int = 0,
@@ -25,9 +28,9 @@ internal data class OfflineState(
 /** 只追加、串行取流。勾选一批时已保存的文件不会因再次点选被移除。 */
 internal class OfflineDownloads(
     private val scope: CoroutineScope,
-    private val download: suspend (Track) -> Unit,
+    private val download: suspend (DownloadRequest) -> Unit,
 ) {
-    private val waiting = linkedMapOf<String, Track>()
+    private val waiting = linkedMapOf<String, DownloadRequest>()
     private val failed = linkedMapOf<String, OfflineFailure>()
     private val _state = MutableStateFlow(OfflineState())
     val state = _state.asStateFlow()
@@ -38,11 +41,12 @@ internal class OfflineDownloads(
 
     private fun publish() { _state.value = OfflineState(current, waiting.size, failed.values.toList()) }
 
-    @Synchronized fun enqueue(tracks: List<Track>, pinned: Set<String>): Int {
+    @Synchronized fun enqueue(tracks: List<Track>, pinned: Set<String>, originals: Set<String> = emptySet()): Int {
         var added = 0
         for (track in tracks) {
-            if (!track.downloadable || track.id in pinned || track.id == current?.id || track.id in waiting) continue
-            waiting[track.id] = track
+            val original = track.id in originals
+            if (!track.downloadable || !original && track.id in pinned || track.id == current?.id || track.id in waiting) continue
+            waiting[track.id] = DownloadRequest(track, original)
             failed.remove(track.id)
             added++
         }
@@ -58,7 +62,8 @@ internal class OfflineDownloads(
     }
 
     private fun next() {
-        val track = waiting.values.firstOrNull() ?: return
+        val request = waiting.values.firstOrNull() ?: return
+        val track = request.track
         waiting.remove(track.id)
         current = track
         val version = generation
@@ -66,9 +71,9 @@ internal class OfflineDownloads(
             var issue: OfflineFailure? = null
             try {
                 currentCoroutineContext().ensureActive()
-                download(track)
+                download(request)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { issue = OfflineFailure(track, e.message ?: "下载失败") }
+            catch (e: Exception) { issue = OfflineFailure(track, e.message ?: "下载失败", request.original) }
             finally {
                 synchronized(this@OfflineDownloads) {
                     if (version == generation) {

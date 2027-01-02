@@ -200,6 +200,20 @@ class SettingsFreshnessTest {
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
+    @Test fun choosingTheOriginalOnlyOverridesThisDownload() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320, wifiOnlyLosslessDownload = false))
+        show {
+            TrackMenuSheetContent(librarySong, emptyList(), PlaybackSnapshot(), onDismiss = {},
+                onSelectTarget = {}, onPlayNow = {}, onPlayNext = {}, onAddToTail = {}, onAddToPlaylist = {},
+                onViewAlbum = {}, onViewArtist = {})
+        }
+        rule.onNodeWithText("原文件").performScrollTo().performClick()
+        until { calls.any { "/download/42?" in it && "quality=original" in it } }
+        assertEquals(QualityTier.High320, app.serverConfig.value.lanQuality)
+        until { app.networkRepository.offlineDownloads.state.value.failed.singleOrNull()?.original == true }
+        assertTrue("42" !in app.audioCacheManager.getPinnedTrackIds())
+    }
+
     @Test fun featureSongActionsSendToDistinctDestinations() {
         app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
         val song = librarySong

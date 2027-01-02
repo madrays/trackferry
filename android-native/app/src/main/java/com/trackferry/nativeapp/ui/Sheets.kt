@@ -1135,22 +1135,34 @@ internal fun TrackMenuSheetContent(
                 val status by downloads.state.collectAsState()
                 val downloading = remember(status, track.id) { downloads.contains(track.id) }
                 val failed = status.failed.firstOrNull { it.track.id == track.id }
-                var confirm by remember(track.id) { mutableStateOf(false) }
+                var confirm by remember(track.id, session) { mutableStateOf(false) }
+                val original: (@Composable () -> Unit)? = if (!downloading && !confirm && isLive && session != null && (downloaded || failed?.original != true)) {
+                    @Composable {
+                        Box(Modifier.spec("song.original")) {
+                            QueueTool(if (downloaded) "另存原文件" else "原文件") {
+                                app.saveOffline(listOf(track), session, setOf(track.id))
+                                onDismiss()
+                            }
+                        }
+                    }
+                } else null
                 TrackMenuActionRow(icon = TfIcon.Download, label = when {
                     downloading -> "取消下载"
                     downloaded -> if (confirm) "确认移除下载" else "移除下载"
+                    failed?.original == true -> "重试原文件"
                     failed != null -> "重新下载"
                     else -> "下载到本机"
-                }, detail = failed?.reason, onClick = {
+                }, detail = failed?.reason, trailing = original, onClick = {
                     when {
                         downloading -> downloads.cancel(track.id)
                         downloaded && !confirm -> { confirm = true; return@TrackMenuActionRow }
                         session == null || !isLive -> app.repository.toggleDownload(track.id)
-                        downloaded -> app.networkRepository.removeDownload(track.id)
+                        failed?.original == true -> app.saveOffline(listOf(track), session, setOf(track.id))
                         else -> app.saveOffline(listOf(track), session)
                     }
                     onDismiss()
                 })
+                if (confirm && session != null && isLive) RemoveDownloadDialog(app, session, track.id, { confirm = false }, onDismiss)
             }
 
         }
@@ -1163,6 +1175,7 @@ private fun TrackMenuActionRow(
     label: String,
     detail: String? = null,
     danger: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1190,7 +1203,8 @@ private fun TrackMenuActionRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-        }
+        } else if (trailing != null) Spacer(Modifier.weight(1f))
+        trailing?.invoke()
     }
 }
 
