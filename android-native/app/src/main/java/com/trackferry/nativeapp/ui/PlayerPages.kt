@@ -67,7 +67,7 @@ internal fun Track.isWmaSource(tech: SongTech?) =
 
 /** 播放页和详情共用当前出声版本。切歌后不能把上一首的音箱转码标记带过来。 */
 internal fun Track.playbackQuality(
-    tech: SongTech?, output: OutputKind, remote: LiveFlow?, simulation: SandboxSimulationState, compact: Boolean,
+    tech: SongTech?, output: OutputKind, remote: LiveFlow?, simulation: SandboxSimulationState,
     localCopy: Boolean = false,
 ): String {
     if (simulation.weakNetworkDowngrade) return "AAC 192k"
@@ -77,13 +77,10 @@ internal fun Track.playbackQuality(
     val text = when {
         localCopy && output == OutputKind.Local -> "转码 MP3 320k · 原 ${tech?.format?.uppercase()?.ifBlank { null } ?: qualityLabel}"
         isWmaSource(tech) && (output == OutputKind.Local && !LocalFormats.available || mp3) -> "转码 MP3 320k · 原 WMA"
-        tech != null && tech.label.isNotBlank() -> {
-            val label = if (compact) tech.shortLabel() else tech.label
-            when {
-                tech.from.isNotBlank() -> "转码 $label · 原 ${tech.from}"
-                mp3 && tech.tier in listOf("hires", "lossless") -> "转码 MP3 320k · 原 ${tech.label}"
-                else -> label
-            }
+        tech != null && tech.label.isNotBlank() -> when {
+            tech.from.isNotBlank() -> "转码 ${tech.label} · 原 ${tech.from}"
+            mp3 && tech.tier in listOf("hires", "lossless") -> "转码 MP3 320k · 原 ${tech.label}"
+            else -> tech.label
         }
         qualityLabel.isNotBlank() -> qualityLabel
         else -> return note

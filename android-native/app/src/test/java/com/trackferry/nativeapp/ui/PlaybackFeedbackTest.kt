@@ -29,15 +29,18 @@ class PlaybackFeedbackTest {
         val tech = SongTech(format = "WMA", label = "WMA 192k")
         val sim = SandboxSimulationState()
         val remote = LiveFlow(id = 1, trackId = 1, convertedMp3 = true)
-        for (compact in listOf(true, false)) {
-            val phone = song.playbackQuality(tech, OutputKind.Local, null, sim, compact)
-            assertTrue(phone.contains("MP3 320k") && phone.contains("WMA"))
-            assertEquals(phone, song.playbackQuality(tech, OutputKind.XiaoAi, remote, sim, compact))
-            assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, remote.copy(trackId = 2), sim, compact))
-            assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, null, sim, compact))
-            val online = song.copy(id = "online:1")
-            assertEquals(tech.label, online.playbackQuality(tech, OutputKind.Local, null, sim, compact))
-        }
+        val phone = song.playbackQuality(tech, OutputKind.Local, null, sim)
+        assertTrue(phone.contains("MP3 320k") && phone.contains("WMA"))
+        assertEquals(phone, song.playbackQuality(tech, OutputKind.XiaoAi, remote, sim))
+        assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, remote.copy(trackId = 2), sim))
+        assertEquals(tech.label, song.playbackQuality(tech, OutputKind.XiaoAi, null, sim))
+        val online = song.copy(id = "online:1")
+        assertEquals(tech.label, online.playbackQuality(tech, OutputKind.Local, null, sim))
+    }
+
+    @Test fun fullResolutionIncludesBothUnits() {
+        val hires = SongTech(format = "flac", tier = "hires", bits = 24, sampleRate = 192000, label = "FLAC 24bit 192kHz")
+        assertEquals(hires.label, song.playbackQuality(hires, OutputKind.Local, null, SandboxSimulationState()))
     }
 
     @Test fun nextRequiresTwoLocalSongsButRemoteListsCanBePartial() {

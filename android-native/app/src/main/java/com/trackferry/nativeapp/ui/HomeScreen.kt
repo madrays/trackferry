@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -900,20 +901,23 @@ fun HomeScreen(
             val localCopy = activeOutput.kind == OutputKind.Local &&
                 app?.playbackController?.localCopy?.collectAsState()?.value == track.id
             @Composable
-            fun currentQuality(compact: Boolean): String {
+            fun currentQuality(): String {
                 val remote = if (activeOutput.kind == OutputKind.XiaoAi)
                     app?.networkRepository?.liveState?.collectAsState()?.value?.onDeck(activeOutput.id) else null
-                return track.playbackQuality(songTech, activeOutput.kind, remote, simulation, compact, localCopy)
+                return track.playbackQuality(songTech, activeOutput.kind, remote, simulation, localCopy)
             }
 
-            // 公共曲目音质/来源胶囊与收藏/加歌单/转存操作行（竖屏与平板右栏共用）
+            val isOnlineTrack = track.id.contains(':') || track.id.toLongOrNull() == null
+
             @Composable
             fun TrackMetaActionsRow(tight: Boolean) {
-                Row(
+                val layout = DesignTokens.Layout
+                // 来源、音质各自完整排版，整组按钮在剩余空间不足时一起换行。
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (tight) layout.spaceXlDp else layout.spaceSmDp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val isOnlineTrack = track.id.contains(':') || track.id.toLongOrNull() == null
                     val tech = songTech
                     val keyedFrom = if (isOnlineTrack) SourceCatalog.onlineFrom(track.id, track.sourceKey.takeIf { it != "library" && it != "online" }) else ""
                     val playedFrom = if (!isOnlineTrack) {
@@ -938,142 +942,137 @@ fun HomeScreen(
                     } else {
                         SourceCatalog.sourceDisplayName(playedFrom, resolvedUpstream, sourceCatalog)
                     }
-                    val qualityText = currentQuality(compact = true)
+                    val qualityText = currentQuality()
                     val isLosslessTier = !localCopy && !track.isWmaSource(tech) && (tech?.tier == "hires" || tech?.tier == "lossless")
-                    Box(
-                        modifier = if (tight) Modifier.weight(1f, fill = false) else Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (playedFrom.isNotBlank() || qualityText.isNotBlank()) {
-                            // 1:1 复刻 web/src/app.css:1214-1230 .tech-pill：整体圆角胶囊 + 竖分隔线
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onOpenQualitySheet)
-                                    .glass(palette, if (isLosslessTier) GlassLayer.Selected else GlassLayer.Control)
-                                    .padding(
-                                        horizontal = DesignTokens.Layout.trackCoverRadiusDp,
-                                        vertical = DesignTokens.Layout.dockCapsulePaddingDp,
-                                    ),
-                            ) {
-                                if (playedFrom.isNotBlank()) {
+                    if (playedFrom.isNotBlank() || qualityText.isNotBlank()) {
+                        val style = TextStyle(
+                            fontSize = DesignTokens.TypeSize.micro,
+                            lineHeight = DesignTokens.TypeSize.microLineHeight,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        val radius = layout.space5xlDp / 2
+                        val shape = RoundedCornerShape(radius)
+                        FlowRow(
+                            modifier = Modifier
+                                .spec("home.quality", radius = radius, font = style)
+                                .clip(shape)
+                                .border(DesignTokens.Glass.borderWidth, palette.lineSoft, shape)
+                                .clickable(role = Role.Button, onClick = onOpenQualitySheet)
+                                .glass(palette, if (isLosslessTier) GlassLayer.Selected else GlassLayer.Control)
+                                .padding(
+                                    start = if (playedFrom.isBlank()) layout.spaceLgDp else layout.spaceSmDp,
+                                    end = layout.spaceLgDp, top = layout.sheetHandleHeightDp, bottom = layout.sheetHandleHeightDp,
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(layout.space2xlDp),
+                            verticalArrangement = Arrangement.spacedBy(layout.spaceXsDp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (playedFrom.isNotBlank()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(layout.spaceXsDp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     SourceBadgeIcon(
                                         source = playedFrom,
                                         origin = resolvedUpstream,
                                         brand = tech?.brand?.takeIf { it.isNotBlank() },
-                                        size = DesignTokens.Layout.gutterDp - DesignTokens.Layout.dockCapsulePaddingDp / 2,
+                                        size = layout.space3xlDp,
                                     )
-                                    if (fromLabel.isNotBlank()) {
-                                        Spacer(Modifier.width(DesignTokens.Layout.sheetHandleHeightDp))
-                                        Text(
-                                            text = fromLabel,
-                                            color = palette.ink2,
-                                            fontSize = DesignTokens.TypeSize.micro,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    if (fromLabel.isNotBlank()) Text(fromLabel, color = palette.ink.copy(alpha = .84f), style = style)
                                 }
-                                if (playedFrom.isNotBlank() && qualityText.isNotBlank()) {
-                                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                                    Box(
-                                        modifier = Modifier
-                                            .width(DesignTokens.Glass.borderWidth)
-                                            .height(DesignTokens.Layout.dockBottomMarginDp)
-                                            .background(palette.ink.copy(alpha = 0.16f)),
-                                    )
-                                    Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
-                                }
-                                if (qualityText.isNotBlank()) {
-                                    Text(
-                                        text = qualityText,
-                                        color = palette.ink2,
-                                        fontSize = DesignTokens.TypeSize.micro,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
-                                    )
-                                }
+                            }
+                            if (qualityText.isNotBlank()) {
+                                Text(
+                                    text = qualityText, color = palette.ink, style = style, fontWeight = FontWeight.SemiBold,
+                                    // 同行时分隔线在两项正中，换行到左端时落在胶囊外。
+                                    modifier = if (playedFrom.isBlank()) Modifier else Modifier.drawBehind {
+                                        val x = -layout.space2xlDp.toPx() / 2
+                                        val inset = (size.height - layout.spaceXlDp.toPx()) / 2
+                                        drawLine(palette.ink.copy(alpha = .24f), Offset(x, inset),
+                                            Offset(x, size.height - inset), DesignTokens.Glass.borderWidth.toPx())
+                                    },
+                                )
                             }
                         }
                     }
-                    if (tight) Spacer(Modifier.width(DesignTokens.Layout.spaceXlDp))
-                    Box(
-                        modifier = Modifier
-                            .size(DesignTokens.Layout.folderTouchDp)
-                            .clip(CircleShape)
-                            .semantics { contentDescription = (if (track.isFavorite) "取消收藏" else "收藏") + track.title }
-                            .clickable(role = Role.Button, onClick = onToggleFavorite),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.weight(1f, fill = false).spec("home.trackActions"),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TfVectorIcon(
-                            icon = if (track.isFavorite) TfIcon.HeartFilled else TfIcon.HeartOutline,
-                            tint = if (track.isFavorite) palette.heart else palette.ink2,
-                            size = DesignTokens.Layout.chipRadiusDp,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(DesignTokens.Layout.folderTouchDp)
-                            .clip(CircleShape)
-                            .semantics { contentDescription = "把${track.title}加入歌单" }
-                            .clickable(role = Role.Button, onClick = onOpenAddToPlaylist),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TfVectorIcon(
-                            icon = TfIcon.AddToPlaylist,
-                            tint = palette.ink2,
-                            size = DesignTokens.Layout.chipRadiusDp,
-                        )
-                    }
-                    if (LocalMv.current.has(track)) {
-                        if (tight) Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
-                        MvTag(track, big = true)
-                    }
-                    if (lyrics.isEmpty()) {
-                        Box(
-                            modifier = Modifier.size(DesignTokens.Layout.folderTouchDp).clip(CircleShape)
-                                .semantics { contentDescription = "手动查找歌词" }
-                                .clickable(role = Role.Button) { showLyricPicker = true }
-                                .glass(palette, GlassLayer.Control),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            TfVectorIcon(TfIcon.Search, palette.ink2, size = DesignTokens.Layout.folderToolbarRadiusDp)
-                        }
-                    }
-                    // 对齐 Home.tsx:495 AcquireButton：在线歌曲且服务端已配置转存时展示「转存到曲库」下载键
-                    if (isOnlineTrack && !listen && acquireReady) {
-                        if (tight) Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
                         Box(
                             modifier = Modifier
-                                .size(DesignTokens.Layout.sheetHandleWidthDp)
+                                .size(DesignTokens.Layout.folderTouchDp)
                                 .clip(CircleShape)
-                                .semantics { contentDescription = "把${track.title}转存到曲库" }
-                                .clickable(enabled = !acquireBusy, role = Role.Button) {
-                                    val liveApp = app ?: return@clickable
-                                    if (liveApp.switchingRepository.isSandboxMode()) {
-                                        acquireDone = true
-                                        liveApp.playbackStore.showSuccess("《${track.title}》已加入转存队列")
-                                        return@clickable
-                                    }
-                                    acquireBusy = true
-                                    liveApp.writeScope.launch {
-                                        playbackResult { submitSingle(checkNotNull(transfers).session, AcquireSong(track, "online")) }
-                                            .onSuccess { acquireDone = liveApp.singleReceipt(track.title, it, transfers) }
-                                            .onFailure { if (transfers?.session?.current() == true) liveApp.playbackStore.setErrorMessage(it.message ?: "转存失败") }
-                                        acquireBusy = false
-                                    }
-                                },
+                                .semantics { contentDescription = (if (track.isFavorite) "取消收藏" else "收藏") + track.title }
+                                .clickable(role = Role.Button, onClick = onToggleFavorite),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (acquireBusy) PlaybackSpinner() else TfVectorIcon(
-                                icon = if (acquireDone) TfIcon.Check else TfIcon.Download,
-                                tint = if (acquireDone) palette.ok else palette.ink2,
+                            TfVectorIcon(
+                                icon = if (track.isFavorite) TfIcon.HeartFilled else TfIcon.HeartOutline,
+                                tint = if (track.isFavorite) palette.heart else palette.ink2,
                                 size = DesignTokens.Layout.chipRadiusDp,
                             )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(DesignTokens.Layout.folderTouchDp)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = "把${track.title}加入歌单" }
+                                .clickable(role = Role.Button, onClick = onOpenAddToPlaylist),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TfVectorIcon(
+                                icon = TfIcon.AddToPlaylist,
+                                tint = palette.ink2,
+                                size = DesignTokens.Layout.chipRadiusDp,
+                            )
+                        }
+                        if (LocalMv.current.has(track)) {
+                            if (tight) Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp))
+                            MvTag(track, big = true)
+                        }
+                        if (lyrics.isEmpty()) {
+                            Box(
+                                modifier = Modifier.size(DesignTokens.Layout.folderTouchDp).clip(CircleShape)
+                                    .semantics { contentDescription = "手动查找歌词" }
+                                    .clickable(role = Role.Button) { showLyricPicker = true }
+                                    .glass(palette, GlassLayer.Control),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TfVectorIcon(TfIcon.Search, palette.ink2, size = DesignTokens.Layout.folderToolbarRadiusDp)
+                            }
+                        }
+                        // 对齐 Home.tsx:495 AcquireButton：在线歌曲且服务端已配置转存时展示「转存到曲库」下载键
+                        if (isOnlineTrack && !listen && acquireReady) {
+                            if (tight) Spacer(Modifier.width(DesignTokens.Layout.dockCapsulePaddingDp / 2))
+                            Box(
+                                modifier = Modifier
+                                    .size(DesignTokens.Layout.sheetHandleWidthDp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "把${track.title}转存到曲库" }
+                                    .clickable(enabled = !acquireBusy, role = Role.Button) {
+                                        val liveApp = app ?: return@clickable
+                                        if (liveApp.switchingRepository.isSandboxMode()) {
+                                            acquireDone = true
+                                            liveApp.playbackStore.showSuccess("《${track.title}》已加入转存队列")
+                                            return@clickable
+                                        }
+                                        acquireBusy = true
+                                        liveApp.writeScope.launch {
+                                            playbackResult { submitSingle(checkNotNull(transfers).session, AcquireSong(track, "online")) }
+                                                .onSuccess { acquireDone = liveApp.singleReceipt(track.title, it, transfers) }
+                                                .onFailure { if (transfers?.session?.current() == true) liveApp.playbackStore.setErrorMessage(it.message ?: "转存失败") }
+                                            acquireBusy = false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (acquireBusy) PlaybackSpinner() else TfVectorIcon(
+                                    icon = if (acquireDone) TfIcon.Check else TfIcon.Download,
+                                    tint = if (acquireDone) palette.ok else palette.ink2,
+                                    size = DesignTokens.Layout.chipRadiusDp,
+                                )
+                            }
                         }
                     }
                 }
@@ -1153,7 +1152,7 @@ fun HomeScreen(
                     when (stage) {
                         PlayerPage.Lyrics -> SongLyrics(forceStartAlign)
                         PlayerPage.Details -> PlayerDetails(
-                            app, track, songTech, currentQuality(compact = false), activeOutput.name, playback.outputTargetId, talk, playback.showCommentBubbles, immersive,
+                            app, track, songTech, currentQuality(), activeOutput.name, playback.outputTargetId, talk, playback.showCommentBubbles, immersive,
                             toggleImmersive = {
                                 immersive = !immersive
                                 changePage(PlayerPage.Lyrics)

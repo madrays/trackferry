@@ -1,5 +1,6 @@
 package com.trackferry.nativeapp
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
@@ -765,6 +769,99 @@ class SpecParityTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun homePillOn320() = checkHomePill(mvMin = 28, acquireMin = 32)
 
+    private fun checkWholeQuality(source: String, quality: String) {
+        val pill = rule.onNodeWithTag("home.quality", useUnmergedTree = true)
+            .assertIsDisplayed().assertHasClickAction().fetchSemanticsNode().boundsInRoot
+        val actions = rule.onNodeWithTag("home.trackActions", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("按钮挡住音质 $pill $actions", !pill.overlaps(actions))
+        val inPill = hasAnyAncestor(hasTestTag("home.quality"))
+        if (source.isBlank()) {
+            rule.onNodeWithTag("home.quality").assert(SemanticsMatcher.expectValue(
+                SemanticsProperties.Text, listOf(androidx.compose.ui.text.AnnotatedString(quality))))
+        }
+        for (text in listOf(source, quality).filter { it.isNotBlank() }) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            val node = rule.onNode(hasText(text) and inPill, useUnmergedTree = true)
+                .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val result = layouts.single()
+            // 语义树按父布局的最大宽度重建段落，逐行核对实际绘制的字和可见边界。
+            assertTrue("$text 被截断", !result.didOverflowHeight && result.getLineEnd(result.lineCount - 1) == text.length)
+            for (line in 0 until result.lineCount) {
+                assertTrue("$text 第 $line 行显示不全", !result.isLineEllipsized(line) &&
+                    result.getLineLeft(line) >= 0 && result.getLineRight(line) <= result.size.width)
+            }
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$text 超出胶囊 $bounds $pill", pill.intersect(bounds) == bounds &&
+                bounds.width >= result.size.width && bounds.height >= result.size.height)
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homePillOnListeningPhone() = checkPlayingPill("320")
+
+    @Test @Config(qualifiers = "w390dp-h844dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homePillOnPhone() = checkPlayingPill("390")
+
+    @Test @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homePillOnLandscapePhone() = checkPlayingPill("640")
+
+    @Test @Config(qualifiers = "w1024dp-h768dp-land-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homePillOnTablet() = checkPlayingPill("1024")
+
+    private fun checkPlayingPill(width: String) {
+        val track = SandboxRepository().library.value.tracks.first().copy(
+            id = "42", title = "午后的渡口", artist = "林间", album = "风吹麦田", sourceKey = "library",
+            qualityLabel = "FLAC · 24bit/192kHz", isOfflineCached = false, coverUrl = null,
+        )
+        val song = androidx.compose.runtime.mutableStateOf(track)
+        val preset = androidx.compose.runtime.mutableStateOf(ThemePreset.Night)
+        val listen = androidx.compose.runtime.mutableStateOf(false)
+        lateinit var view: android.view.View
+        rule.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            Box(Modifier.fillMaxSize().background(DesignTokens.paletteFor(preset.value).bg)) {
+                HomeFixture(listen.value, PlaybackSnapshot(queue = listOf(song.value), durationMs = track.durationMs),
+                    listOf(LyricLine(0, 30_000, "此刻风平浪静")), preset = preset.value)
+            }
+        }
+        val cases = listOf(
+            track.copy(sourceKey = "folder", qualityLabel = "MP3") to "音乐文件夹",
+            track to "曲库",
+            track.copy(sourceKey = "feiniu", qualityLabel = "DTS-WAV") to "飞牛音乐",
+            track.copy(id = "subsonic-demo:42", sourceKey = "subsonic-demo", origin = "ytm") to "YouTube Music",
+            track.copy(id = "name:42", sourceKey = "online", qualityLabel = "MP3 320k") to "",
+        )
+        for (theme in listOf(ThemePreset.Night, ThemePreset.Mist)) for (local in listOf(true, false)) {
+            for ((item, source) in cases) {
+                rule.runOnIdle { preset.value = theme; listen.value = local; song.value = item }
+                rule.mainClock.advanceTimeBy(500)
+                checkWholeQuality(source, item.qualityLabel)
+                rule.onNodeWithContentDescription("加入歌单", substring = true).assertIsDisplayed()
+                rule.onNodeWithTag("home.progress", useUnmergedTree = true).assertIsDisplayed()
+                System.getenv("TRACKFERRY_UI_PREVIEW")?.let { dir ->
+                    val mode = if (local) "纯听" else "全功能"
+                    val tone = if (theme == ThemePreset.Night) "深" else "浅"
+                    val sample = when (source) {
+                        "曲库" -> "FLAC"
+                        "YouTube Music" -> "长来源"
+                        "" -> "仅音质"
+                        else -> item.qualityLabel
+                    }
+                    val image = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    rule.runOnUiThread { view.draw(android.graphics.Canvas(image)) }
+                    java.io.File(dir, "安卓-$mode-$tone-$width-$sample.png").outputStream().use {
+                        image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun featurePlayerMvOpensTheCurrentTrackOnly() {
         val track = SandboxRepository().library.value.tracks.first().copy(id = "42", sourceKey = "library")
         val song = androidx.compose.runtime.mutableStateOf(track)
@@ -799,8 +896,10 @@ class SpecParityTest {
         rule.onNodeWithContentDescription("MV", substring = true).assertIsDisplayed()
         val pill = rule.onNodeWithText(quality)
         pill.assertWidthIsAtLeast(mvMin.dp)
+        checkWholeQuality("曲库", quality)
         song.value = online
         pill.assertWidthIsAtLeast(acquireMin.dp)
+        checkWholeQuality("酷狗", quality)
         rule.onNodeWithContentDescription("转存", substring = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .assertHasClickAction()
@@ -885,6 +984,7 @@ class SpecParityTest {
     private fun HomeFixture(
         listen: Boolean, playback: PlaybackSnapshot, lyrics: List<LyricLine>,
         comments: List<CommentItem> = emptyList(), openComments: (String?) -> Unit = {}, seek: (Long) -> Unit = {},
+        preset: ThemePreset = ThemePreset.Night,
         notices: @Composable () -> Unit = {}, topBarEnd: @Composable () -> Unit = {},
     ) {
         val output = OutputTarget(
@@ -894,7 +994,7 @@ class SpecParityTest {
             subtitle = "",
             isOnline = true,
         )
-            TrackFerryTheme(preset = ThemePreset.Night) {
+            TrackFerryTheme(preset = preset) {
                 CompositionLocalProvider(
                     LocalGlassBlurEnabled provides false,
                     LocalListening provides listen,

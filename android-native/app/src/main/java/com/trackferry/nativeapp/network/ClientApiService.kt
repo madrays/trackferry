@@ -227,20 +227,7 @@ data class SongTech(
     val replayPeak: Float? = null,
     val replayAlbumGainDb: Float? = null,
     val replayAlbumPeak: Float? = null,
-) {
-    /** 窄屏简写标签（对齐 `Quality.tsx:19`）：FLAC 24bit 96kHz → FLAC 24/96。 */
-    fun shortLabel(): String {
-        if ((tier == "hires" || tier == "lossless") && bits > 0 && sampleRate > 0 && format.isNotBlank()) {
-            val khz = if (sampleRate % 1000 == 0) {
-                (sampleRate / 1000).toString()
-            } else {
-                String.format(java.util.Locale.US, "%.1f", sampleRate / 1000.0).trimEnd('0').trimEnd('.')
-            }
-            return "${format.uppercase()} $bits/$khz"
-        }
-        return label
-    }
-}
+)
 
 /** 对应服务端 `GET /api/devices/{id}/control` 返回的音箱控制状态（音量、播放方式、队列总数）。 */
 data class SpeakerControlState(
