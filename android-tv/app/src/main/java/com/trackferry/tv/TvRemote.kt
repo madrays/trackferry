@@ -292,7 +292,23 @@ internal class TvRemote(
         ended = player.playbackState == Player.STATE_ENDED
     }
 
+    private var heardEntry: String? = null
+
+    private fun recordPlaying() {
+        if (!player.isPlaying) return
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId == heardEntry) return
+        val song = item.song() ?: return
+        val nas = NasPlayback.connection ?: return
+        heardEntry = item.mediaId
+        scope.launch {
+            try { TvArchive(context, nas.link).heard(song) }
+            catch (_: java.io.IOException) { PlaybackService.refusals.tryEmit("播放记录未保存") }
+        }
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) recordPlaying()
         if (CarMode.on.value) {
             // prepare 只表示又开始取流，真正播起来才算恢复。
             if (player.isPlaying || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) carRetries = 0

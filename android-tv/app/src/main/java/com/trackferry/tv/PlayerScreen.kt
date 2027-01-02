@@ -918,10 +918,16 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             Text("${rows.size} 首", color = Muted, fontSize = 14.sp)
             TvButton("返回", glyph = TvGlyph.Back, onClick = ::endSearch)
         } else {
-            FitText("播放队列 · ${playback.items.size} 首", Modifier.weight(1f), color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-            TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
-            if (nas != null) TvButton("先前列表") { past = true }
-            if (!selecting && nas != null && playback.items.size > 1) TvButton("多选") { selecting = true; finding = true }
+            FitText("${playback.items.size} 首", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.weight(1f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
+                if (!selecting && nas != null && playback.items.size > 1) TvButton("多选") { selecting = true; finding = true }
+                if (nas != null) {
+                    TvButton("先前列表") { past = true }
+                    RecentButton(nas)
+                }
+            }
         }
     }
     if (selecting && nas != null) {

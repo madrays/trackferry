@@ -85,6 +85,26 @@ class TvQueueTest {
         }
     }
 
+    @Test fun recentIsBoundedPerPairAndClearingLeavesPastLists() = withQueue { player ->
+        kotlinx.coroutines.runBlocking {
+            val app = RuntimeEnvironment.getApplication()
+            val link = CarPageKit.link()
+            val a = TvArchive(app, link)
+            val b = TvArchive(app, link.copy(token = "other"))
+            a.keep(player.snapshot(), 0, "")
+            b.heard(song(5))
+            for (id in 1..102) a.heard(song(id.toLong()))
+            a.heard(song(8))
+            assertEquals(100, a.recent().size)
+            assertEquals(8L, a.recent().first().id)
+            assertEquals(1, a.recent().count { it.id == 8L })
+            a.clearRecent()
+            assertTrue(a.recent().isEmpty())
+            assertEquals(listOf(song(5)), b.recent())
+            assertEquals(1, a.previous().size)
+        }
+    }
+
     @Test fun relatedGroupsAndAppend() = withQueue { player ->
         val now = player.snapshot()
         val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },

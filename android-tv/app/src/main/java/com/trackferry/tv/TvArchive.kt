@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.zip.GZIPInputStream
@@ -58,6 +59,18 @@ internal class TvArchive(context: Context, link: TvLink) {
         }
     }
 
+    private val history = AtomicFile(File(dir, "recent-$owner.gz"))
+
+    suspend fun recent(): List<NasTrack> = withContext(io) { read(history, Array<NasTrack>::class.java) }
+
+    suspend fun heard(song: NasTrack) = withContext(io) {
+        if (!song.canPlay) return@withContext
+        val older = recent().filterNot { it.identity == song.identity }
+        write(history, listOf(song) + older.take(99))
+    }
+
+    suspend fun clearRecent() = withContext(io) { write(history, emptyList<NasTrack>()) }
+
     suspend fun previous(): List<PastList> = withContext(io) {
         read(lists, Array<PastList>::class.java).filter { it.songs.size in 1..MAX_QUEUE && it.index in it.songs.indices }
     }
@@ -98,6 +111,49 @@ internal fun PastLists(nas: NasConnection, now: Playback, close: () -> Unit) {
                         FitText(list.title.ifBlank { list.current.title }, color = Ink, fontSize = 18.sp)
                         FitText("${list.index + 1} / ${list.songs.size} · ${list.current.title} · ${clock(list.position)}", color = Muted, fontSize = 14.sp)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecentButton(nas: NasConnection) {
+    var open by remember(nas.pairing) { mutableStateOf(false) }
+    TvButton("最近播放") { open = true }
+    if (!open) return
+    val context = LocalContext.current
+    val store = remember(nas.pairing) { TvArchive(context, nas.link) }
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var songs by remember { mutableStateOf<List<NasTrack>?>(null) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(store) { songs = store.recent() }
+    CarSheet("最近播放", { open = false }, scroll = false) { first ->
+        Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvButton(if (confirm) "取消" else "返回", Modifier.focusRequester(first)) {
+                if (confirm) confirm = false else open = false
+            }
+            if (!songs.isNullOrEmpty()) TvButton(if (confirm) "确认清空本机记录" else "清空记录") {
+                if (!confirm) confirm = true else scope.launch {
+                    try {
+                        store.clearRecent()
+                        songs = emptyList()
+                        error = ""
+                        first.take()
+                    } catch (_: java.io.IOException) { error = "清空失败，请重试" }
+                    confirm = false
+                }
+            }
+        }
+        if (error.isNotBlank()) FitText(error, color = Accent, fontSize = 16.sp)
+        if (songs?.isEmpty() == true) FitText("暂无播放记录", color = Muted, fontSize = 16.sp)
+        LazyColumn(Modifier.weight(1f, fill = false)) {
+            keyedItems(songs.orEmpty(), key = { it.identity }) { song ->
+                TvTrackRow(nas, song) {
+                    if (NasPlayback.connection?.pairing == nas.pairing &&
+                        PlaybackService.playCatalog?.invoke(listOf(song), 0, true, null, 0) == true) open = false
+                    else error = "播放连接已变化"
                 }
             }
         }

@@ -1198,9 +1198,10 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                         fontSize = if (short) 13.5.sp else 16.sp,
                     )
                     val heroLook = if (short) ButtonLook.Plain else ButtonLook.Large
-                    Row(Modifier.padding(top = if (short) 14.dp else 18.dp).hang(heroLook), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(top = if (short) 14.dp else 18.dp).hang(heroLook).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvButton("随便听听", glyph = TvGlyph.Play, primary = true, enabled = picks.isNotEmpty(), look = heroLook, onClick = startPicks)
                         TvButton("搜索", glyph = TvGlyph.Search, look = heroLook, onClick = search)
+                        RecentButton(nas)
                     }
                 }
             }
