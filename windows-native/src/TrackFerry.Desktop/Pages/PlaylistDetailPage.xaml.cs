@@ -19,9 +19,14 @@ public sealed partial class PlaylistDetailPage : Page
     private ListAboutModel? _about;
     private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
 
+    private SongFilter _filter;
+    private IReadOnlyList<TrackItem> _all = [];
+    private string? PlaybackId => _filter == SongFilter.All ? _playlist?.Id : null;
+
     public PlaylistDetailPage()
     {
         InitializeComponent();
+        SongFilterMenu.Attach(SongScope, filter => { _filter = filter; ShowSongs(); });
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -101,6 +106,18 @@ public sealed partial class PlaylistDetailPage : Page
             }
         }
 
+        _all = _tracks;
+        _filter = SongFilter.All;
+        ShowSongs();
+    }
+
+    private void ShowSongs()
+    {
+        _tracks = _filter == SongFilter.All ? _all : _all.Where(t => _filter.Includes(t)).ToArray();
+        ResumeBanner.Visibility = Visibility.Collapsed;
+        PlayPlaylistText.Text = "播放全部";
+        SongScope.Visibility = _playlist?.IsReadOnly == true ? Visibility.Visible : Visibility.Collapsed;
+        SongScope.Content = _filter.Label(_tracks.Count);
         if (_playlist is not null)
         {
             var mgrSuffix = !string.IsNullOrWhiteSpace(_playlist.ManagersLabel)
@@ -118,7 +135,7 @@ public sealed partial class PlaylistDetailPage : Page
             DeletePlaylistBtn.Visibility = _services.ActiveRepository is CoreMusicRepository && !_playlist.IsReadOnly && _playlist.CanManage
                 && (_playlist.SourceKind == "local" || _playlist.Deletable) ? Visibility.Visible : Visibility.Collapsed;
 
-            if (!string.IsNullOrEmpty(_playlist.LastPlayedTrackId))
+            if (PlaybackId != null && !string.IsNullOrEmpty(_playlist.LastPlayedTrackId))
             {
                 var idx = _playlist.LastPlayedIndex;
                 var lastTrack = idx >= 0 && idx < _tracks.Count ? _tracks[idx] : _tracks.FirstOrDefault(t => t.Id == _playlist.LastPlayedTrackId);
@@ -132,7 +149,7 @@ public sealed partial class PlaylistDetailPage : Page
             }
         }
 
-        PlaylistTrackTable.BindTracks(_tracks, _playlist?.Id, _ordered);
+        PlaylistTrackTable.BindTracks(_tracks, PlaybackId, _ordered);
     }
 
     // 有进度时主按钮接着听，和专辑页、网页、安卓一致；要重听点横条里的「从头播放」
@@ -144,7 +161,7 @@ public sealed partial class PlaylistDetailPage : Page
 
     private async void OnPlayFromStartClick(object sender, RoutedEventArgs e)
     {
-        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, -1, _playlist?.Id, ordered: _ordered);
+        if (_tracks.Count > 0) await _services.PlaybackStore.PlayQueueAsync(_tracks, -1, PlaybackId, ordered: _ordered);
     }
 
     private async void OnPushPlaylistClick(object sender, RoutedEventArgs e)
@@ -160,12 +177,12 @@ public sealed partial class PlaylistDetailPage : Page
                 if (_tracks.Count > 0)
                 {
                     // 位置只属于上次那首：序号对不上时从头放，不带旧位置
-                    var hasResume = _playlist is not null && !string.IsNullOrEmpty(_playlist.LastPlayedTrackId)
+                    var hasResume = PlaybackId != null && _playlist is not null && !string.IsNullOrEmpty(_playlist.LastPlayedTrackId)
                         && _playlist.LastPlayedIndex >= 0 && _playlist.LastPlayedIndex < _tracks.Count;
                     var startIndex = hasResume ? _playlist!.LastPlayedIndex : -1;
                     TimeSpan? startPos = hasResume ? _playlist!.LastPlayedPosition : null;
-                    var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, _tracks, startIndex, _playlist?.Name, _playlist?.Id, startPos, ordered: _ordered);
-                    _services.MainWindow?.ShowToast(ok ? $"已将整张歌单「{_playlist?.Name}」（{_tracks.Count} 首）推送至 {t.Name}" : $"推送至 {t.Name} 失败");
+                    var ok = await _services.PlaybackStore.PushQueueToTargetAsync(t, _tracks, startIndex, _playlist?.Name, PlaybackId, startPos, ordered: _ordered);
+                    _services.MainWindow?.ShowToast(ok ? $"已将歌单「{_playlist?.Name}」（{_tracks.Count} 首）推送至 {t.Name}" : $"推送至 {t.Name} 失败");
                 }
             };
             flyout.Items.Add(item);

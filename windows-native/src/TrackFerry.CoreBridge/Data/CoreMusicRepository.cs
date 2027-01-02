@@ -1603,7 +1603,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 }
                 else
                 {
-                    var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? $"entry-{i}";
+                    var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? "";
                     var rawSrc = GetStr(e, "source") ?? "online";
                     var rawOrigin = GetStr(e, "origin") ?? "";
                     var src = state == "missing" ? "没找到"
@@ -1612,7 +1612,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     track = new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "", 0, 0, 0,
                         NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i,
-                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin, Dead: why ?? "");
+                        IsMissing: state == "missing" || key.Length == 0, SourceKey: state == "missing" ? "" : rawSrc,
+                        Origin: rawOrigin, Restricted: GetBool(e, "restricted") || GetBool(e, "vip"), Dead: GetStr(e, "dead") ?? why ?? "");
                 }
                 entries.Add(new FixedListEntry(GetStr(e, "ref") ?? $"entry-{i}", track, state, string.IsNullOrWhiteSpace(why) ? null : why));
             }
@@ -2554,7 +2555,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     "", 0, 0, 0,
                     NormalizeCover(GetStr(el, "cover")),
                     0x1A4E5E, 0xF4C95D, false, false, false, srcLabel, title, IsMissing: missing, EntryRef: entryRef,
-                    SourceKey: missing ? "" : rawSrc, Origin: rawOrigin);
+                    SourceKey: missing ? "" : rawSrc, Origin: rawOrigin,
+                    Restricted: GetBool(el, "restricted") || GetBool(el, "vip"), Dead: GetStr(el, "dead") ?? GetStr(el, "why") ?? "");
             }
             list.Add(item);
         }

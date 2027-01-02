@@ -34,7 +34,8 @@ public sealed partial class ChartsPage : Page
     private string _platformKey = "netease";
     private string _boardKey = "hot";
     private ListAboutModel? _about;
-    private bool _onlyLibrary;
+    private SongFilter _filter;
+    private bool VisibleSong(ChartEntryVm entry) => _filter.Includes(entry.Track);
     private bool _acquireReady;
     private Task<bool>? _acquireCheck;
     private int _boardRequest;
@@ -43,6 +44,12 @@ public sealed partial class ChartsPage : Page
     public ChartsPage()
     {
         InitializeComponent();
+        SongFilterMenu.Attach(SongScope, filter =>
+        {
+            _filter = filter;
+            RenderStatsAndFocus();
+            RenderRows();
+        });
         Loaded += async (_, _) =>
         {
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
@@ -223,7 +230,7 @@ public sealed partial class ChartsPage : Page
                 if (_platformKey == target.Key) return;
                 _platformKey = target.Key;
                 _boardKey = target.Boards[0].Key;
-                _onlyLibrary = false;
+                _filter = SongFilter.All;
                 _focusedIndex = 0;
                 await RebuildHeadersAndBoardAsync();
             };
@@ -248,7 +255,7 @@ public sealed partial class ChartsPage : Page
             {
                 if (_boardKey == key) return;
                 _boardKey = key;
-                _onlyLibrary = false;
+                _filter = SongFilter.All;
                 _focusedIndex = 0;
                 await RebuildHeadersAndBoardAsync();
             };
@@ -272,10 +279,11 @@ public sealed partial class ChartsPage : Page
         StatOnlineText.Text = online.ToString();
         StatNoneText.Text = missing.ToString();
 
-        var playable = _onlyLibrary ? inLib : (inLib + online);
+        var playable = _currentEntries.Count(e => VisibleSong(e) && e.Track.CanPlay);
+        SongScope.Content = _filter.Label(_currentEntries.Count(VisibleSong));
         UpdateAcquireButton();
         PlayAllChartBtn.IsEnabled = playable > 0;
-        PlayAllChartLabel.Text = _onlyLibrary ? $"播放这 {inLib} 首" : $"播放全榜 {playable} 首";
+        PlayAllChartLabel.Text = $"播放 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
         AboutView.Show(_about, _services.ThemeManager.CurrentPalette);
         if (!plat.PlaysDirect)
@@ -288,9 +296,9 @@ public sealed partial class ChartsPage : Page
             ChartNoteText.Visibility = Visibility.Collapsed;
         }
 
-        if (_onlyLibrary && _currentEntries.ElementAtOrDefault(_focusedIndex)?.State != "library")
-            _focusedIndex = _currentEntries.FindIndex(entry => entry.State == "library");
-        UpdateFocusCard(_onlyLibrary ? _focusedIndex : Math.Max(_focusedIndex, 0));
+        if (_currentEntries.ElementAtOrDefault(_focusedIndex) is not { } focused || !VisibleSong(focused))
+            _focusedIndex = _currentEntries.FindIndex(VisibleSong);
+        UpdateFocusCard(_focusedIndex);
     }
 
     private void UpdateFocusCard(int index)
@@ -320,30 +328,13 @@ public sealed partial class ChartsPage : Page
     {
         var p = _services.ThemeManager.CurrentPalette;
 
-        FilterAllBtn.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        FilterAllBtn.Foreground = new SolidColorBrush(!_onlyLibrary ? p.Stone : p.Ink3);
-        FilterAllBtn.FontWeight = !_onlyLibrary ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-        FilterAllBtn.BorderBrush = new SolidColorBrush(!_onlyLibrary ? p.Stone : Microsoft.UI.Colors.Transparent);
-        FilterAllBtn.BorderThickness = new Thickness(0, 0, 0, 2);
-        FilterAllBtn.CornerRadius = new CornerRadius(0);
-
-        FilterLibraryBtn.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        FilterLibraryBtn.Foreground = new SolidColorBrush(_onlyLibrary ? p.Stone : p.Ink3);
-        FilterLibraryBtn.FontWeight = _onlyLibrary ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
-        FilterLibraryBtn.BorderBrush = new SolidColorBrush(_onlyLibrary ? p.Stone : Microsoft.UI.Colors.Transparent);
-        FilterLibraryBtn.BorderThickness = new Thickness(0, 0, 0, 2);
-        FilterLibraryBtn.CornerRadius = new CornerRadius(0);
-
         ChartRowsStack.Children.Clear();
-        var visible = _onlyLibrary
-            ? _currentEntries.Where(e => e.State == "library").ToList()
-            : _currentEntries;
-
+        var visible = _currentEntries.Where(VisibleSong).ToList();
         if (visible.Count == 0)
         {
             ChartRowsStack.Children.Add(new TextBlock
             {
-                Text = _onlyLibrary ? "这张榜上的歌，曲库里一首都还没有。" : "没有。",
+                Text = "没有符合条件的歌曲",
                 FontSize = 13.5,
                 Foreground = new SolidColorBrush(p.Ink3),
                 Margin = new Thickness(4, 24, 0, 0)
@@ -517,7 +508,7 @@ public sealed partial class ChartsPage : Page
 
     private async Task PlayFromEntryAsync(ChartEntryVm entry)
     {
-        var pool = _onlyLibrary ? _currentEntries.Where(e => e.State == "library").ToList() : _currentEntries;
+        var pool = _currentEntries.Where(VisibleSong).ToList();
         await _services.PlaybackStore.PlayChartEntryAsync(pool.Select(e => e.Track).ToList(), pool.IndexOf(entry),
             query => _services.MainWindow?.NavigateToSection("search", query));
     }
@@ -530,21 +521,21 @@ public sealed partial class ChartsPage : Page
         }
     }
 
-    private List<TrackItem> OnlineTracks() => _currentEntries.Where(e => e.State == "online").Select(e => e.Track).ToList();
+    private List<TrackItem> OnlineTracks() => _currentEntries.Where(e => VisibleSong(e) && e.State == "online" && e.Track.CanPlay).Select(e => e.Track).ToList();
 
     // 服务器没配好转存、纯听模式或演示模式都不显示
     private void UpdateAcquireButton() =>
-        AcquireAllBtn.Visibility = _acquireReady && !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+        AcquireAllBtn.Visibility = _acquireReady && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
             ? Visibility.Visible : Visibility.Collapsed;
 
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {
-        if (!_onlyLibrary && _services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
+        if (_services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
     }
 
     private async void OnPlayAllChartClick(object sender, RoutedEventArgs e)
     {
-        var pool = (_onlyLibrary ? _currentEntries.Where(x => x.State == "library") : _currentEntries)
+        var pool = _currentEntries.Where(VisibleSong)
             .Select(x => x.Track)
             .ToList();
         if (pool.Count > 0)
@@ -559,19 +550,5 @@ public sealed partial class ChartsPage : Page
         var boardTitle = plat.Boards.FirstOrDefault(b => b.Key == _boardKey).Title ?? "榜单";
         var res = await _services.ApiClient.SaveChartAsPlaylistAsync(plat.Key, _boardKey, $"{plat.Name} {boardTitle}");
         _services.MainWindow?.ShowToast(res.Message);
-    }
-
-    private void OnFilterAllClick(object sender, RoutedEventArgs e)
-    {
-        _onlyLibrary = false;
-        RenderStatsAndFocus();
-        RenderRows();
-    }
-
-    private void OnFilterLibraryClick(object sender, RoutedEventArgs e)
-    {
-        _onlyLibrary = true;
-        RenderStatsAndFocus();
-        RenderRows();
     }
 }

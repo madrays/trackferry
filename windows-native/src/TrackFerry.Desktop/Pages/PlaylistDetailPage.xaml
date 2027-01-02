@@ -42,6 +42,7 @@
                 <Button x:Name="RetryPlaylistBtn" Visibility="Collapsed" Style="{StaticResource TfSecondaryButtonStyle}" Content="重试" Click="OnRetryPlaylistClick" />
                 <ScrollViewer Style="{StaticResource TfActionScroll}">
                     <StackPanel x:Name="PlaylistActions" Visibility="Collapsed" Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
+                        <DropDownButton x:Name="SongScope" HorizontalAlignment="Left" />
                         <Button x:Name="PlayPlaylistBtn" Style="{StaticResource TfPrimaryButtonStyle}" Click="OnPlayPlaylistClick">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <controls:MorphIcon Kind="Play" Size="11" />
@@ -55,10 +56,10 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfActionIconStyle}" Padding="15,3" Click="OnDownloadAllClick" BorderBrush="{ThemeResource TfLineBrush}">
-                            <TextBlock Text="全部离线缓存" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <TextBlock Text="下载到本机" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfActionIconStyle}" Padding="15,3" Click="OnExportPlaylistClick" BorderBrush="{ThemeResource TfLineBrush}">
-                            <TextBlock Text="导出歌单" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <TextBlock Text="导出整张歌单" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                         <Button Style="{StaticResource TfActionIconStyle}" x:Name="DeletePlaylistBtn" Visibility="Collapsed" Padding="15,3" Click="OnDeletePlaylistClick" BorderBrush="{ThemeResource TfLineBrush}">
                             <TextBlock Text="删除歌单" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />

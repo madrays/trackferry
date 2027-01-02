@@ -2696,7 +2696,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var state = GetString(e, "state") ?? "online";
                 if (e.TryGetProperty("track", out var tr) && tr.ValueKind == JsonValueKind.Object)
                 {
-                    var tid = tr.TryGetProperty("id", out var idEl) ? idEl.ToString() : idx.ToString();
+                    var tid = tr.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
                     var title = GetString(tr, "title") ?? GetString(e, "title") ?? "";
                     var artist = GetString(tr, "artist") ?? GetString(e, "artist") ?? "";
                     var album = GetString(tr, "album") ?? GetString(e, "album") ?? "";
@@ -2704,12 +2704,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var track = new TrackItem(tid, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(e, "duration_ms"))),
                         GetStrOr(tr, "format", ""), GetInt(tr, "sample_rate"), GetInt(tr, "bits"), GetInt(tr, "bitrate_kbps"),
-                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++, SourceKey: "library");
+                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++,
+                        IsMissing: string.IsNullOrEmpty(tid), SourceKey: "library",
+                        Restricted: GetBool(tr, "restricted") || GetBool(tr, "vip"), Dead: GetString(tr, "dead") ?? "");
                     list.Add(CoreMusicRepository.WithWmaMetadata(track, tr));
                 }
                 else
                 {
-                    var key = GetString(e, "key") ?? GetString(e, "ref") ?? $"chart-{idx}";
+                    var key = GetString(e, "key") ?? GetString(e, "ref") ?? "";
                     var title = GetString(e, "title") ?? "";
                     var artist = GetString(e, "artist") ?? "";
                     var album = GetString(e, "album") ?? "";
@@ -2719,8 +2721,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     list.Add(new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")),
                         "", 0, 0, 0, ResolveAbsoluteCoverUrl(GetString(e, "cover")),
-                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing",
-                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin));
+                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing" || key.Length == 0,
+                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin,
+                        Restricted: GetBool(e, "restricted") || GetBool(e, "vip"), Dead: GetString(e, "dead") ?? GetString(e, "why") ?? ""));
                 }
             }
         }

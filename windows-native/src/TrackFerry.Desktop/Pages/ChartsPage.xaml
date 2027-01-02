@@ -129,7 +129,7 @@
                         <Button Style="{StaticResource TfSecondaryButtonStyle}"
                             Grid.Column="1"
                             x:Name="SaveAsPlaylistBtn"
-                            Content="存成歌单"
+                            Content="全榜存歌单"
                             Click="OnSaveChartAsPlaylistClick"
                             FontSize="13"
                             Foreground="{ThemeResource TfInkBrush}" />
@@ -148,12 +148,7 @@
                 <!-- 右侧榜单曲目流（bd-main） -->
                 <ScrollViewer Grid.Column="1" x:Name="ChartRowsScroller" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="12" Padding="0,0,12,112">
-                    <!-- 筛选胶囊：全榜 | 只看曲库有的 -->
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="FilterAllBtn" Content="全榜" Click="OnFilterAllClick" Padding="14,3" FontSize="12.5" BorderThickness="1" />
-                        <Button x:Name="FilterLibraryBtn" Content="只看曲库有的" Click="OnFilterLibraryClick" Padding="14,3" FontSize="12.5" BorderThickness="1" />
-                    </StackPanel>
-
+                    <DropDownButton x:Name="SongScope" HorizontalAlignment="Left" />
                     <StackPanel x:Name="ChartRowsStack" Spacing="2" />
                 </StackPanel>
                 </ScrollViewer>
