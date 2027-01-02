@@ -39,6 +39,9 @@ internal fun mediaRef(mediaId: String?): String? = mediaId?.takeIf { it.startsWi
 /** 与 [MediaItem.identity] 对得上的编号：在线歌是它的 key，曲库歌是数字编号。 */
 internal val NasTrack.identity: String get() = online.ifBlank { id.toString() }
 
+internal fun Player.matches(snapshot: Playback) = currentMediaItem?.mediaId == snapshot.mediaId &&
+    mediaItemCount == snapshot.items.size && snapshot.items.indices.all { getMediaItemAt(it).mediaId == snapshot.items[it].mediaId }
+
 internal fun NasTrack.mediaItem(withUri: Boolean): MediaItem {
     val key = identity
     val media = MediaItem.Builder().setMediaId("nas/$key/${UUID.randomUUID()}")

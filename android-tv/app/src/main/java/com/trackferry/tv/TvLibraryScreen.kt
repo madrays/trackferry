@@ -421,7 +421,7 @@ internal fun TvLibraryScreen(
                         play = { list, i -> play(list, i) },
                         look = { text -> state.search.lookOnline(text); land(TvSection.Search) },
                         saved = state::listsChanged)
-                    carPage == CarPage.Keep -> CarKeepScreen(nas, state.shelf, busy, gutter, short, songs = { openCar(CarPage.Songs) }, clean = { land(TvSection.Mine); state.spot = CarSpot.Space }, back = ::closeCar)
+                    carPage == CarPage.Keep -> CarKeepScreen(nas, state.shelf, busy, gutter, short, player, songs = { openCar(CarPage.Songs) }, clean = { land(TvSection.Mine); state.spot = CarSpot.Space }, back = ::closeCar)
                     carPage == CarPage.Songs || offline && atHome && state.shelf == null -> CarSongs(nas, player, state, gutter, short, now, ::playInCar, ::openCar, if (carPage == null) null else ::closeCar)
                     carPage != null -> CarGroup(nas, player, carPage, gutter, short, ::playInCar, ::closeCar)
                     section == TvSection.Mine -> Box(Modifier.aboveDock(dock)) { TvMineScreen(nas, state.shelf, busy, gutter, short, ::open, reconnect, state.spot, { state.spot = null }) { openKeep(); state.spot = CarSpot.Keep } }

@@ -79,6 +79,8 @@ class FeatureCatalogTest {
         val nas = NasConnection(CarPageKit.link(), OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body = when {
+                request.url.encodedPath.endsWith("/resolve") ->
+                    """{"tracks":[{"id":7,"title":"歌 7","duration_ms":90000},{"id":8,"title":"歌 8"}]}"""
                 request.url.encodedPath.endsWith("/acquire") -> """{"on":true,"ready":true,"tasks":[]}"""
                 request.method == "POST" && request.url.encodedPath.endsWith("/acquire/tasks") -> {
                     posts += JSONObject(Buffer().apply { request.body!!.writeTo(this) }.readUtf8())
@@ -105,9 +107,10 @@ class FeatureCatalogTest {
             await("$platform 配对") { future.isDone }
             val controller = future.get()
             var menu by mutableStateOf<NasTrack?>(null)
+            var keep by mutableStateOf(false)
             val screen: @Composable () -> Unit = {
                 input = LocalInputModeManager.current
-                PlayerScreen(controller, {}, {})
+                if (keep) CarQueueDownload(nas, controller) else PlayerScreen(controller, {}, {})
                 menu?.let { key(it.id) { TvSongActions(nas, it, { menu = null }) } }
             }
             host.show {
@@ -137,8 +140,20 @@ class FeatureCatalogTest {
             activate("播放队列", car)
             await("$platform localEligible queue.download") { "歌 8" in CarPageKit.texts(host) }
             fun downloads() = buttons().map { it.text }.filter { "下载" in it || "存到车里" in it || "存歌" in it }
-            catalog.check("queue.download", downloads().size)
+            assertTrue(downloads().isEmpty())
             app.onBackPressedDispatcher.onBackPressed()
+            host.advance()
+            keep = true
+            host.advance()
+            catalog.check("queue.download", downloads().size, downloads().singleOrNull())
+            if (car) {
+                activate(FeatureTerms.LOCAL, true)
+                await("car queue.download") { CarPicks.ask.value is CarAsk.Batch }
+                assertEquals(2, (CarPicks.ask.value as CarAsk.Batch).eligible)
+                CarPicks.dismiss()
+                await("取消下载") { CarPicks.busy.value.isEmpty() }
+            }
+            keep = false
             host.advance()
 
             menu = song.copy(id = 0, online = "demo:7")
@@ -152,7 +167,7 @@ class FeatureCatalogTest {
             menu = song
             await("$platform 曲库菜单") { "加入歌单" in CarPageKit.texts(host) && "看 MV" in CarPageKit.texts(host) }
             val titles = downloads()
-            catalog.check("song.download", titles.size, titles.singleOrNull(), "存到车里")
+            catalog.check("song.download", titles.size, titles.singleOrNull())
             if (car) {
                 // 用空间不足的确认框核对单曲目标，不启动下载。
                 CarStore.freeSpace = { 0L }

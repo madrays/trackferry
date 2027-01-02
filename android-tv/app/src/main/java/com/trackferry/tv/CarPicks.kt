@@ -269,8 +269,8 @@ internal fun sourceNote(state: KeepListState?, reading: Boolean, count: Int, rou
 /** 歌曲菜单里那一行。[own] 是单独存的，不是跟着歌单存的。 */
 internal data class CarSongWords(val label: String, val note: String, val on: Boolean)
 internal fun carSongWords(task: KeepTask?, own: Boolean, busy: Boolean, sure: Boolean): CarSongWords {
-    if (busy) return CarSongWords("存到车里", "正在处理…", task != null)
-    if (task == null) return CarSongWords("存到车里", "没网也能听", false)
+    if (busy) return CarSongWords("下载到本机", "正在处理…", task != null)
+    if (task == null) return CarSongWords("下载到本机", "", false)
     val fault = faultOf(task)
     val label = when {
         fault != null -> "没存到车里：$fault"
@@ -298,6 +298,8 @@ internal data class CarPick(val key: KeepKey, val title: String, val item: Colle
 }
 
 internal sealed interface CarAsk {
+    data class Batch(val title: String, val eligible: Int, val stored: Int, val skipped: Int,
+                     val estimate: KeepEstimate, val room: Long, val away: Boolean) : CarAsk
     /** 放不下。[need] 是新勾的，[queued] 是早先勾了还没存完的，[room] 是还能放的。 */
     data class NoRoom(val pick: CarPick, val need: Long, val queued: Long, val room: Long) : CarAsk
     /** [owner] 是问的时候那台服务器，取消只动它的。 */
@@ -339,6 +341,40 @@ internal object CarPicks {
         asking.value = ask
         try { reply.await() } finally { asking.value = null }
     }
+
+    /** 保存确认前的顺序，实际下载任务仍由曲库编号共享。 */
+    fun batch(context: Context, nas: NasConnection, title: String, valid: () -> Boolean = { true },
+              read: suspend () -> List<NasTrack>) {
+        if (pairing() != nas.pairing || !CarMode.on.value || CarNet.offline.value) return
+        val before = last
+        last = work(BATCH, "读取失败，请重试") {
+            val rows = try { read() } finally { before?.join() }
+            stay(nas.pairing)
+            val songs = rows.filter { it.id > 0 && it.canPlay }
+            if (songs.isEmpty()) return@work "没有可下载的曲库歌曲"
+            val unique = songs.distinctBy { it.id }
+            val kbps = CarMode.keepKbps.value
+            val owner = CarLibrary.owner(nas.link)
+            val fresh = withContext(Dispatchers.IO) {
+                CarStore.open(context, nas.link)
+                unique.filter { CarStore.stored(it.id, owner).isEmpty() }
+            }
+            val estimate = CarKeeper.estimate(context, fresh, kbps)
+            val room = CarKeeper.available(context)
+            val question = CarAsk.Batch(title, unique.size, unique.size - fresh.size, rows.size - songs.size,
+                estimate, room, nas.link.server.web)
+            if (!valid()) return@work "列表已变化，请重新选择"
+            if (!confirm(nas.pairing, question)) return@work ""
+            stay(nas.pairing)
+            if (!valid() || CarMode.keepKbps.value != kbps) return@work "列表或音质已变化，请重新选择"
+            val key = KeepKey("batch", java.util.UUID.nameUUIDFromBytes(
+                songs.joinToString(",") { it.id.toString() }.toByteArray()).toString())
+            CarKeeper.selectBatch(context, nas, key, "$title · ${songs.first().title}", songs)
+            "已选择 ${unique.size} 首"
+        } ?: last
+    }
+
+    val BATCH = KeepKey("batch", "")
 
     fun toggle(context: Context, pick: CarPick) {
         if (CarKeeper.state.value.byKey[pick.key] != null) askDrop(pick.key, pick.title) else add(context, pick)

@@ -136,6 +136,9 @@ internal object CarKeeper {
         add(context, current(), KeepKey.song(song.id), song.title, song.cover, ListeningQueue(listOf(song)))
     }
 
+    suspend fun selectBatch(context: Context, nas: NasConnection, key: KeepKey, title: String, tracks: List<NasTrack>) =
+        withContext(Dispatchers.IO) { add(context, nas, key, title, tracks.first().cover, ListeningQueue(tracks)) }
+
     private fun current(): NasConnection {
         check(CarMode.on.value)
         return checkNotNull(NasPlayback.connection)

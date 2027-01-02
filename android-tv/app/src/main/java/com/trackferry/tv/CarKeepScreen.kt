@@ -126,9 +126,33 @@ internal fun CarKeepHint(issue: KeepIssue?, room: Dp, modifier: Modifier, left: 
     }
 }
 
+@Composable
+internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common.Player) {
+    if (LocalCarFrame.current == null) return
+    val context = LocalContext.current
+    val now = rememberPlayback(player)
+    val offline by CarNet.offline.collectAsState()
+    val busy by CarPicks.busy.collectAsState()
+    val ids = remember(now.items) { now.items.map { it.identity?.toLongOrNull() ?: 0L } }
+    if (ids.none { it > 0 }) return
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FitText("当前队列 · ${ids.size} 首", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        TvButton("下载到本机", enabled = !offline && CarPicks.BATCH !in busy, glyph = TvGlyph.Download) {
+            CarPicks.batch(context, nas, "当前队列", valid = { player.matches(now) }) {
+                withContext(Dispatchers.IO) {
+                    val refs = org.json.JSONArray()
+                    ids.filter { it > 0 }.distinct().forEach { refs.put(org.json.JSONObject().put("id", it)) }
+                    val songs = nas.resolveWindow(refs).filter { it.title.isNotBlank() }.associateBy { it.id }
+                    ids.map { songs[it] ?: NasTrack(0, "", "", "", "", 0) }
+                }
+            }
+        }
+    }
+}
+
 private class SourceRow(val pick: CarPick, val cover: String, val count: Int, val kind: String)
 
-private val keepKinds = mapOf("album" to "专辑", "artist" to "歌手", "song" to "单曲")
+private val keepKinds = mapOf("batch" to "已选歌曲", "album" to "专辑", "artist" to "歌手", "song" to "单曲")
 
 private fun sourceRows(shelf: Shelf?, kept: List<KeptList>): Pair<List<SourceRow>, List<SourceRow>> {
     val offered = shelf?.collections.orEmpty().filter { it.source == "favorites" } + shelf?.collections.orEmpty().filter { it.source == "playlist" }
@@ -139,7 +163,7 @@ private fun sourceRows(shelf: Shelf?, kept: List<KeptList>): Pair<List<SourceRow
 }
 
 @Composable
-internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gutter: Dp, short: Boolean, songs: () -> Unit, clean: () -> Unit, back: () -> Unit) {
+internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gutter: Dp, short: Boolean, player: androidx.media3.common.Player, songs: () -> Unit, clean: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val size = rememberSize()
     val (summary, notice) = rememberKeep()
@@ -173,6 +197,7 @@ internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gut
                     }
                 }
             }
+            item("queue", whole) { CarQueueDownload(nas, player) }
             val (lists, others) = rows ?: return@LazyVerticalGrid
             if (!short || lists.isEmpty()) item("lists", whole) { PartTitle("歌单", if (lists.isNotEmpty()) "勾上就开始存" + room?.let { "，车机还能放 ${size(it)}" }.orEmpty() else if (busy) "正在读取…" else if (shelf == null) "连上后显示" else "还没有歌单") }
             keyedItemsIndexed(lists, key = { _, it -> it.pick.key.toString() }, contentType = { _, _ -> "source" }) { _, row -> SourceTile(nas, row) }
@@ -343,6 +368,16 @@ internal fun CarPickHost(modifier: Modifier) {
     val ask by CarPicks.ask.collectAsState()
     when (val it = ask) {
         null -> Unit
+        is CarAsk.Batch -> CarSheet(it.title, CarPicks::dismiss) { first ->
+            FitText("可存 ${it.eligible} 首 · 已存 ${it.stored} 首 · 跳过 ${it.skipped} 首", color = Ink, fontSize = 17.sp)
+            val need = if (it.estimate.unknownSongs > 0) "大小待确认" else "约 ${size(it.estimate.bytes)}"
+            val net = if (it.away) "在外网络" else "当前网络"
+            FitText("$net · 流量和空间$need · 可用 ${size(it.room)}", color = Muted, fontSize = 16.sp)
+            Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvButton("取消", Modifier.focusRequester(first), onClick = CarPicks::dismiss)
+                TvButton(if (it.estimate.bytes > it.room) "存放得下的" else "确认下载", primary = true) { CarPicks.answer(true) }
+            }
+        }
         is CarAsk.NoRoom -> CarSheet("「${it.pick.title}」放不下", CarPicks::dismiss) { first ->
             Text("大约要 ${size(it.need)}，" + (if (it.queued > 0) "之前勾的还有 ${size(it.queued)} 没存完，" else "") +
                 "车机还能放 ${size(it.room.coerceAtLeast(0))}，差约 ${size(it.need + it.queued - it.room)}。可以先取消几张不听的，或只存放得下的。", color = Muted, fontSize = 16.sp, lineHeight = 23.sp)

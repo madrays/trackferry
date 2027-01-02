@@ -38,15 +38,15 @@
     },
     {
       "id": "song.download", "surface": "song", "when": "localEligible", "term": "local",
-      "required": ["phone"],
+      "required": ["phone", "car"],
       "omit": {"web": "网页只预取，不保存离线副本", "tv": "普通电视不管理离线歌曲"},
-      "gap": {"car": "单曲仍叫「存到车里」", "windows": "右键菜单仍叫「离线缓存」"}
+      "gap": {"windows": "右键菜单仍叫「离线缓存」"}
     },
     {
       "id": "queue.download", "surface": "queue", "when": "localEligible", "term": "local",
-      "required": ["phone"],
+      "required": ["phone", "car"],
       "omit": {"web": "网页只预取，不保存离线副本", "tv": "普通电视不管理离线歌曲"},
-      "gap": {"car": "存歌上车还不能选播放队列", "windows": "完整队列只能存歌单或存档"}
+      "gap": {"windows": "完整队列只能存歌单或存档"}
     },
     {
       "id": "server.cache", "surface": "server", "when": "homeAdmin", "term": "server",
