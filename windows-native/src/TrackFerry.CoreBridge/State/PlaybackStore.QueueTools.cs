@@ -42,7 +42,7 @@ public sealed partial class PlaybackStore
         if (!ViewingLocal || CurrentTrack == null) return [];
         var index = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
         IEnumerable<TrackItem?> Window(int offset, int count) => _libraryQueue != null
-            ? _libraryQueue.Read(offset, count).Rows : _queue.Skip(offset).Take(count);
+            ? _libraryQueue.Read(offset, count).Rows : _queue.Skip(offset).Take(count).Cast<TrackItem?>();
         var recent = Window(Math.Max(0, index - 10), 21).Concat(Window(Math.Max(0, QueueTotalCount - 10), 10));
         var ids = new HashSet<string>();
         var titles = new HashSet<(string, string)>();
