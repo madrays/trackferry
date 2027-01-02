@@ -36,6 +36,8 @@ class PlaybackService : MediaSessionService() {
         // Activity and service share a process. Large catalogs stay out of Binder bundles.
         // The session controller may receive a serialized exception without the HTTP body.
         internal val refusals = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+        internal var sleep: TvSleep? = null
+            private set
         internal var localQueue: Player? = null
             private set
         internal var playCatalog: ((List<NasTrack>, Int, Boolean, ListeningQueue?, Long) -> Boolean)? = null
@@ -68,6 +70,7 @@ class PlaybackService : MediaSessionService() {
         ahead = NextAudio(applicationContext, scope)
         player = buildPlayer()
         localQueue = player
+        sleep = TvSleep(player, scope)
         ahead.attach(player)
         ahead.watch()
         clearPreload = ahead::clear
@@ -96,7 +99,7 @@ class PlaybackService : MediaSessionService() {
             }
         }.also { it.begin() }
         session = MediaSession.Builder(this, player).setCallback(Controls()).build()
-        switchServer = { remote?.switchServer() }
+        switchServer = { sleep?.set(0); remote?.switchServer() }
         stopPlayback = { player.pause(); player.stop() }
         canResume = { CarStore.playable(player.currentMediaItem?.localConfiguration?.uri) }
         playingTrack = { player.currentMediaItem?.identity?.toLongOrNull() }
@@ -171,6 +174,7 @@ class PlaybackService : MediaSessionService() {
             next.playWhenReady = old.playWhenReady && !ended
             player = next
             localQueue = next
+            sleep?.attach(next)
             ahead.attach(next)
             remote?.replacePlayer(next)
             session?.player = next
@@ -204,6 +208,8 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        sleep?.close()
+        sleep = null
         localQueue = null
         playCatalog = null
         clearPreload = null

@@ -610,6 +610,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         TopTool(if (preset == "off") "均衡器" else eqPreset(preset).label, TvGlyph.Equalizer, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
                         if (talk.items.isNotEmpty()) TopTool("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
                         if (nas != null && nasKey != null && !offline) TopTool("顺着听", TvGlyph.Play) { related = true }
+                        PlaybackService.sleep?.let { SleepButton(it) }
                         TopTool("舞台", TvGlyph.Screen, Modifier.focusRequester(stageFocus)) { stageOpen = true }
                         TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
                     } else if (panel == PlayerPanel.Lyrics) {
@@ -1315,7 +1316,7 @@ private fun TvLyricsSourcePanel(
 
 /** 播放页顶上的小工具：平时很淡，不抢封面和歌词。 */
 @Composable
-private fun TopTool(label: String, glyph: TvGlyph?, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) =
+internal fun TopTool(label: String, glyph: TvGlyph?, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) =
     TvButton(label, modifier, glyph = glyph, look = ButtonLook.Quiet, tone = if (accent) Accent else null, onClick = onClick)
 
 private data class LyricJump(val seq: Int, val px: Float, val to: Int, val at: Long)

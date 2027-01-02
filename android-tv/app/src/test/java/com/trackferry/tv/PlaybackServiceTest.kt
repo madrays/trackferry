@@ -64,6 +64,32 @@ class PlaybackServiceTest {
         }
     }
 
+    @Test fun endTimerCancelsOnlyForManualChangesAndMinutesPauseWhileWaiting() {
+        for (car in listOf(false, true)) start(touch = car, on = car) { session ->
+            val p = session.player as ExoPlayer
+            val timer = requireNotNull(PlaybackService.sleep)
+            p.setMediaItems(listOf(CarPageKit.song(1).mediaItem(true), CarPageKit.song(2).mediaItem(true)))
+            p.repeatMode = Player.REPEAT_MODE_ONE
+            timer.set(-1)
+            assertTrue(p.pauseAtEndOfMediaItems)
+            p.seekToDefaultPosition(1)
+            assertEquals(0, timer.minutes.value)
+            assertFalse(p.pauseAtEndOfMediaItems)
+            p.playWhenReady = true
+            timer.set(-1)
+            timer.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
+            assertFalse(p.playWhenReady)
+            assertEquals(Player.REPEAT_MODE_ONE, p.repeatMode)
+            timer.set(1)
+            p.seekToDefaultPosition(0)
+            p.playWhenReady = true
+            assertEquals(1, timer.minutes.value)
+            shadowOf(Looper.getMainLooper()).idleFor(61, java.util.concurrent.TimeUnit.SECONDS)
+            assertFalse(p.playWhenReady)
+            assertEquals(0, timer.minutes.value)
+        }
+    }
+
     @Test fun ordinaryTvCreatesNoCarStorageOrKeeperAndSendsNoTraffic() {
         val app = RuntimeEnvironment.getApplication()
         val requests = java.util.concurrent.atomic.AtomicInteger()
