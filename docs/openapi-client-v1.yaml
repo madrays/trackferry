@@ -50,6 +50,12 @@ components:
       required: true
       description: 安卓用 universal，Windows 用 x64。
       schema: { type: string, enum: [universal, x64] }
+  headers:
+    DTSFallback:
+      description: 请求 DTS 原件后实际返回兼容 MP3 时值为 1。可以播放本次响应，不能将它缓存为原件。
+      schema:
+        type: string
+        enum: ['1']
   schemas:
     NonMusicWords:
       type: object
@@ -1581,6 +1587,8 @@ paths:
         '200':
           description: 完整音频流
           headers:
+            X-TrackFerry-DTS-Fallback:
+              $ref: '#/components/headers/DTSFallback'
             ETag:
               schema:
                 type: string
@@ -1590,6 +1598,8 @@ paths:
         '206':
           description: 分片音频流（Partial Content）
           headers:
+            X-TrackFerry-DTS-Fallback:
+              $ref: '#/components/headers/DTSFallback'
             Content-Range:
               schema:
                 type: string
@@ -1667,6 +1677,8 @@ paths:
         '200':
           description: 完整音频下载
           headers:
+            X-TrackFerry-DTS-Fallback:
+              $ref: '#/components/headers/DTSFallback'
             Content-Disposition:
               schema:
                 type: string
@@ -1675,6 +1687,9 @@ paths:
                 type: string
         '206':
           description: 断点续传分片
+          headers:
+            X-TrackFerry-DTS-Fallback:
+              $ref: '#/components/headers/DTSFallback'
         '304':
           description: ETag 未变更
         '502':

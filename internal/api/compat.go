@@ -51,7 +51,11 @@ func localRate(t store.TrackRow, q url.Values, kbps int, download bool) int {
 	if quality := q.Get("quality"); quality != "" && quality != "original" {
 		return 320
 	}
-	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), clientFormat(t)) {
+	format := t.Format
+	if dts := t.Cue.DTSFormat(); dts != "" {
+		format = dts
+	}
+	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), format) {
 		return 0
 	}
 	return 320
@@ -74,6 +78,7 @@ func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store
 		meta, err := audio.ReadFile(s.Library.File(t.Path), ".wav")
 		if err != nil || meta.DTSOffset == 0 || meta.DTSOffset > media.DTSProbeSize {
 			kbps = 320
+			w.Header().Set(stream.DTSFallbackHeader, "1")
 		}
 	}
 	w.Header().Set("Accept-Ranges", "bytes")
@@ -147,6 +152,7 @@ func (w copyResponse) WriteHeader(code int) {
 		h.Del("ETag")
 		h.Del("Accept-Ranges")
 		h.Del("Content-Disposition")
+		h.Del(stream.DTSFallbackHeader)
 		if strings.HasPrefix(h.Get("Content-Type"), "audio/") {
 			h.Del("Content-Type")
 		}

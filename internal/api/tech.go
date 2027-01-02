@@ -96,7 +96,7 @@ func (s *Server) tech(w http.ResponseWriter, r *http.Request) {
 		// ?kbps: what a browser that asked for that rate plays, once the copy is made.
 		kbps, _ := strconv.Atoi(q.Get("kbps"))
 		aac := q.Get("codec") == "aac"
-		if v.OriginalFormat != "" && localRate(t, q, kbps, false) == 0 {
+		if v.OriginalFormat != "" && localRate(t, q, kbps, false) == 0 && s.Library.DTSAvailable(t) {
 			src := t.Cue.Source
 			tt := online.Tech{Format: v.OriginalFormat, SampleRate: src.Rate}
 			if t.Cue.Version != "" && t.DurationMS > 0 {

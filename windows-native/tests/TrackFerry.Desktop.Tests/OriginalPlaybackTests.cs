@@ -49,6 +49,45 @@ public sealed partial class PlaybackPreloadTests
         Assert.Single(player.Opened);
     }
 
+    [Theory]
+    [InlineData("dts", true)]
+    [InlineData("dts-wav", false)]
+    public async Task DtsFallbackNeverSatisfiesAnOriginalDownloadOrPreload(string format, bool marked)
+    {
+        using var s = new Scene();
+        s.Audio.HasLocalDecoder = true;
+        var song = First with { Format = format, MediaRevision = "one" };
+        var uri = await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original);
+        var key = s.Cache.StreamKey(song, uri);
+        var fallback = true;
+        s.Http.Intercept = request =>
+        {
+            Assert.Contains("originals=" + format, request.RequestUri!.Query);
+            var data = Bytes();
+            if (fallback) "ID3"u8.CopyTo(data);
+            else if (format == "dts-wav") "RIFF....WAVE"u8.CopyTo(data);
+            else new byte[] { 0x7f, 0xfe, 0x80, 1 }.CopyTo(data, 0);
+            var reply = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
+            if (fallback && marked) reply.Headers.Add("X-TrackFerry-DTS-Fallback", "1");
+            reply.Headers.Add(Check, "demo:7");
+            reply.Content.Headers.ContentType = new(fallback ? "audio/mpeg" : "audio/vnd.dts");
+            return Task.FromResult(reply);
+        };
+        var failed = await s.Repo.EnqueueDownloadAsync(song, AudioQuality.Original);
+        Assert.NotEqual("Completed", failed.Status);
+        Assert.Null(await s.Repo.PreloadAudioAsync(song, uri, "demo:7", key, 8192, false, _ => { }, default));
+        Assert.Null(await s.Repo.DownloadAuthenticatedAudioToFileAsync(uri,
+            Path.Combine(s.Repo.StreamCacheDirectory, key), null));
+        Assert.Null(s.Cache.FindStreamFile(key));
+        Assert.Equal(uri, await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original));
+        fallback = false;
+        var retry = await s.Repo.RetryDownloadAsync(Assert.Single(s.Repo.FailedDownloads()));
+        Assert.Equal("Completed", retry.Status);
+        var file = await s.Repo.ResolveStreamUriAsync(song, AudioQuality.Original);
+        Assert.EndsWith(format == "dts" ? ".dts" : ".wav", file);
+        Assert.True(File.Exists(file));
+    }
+
     [Fact]
     public async Task DownloadedOriginalStaysAvailableOfflineWithoutAnotherStreamRequest()
     {

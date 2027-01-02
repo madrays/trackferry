@@ -47,13 +47,12 @@ type Manager struct {
 	expired bool
 	lastErr string
 
-	lyrics           map[string]string
-	cue              map[string]cueGuard // also guards callers holding a pre-scan opener
-	cueListing       uint64
-	confirmedListing uint64 // last stable listing committed by the library
-	cueSlot          cueSlot
-	IndexedSingle    func(guid, fileKey string) bool
-	IndexedCue       func(guid string) bool // persisted songs before the first listing
+	lyrics        map[string]string
+	cue           map[string]cueGuard // also guards callers holding a pre-scan opener
+	cueListing    uint64
+	cueSlot       cueSlot
+	IndexedSingle func(guid, fileKey string) bool
+	IndexedCue    func(guid string) bool // persisted songs before the first listing
 }
 
 // NewManager loads a previous session from path.
@@ -447,6 +446,8 @@ var ErrCue = errors.New("飞牛分轨和 DTS 歌曲需要先核对单曲")
 type cueGuard struct {
 	fileKey       string
 	dtsFile       string // original-file access is separate from every ordinary opener
+	dtsConfirmed  bool   // confirmation belongs to this file, not a page in a later scan
+	dtsFailed     string // last unsuccessful original generation, for quality reporting
 	listing       uint64
 	transcodeOnly bool // a recovered single must never unlock DTS or a WMA album
 }
@@ -505,6 +506,9 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 			} else if !known || old.listing != m.cueListing || old.dtsFile == s.CueFileKey() {
 				guard.dtsFile = s.CueFileKey()
 			}
+			if guard.dtsFile != "" && old.dtsFile == guard.dtsFile {
+				guard.dtsConfirmed, guard.dtsFailed = old.dtsConfirmed, old.dtsFailed
+			}
 		}
 		m.cue[s.GUID] = guard
 		delete(m.lyrics, s.GUID)
@@ -516,10 +520,12 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 func (m *Manager) ConfirmOriginals(listed func(guid string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.confirmedListing = m.cueListing
 	for guid, guard := range m.cue {
 		if guard.listing != m.cueListing && listed(guid) {
 			delete(m.cue, guid)
+		} else if guard.dtsFile != "" {
+			guard.dtsConfirmed = guard.listing == m.cueListing
+			m.cue[guid] = guard
 		}
 	}
 }

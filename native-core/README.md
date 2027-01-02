@@ -48,7 +48,7 @@ python3 native-core/decode/check.py build/run/decode/out/libtfdecode.dylib build
 # Linux 上宿主库后缀用 .so
 ```
 
-单测 DTS 可单独运行 `python3 native-core/decode/dts.py build/run/samples`。只需 ffmpeg，生成一对内容相同的裸 DTS 和 14 位小端 DTS-CD。下方桌面测试可用 `TF_DTS_SAMPLES` 代替 `TF_DECODE_SAMPLES` 单测这对样本，安卓的测试筛选改为 `--tests '*.OriginalAudioTest.packedDts*'`。两端逐个采样比较解码结果和定位后的片段。普通 WAV 继续走原有播放器。
+单测 DTS 可单独运行 `python3 native-core/decode/dts.py build/run/samples`。只需 ffmpeg，生成同一段测试音的裸 DTS、14 位小端 DTS-CD、带对齐和尾部补零的 DTS-CD，以及只碰巧含有同步字的普通 WAV。下方桌面测试可用 `TF_DTS_SAMPLES` 代替 `TF_DECODE_SAMPLES` 单测这些样本，安卓的测试筛选改为 `--tests '*.OriginalAudioTest.packedDts*'`。两端逐个采样比较解码结果和定位后的片段。普通 WAV 继续走原有播放器。
 
 用同一批文件检查 Range 拖动、衔接、Media3 解包和 JNI 回调时，先设置 JDK 17 的 `JAVA_HOME`，再从仓库根目录执行。常规 JVM 单测不加载这个解码库，也会验证没有动态库时的兼容逻辑。
 

@@ -54,6 +54,10 @@ func (s *Server) registerMedia(ctx context.Context, m *media.Representation, lab
 	return s.register(mediaItem(m, label), "."+m.Format)
 }
 
+// DTSFallbackHeader marks a playable MP3 that must not be saved as an
+// explicitly requested DTS original. Ordinary MP3 tracks have no marker.
+const DTSFallbackHeader = "X-TrackFerry-DTS-Fallback"
+
 // SongHereDTS never falls through to an ordinary remote opener, even when
 // a scan replaces the row between negotiation and delivery.
 func (s *Server) SongHereDTS(w http.ResponseWriter, r *http.Request, rel, label, file, attachment string) {
@@ -107,6 +111,9 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, it *item) {
 		return
 	}
 	defer f.Close()
+	if it.dtsFile != "" {
+		w.Header().Set(DTSFallbackHeader, "1")
+	}
 	w.Header().Set("ETag", m.ETag(it.head, it.off))
 	http.ServeContent(w, r, it.name, time.Time{}, m.View(f, it.head, it.off))
 }

@@ -86,6 +86,7 @@ class NextAudioTest {
     @Volatile private var route = RouteStatus(RouteKind.Lan, base, serverId = "demo")
     private val requests = CopyOnWriteArrayList<Request>()
     private var reply: () -> Unit = {}
+    private var dtsFallback = false
     private var responseType = "audio/mpeg"
     private var responseBytes = "abcdef".toByteArray()
     private val http = OkHttpClient.Builder()
@@ -95,6 +96,7 @@ class NextAudioTest {
             reply()
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .header("Content-Type", responseType)
+                .apply { if (dtsFallback) header("X-TrackFerry-DTS-Fallback", "1") }
                 .body(responseBytes.toResponseBody(responseType.toMediaType())).build()
         }.build()
     private val api = ClientApiService(http)
@@ -299,6 +301,29 @@ class NextAudioTest {
         assertEquals(listOf(song.id, queue.first().id), repo.playHistory.value.map { it.trackId })
     }
 
+    @Test fun dtsFallbackIsNeitherAPreloadNorAnOfflineOriginal() = runBlocking {
+        for ((index, format) in listOf("dts", "dts-wav").withIndex()) {
+            val song = queue.first().copy(id = (701 + index).toString(), qualityLabel = format.uppercase(), streamUrl = null)
+            val key = checkNotNull(repo.preloadKey(song, "original", "demo:1", "mp3"))
+                .copy(audio = com.trackferry.nativeapp.data.LibraryAudio("original", originals = format))
+            val request = checkNotNull(repo.preloadRequest(key))
+            val url = request.url.toString()
+            assertEquals(format, request.url.queryParameter("originals"))
+            responseType = "audio/mpeg"
+            dtsFallback = index == 0 // an older server sends only the actual media type
+            cache.preload(key, request, 64) { true }
+            assertNull(cache.preloads.prepared(key))
+            assertTrue(cache.downloadTrack(song.id, url).isFailure)
+            assertNull(cache.getCompleteFileByUri(url))
+            dtsFallback = false
+            responseType = "audio/vnd.dts"
+            responseBytes = "returned-$format".toByteArray()
+            val file = cache.downloadTrack(song.id, url).getOrThrow()
+            org.junit.Assert.assertArrayEquals(responseBytes, file.readBytes())
+            assertEquals(file, cache.getCompleteFileByUri(url))
+        }
+    }
+
     @Test fun declaredFormatKeysSurviveDownloadsAndReturnToNormalQualityOnResume() = runBlocking {
         for ((index, format) in listOf("ape", "wv", "aif", "aiff", "opus", "dsf", "dff", "tta", "tak", "mpc", "dts", "dts-wav").withIndex()) {
             val song = queue[1].copy(id = (100 + index).toString(), qualityLabel = format.uppercase(), streamUrl = null)
@@ -307,6 +332,8 @@ class NextAudioTest {
             val declared = format.takeIf { it == "opus" || com.trackferry.audio.LocalFormats.available }
             assertEquals(declared, url.queryParameter("originals"))
             assertEquals(if (declared == null) "original" else "original-$format", key.audio.cacheQuality)
+            // A DTS original must now actually be returned as DTS; a returned MP3 is tested below.
+            if (declared == "dts" || declared == "dts-wav") responseType = "audio/vnd.dts"
             val saved = cache.downloadTrack(song.id, url.toString(), isPinned = true).getOrThrow()
             assertEquals(saved, cache.getCompleteFileByUri(url.toString()))
             val lower = checkNotNull(repo.libraryAudio(song.copy(streamUrl = api.streamUrl(base, song.id, "original") +

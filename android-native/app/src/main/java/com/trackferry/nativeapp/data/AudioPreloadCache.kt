@@ -120,7 +120,7 @@ internal class AudioPreloadCache(
         // 请求转码也可能回退原文件，读正文前用实际响应再核对一次网络限制。
         val lossless = type.subtype in LOSSLESS_TYPES || type.parameter("codecs").orEmpty().lowercase() in LOSSLESS_TYPES
         // 分段、清单、压缩、长度未知和错误页都留给正常播放处理，不尝试拼接。
-        if (response.code != 200 || response.header("Content-Range") != null ||
+        if (response.code != 200 || response.dtsFallback() || response.header("Content-Range") != null ||
             !response.header("Content-Encoding", "identity").equals("identity", ignoreCase = true) ||
             type.type != "audio" || type.subtype !in AUDIO_TYPES || !type.acceptsPlaybackCopy(key.audio.wmaMp3, key.audio.wmaOriginal) ||
             length <= 0L || length > limit - usage.value.playingBytes || !current(lossless)) return

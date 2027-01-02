@@ -1870,6 +1870,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             if (preload is null && downloadScope is null && resp.StatusCode == System.Net.HttpStatusCode.BadGateway)
                 await AudioUnavailableException.CheckAsync(resp, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
+            // A playable MP3 is not a successful download of the DTS original.
+            // Check the actual type too, since earlier servers omit the marker.
+            if (resp.Headers.Contains("X-TrackFerry-DTS-Fallback")) return null;
+            var dts = req.RequestUri!.Query.TrimStart('?').Split('&').Any(p => p is "originals=dts" or "originals=dts-wav");
+            if (dts && resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() is "audio/mpeg" or "audio/mp3") return null;
             if (wmaExtension is not null && !AcceptsWmaResponse(resp, wmaExtension)) return null;
             if (permanent && !AcceptDownload(resp)) return null;
             var stream = preload is null && downloadScope is null;
@@ -1891,6 +1896,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             var ext = preload is null && wmaExtension is null && !permanent
                 ? DetectAudioExtension(buffer.AsSpan(0, count), resp.Content.Headers.ContentType?.MediaType, fallbackExt)
                 : PreloadTransfer.AudioExtension(buffer.AsSpan(0, count));
+            if (dts && ext is not (".dts" or ".wav")) return null;
             if (wmaExtension is not null && ext != wmaExtension) return null;
             if (ext is null || preload is { LossyOnly: true } && ext is not (".mp3" or ".aac")) return null;
             if (preload is not null && ext == ".wma" && wmaExtension is null) return null;

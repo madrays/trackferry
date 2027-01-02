@@ -218,6 +218,8 @@
 
 - 完整同步后，确认独占一个文件的飞牛独立 DTS 在客户端曲库、歌单和收藏中用 `format: dts` 或 `format: dts-wav`，音质信息用可选的 `original_format` 标明相同的能力名。音乐文件夹也区分这两个格式。旧服务端可能只列出 MP3。
 - 播放、预取、电视取流、下载共用 `originals`。原音质请求用 `originals=dts` 申报裸流，能识别 WAV 中的 DTS 才可申报 `originals=dts-wav`，也可用逗号同时申报。两种原件的媒体类型都是 `audio/vnd.dts`，下载分别保留 `.dts` 和 `.wav`。只声明裸流不会收到带 WAV 头的 DTS。查询 `/api/tech` 可传同样的参数查看所选规格。
+- 明确请求 DTS 原件但本次只能交付 MP3 时，播放、预取和下载响应都带 `X-TrackFerry-DTS-Fallback: 1`，包括 206 分段。允许当次播放，不能把这份 MP3 存入原件缓存或拼入原件断点。离线保存可提示失败并重试。车机原文件按 ETag 和总长核对版本，缺少 ETag 时沿用 Last-Modified。
+- 带 `originals` 查询飞牛独立 DTS 音质时，`format` 反映当前已确认的单曲可用格式。文件未获确认、上次核验原件失败或编号冲突时显示 MP3。下次成功取到原件后恢复 DTS。可选的 `original_format` 用于声明解码能力。
 - 飞牛独立 DTS 未声明对应能力、选择压缩档或原件核验失败时，仍返回已核验的 MP3 320k。单曲无法核验时返回 `502 no_audio`。客户端同步的 `size` 和 `media_version` 仍属于 MP3。原件有独立的长度和 ETag，续传使用实际响应的 ETag 和 Range，跨版本的 `If-Range` 会从头返回。
 
 从残留 CUE 找回的单曲按完整文件播放。省流转码由本机 ffmpeg 完成。没有 ffmpeg 时，网页的 `/api/tech` 返回可选字段 `original_only: true`，表示只能播放原文件，无需轮询转码结果。

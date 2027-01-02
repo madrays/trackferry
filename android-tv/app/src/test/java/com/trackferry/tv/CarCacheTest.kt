@@ -55,6 +55,8 @@ class CarCacheTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val link = TvLink(Server("https://music.example.com/".toHttpUrl(), "家", "a", web = true), "test")
     private var type = "audio/mpeg"
+    private var tag: String? = null
+    private var fallback = false
     private var wrongRange = false
     private var total = 100
     private var rejectRange = false
@@ -101,6 +103,10 @@ class CarCacheTest {
         val bytes = ByteArray(end - start) { rate.toByte() }
         Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(206)
             .header("Content-Type", type).header("Content-Length", bytes.size.toString())
+            .apply {
+                tag?.let { header("ETag", it) }
+                if (fallback) header("X-TrackFerry-DTS-Fallback", "1")
+            }
             .header("Content-Range", "bytes " + (if (wrongRange) 0 else start) + "-${end - 1}/$total")
             .body(bytes.toResponseBody(type.toMediaType())).build()
     }.build()
@@ -557,6 +563,38 @@ class CarCacheTest {
             from.open(DataSpec(uri))
             assertEquals(10, from.read(ByteArray(10), 0, 10))
         } finally { from.close(); CarStore.ended(uri) }
+    }
+
+    @Test fun fallbackPlaysWithoutOccupyingOriginalSpans() {
+        val uri = android.net.Uri.parse(MEDIA_ORIGIN).buildUpon().appendQueryParameter("track", "1")
+            .appendQueryParameter("kbps", "0").build()
+        fallback = true
+        tag = "\"mp3\""
+        total = 50
+        read(DataSpec(uri))
+        CarStore.ended(uri)
+        assertEquals(0L, CarStore.used.value)
+        assertTrue(CarStore.stored(1).isEmpty())
+        assertThrows(IOException::class.java) { CarStore.writer(1, 0)!!.cache() }
+        assertEquals(0L, CarStore.used.value)
+        fallback = false
+        type = "audio/vnd.dts"
+        tag = "\"dts\""
+        total = 100
+        CarStore.writer(1, 0)!!.cache()
+        assertEquals(setOf(0), CarStore.stored(1))
+        assertEquals(100L, CarStore.used.value)
+    }
+
+    @Test fun sameLengthOriginalWithNewETagCannotResumeThePreviousFile() {
+        tag = "\"one\""
+        part(0)
+        tag = "\"two\""
+        val error = assertThrows(IOException::class.java) { CarStore.writer(1, 0)!!.cache() }
+        assertTrue(generateSequence<Throwable>(error) { it.cause }.any { it is SongChanged })
+        assertEquals(0L, CarStore.used.value)
+        CarStore.writer(1, 0)!!.cache()
+        assertEquals(setOf(0), CarStore.stored(1))
     }
 
     @Test fun rangePastNewEndDiscardsOnlyTheFragmentAndRestarts() {

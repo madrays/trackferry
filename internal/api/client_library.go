@@ -577,7 +577,7 @@ func (s *Server) clientStream(download bool) http.HandlerFunc {
 			writeError(w, http.StatusNotFound, "no_track", "曲库里没有这首歌了")
 			return
 		}
-		if plainWMA(t) || stream.NeedsCopy(t) || t.Cue.OriginalFormat() != "" {
+		if plainWMA(t) || stream.NeedsCopy(t) || t.Cue.DTSFormat() != "" {
 			s.serveCompatible(w, r, t, kbps, download)
 			return
 		}

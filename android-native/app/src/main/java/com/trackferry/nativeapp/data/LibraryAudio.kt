@@ -5,6 +5,7 @@ import com.trackferry.nativeapp.model.Track
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
+import okhttp3.Response
 
 // 同步和换版本的规格以格式开头。飞牛 CUE 分轨仍按服务端给的 MP3 播放。
 internal val Track.isLibraryWma: Boolean
@@ -72,4 +73,15 @@ internal fun MediaType?.acceptsPlaybackCopy(wmaMp3: Boolean, original: Boolean =
     if (wmaMp3) return this != null && type == "audio" && (subtype == "mpeg" || subtype == "mp3")
     if (original && LocalFormats.available && this?.type == "audio" && subtype == "x-ms-wma") return true
     return this == null || subtype != "x-ms-wma" && subtype != "wma" && subtype != "x-ms-asf"
+}
+
+
+// A fallback can finish this playback, but cannot satisfy an original
+// download or preload. Older servers may only identify it by Content-Type.
+internal fun Response.dtsFallback(): Boolean {
+    if (header("X-TrackFerry-DTS-Fallback") == "1") return true
+    val format = request.url.queryParameter("originals")
+    if (format != "dts" && format != "dts-wav") return false
+    val type = body?.contentType()
+    return type?.type == "audio" && (type.subtype == "mpeg" || type.subtype == "mp3")
 }

@@ -76,15 +76,15 @@ internal fun audioType(type: String?): Boolean {
 }
 
 /**
- * 这份音频是哪一版：总长，加上原文件的修改时间。曲库接口没有版本字段，能认的只有这两样。
- * 转码文件的修改时间每次取都会变，不能用。
+ * 原文件按总长和响应 ETag 认版本。老服务没有 ETag 时仍用修改时间。
+ * 手选转码档的响应可能每次都变，继续只用总长。
  */
 internal data class CarVersion(val total: Long, val stamp: String) {
     fun same(other: CarVersion) = total == other.total && (stamp.isEmpty() || other.stamp.isEmpty() || stamp == other.stamp)
 }
-internal fun versionOf(code: Int, range: String?, length: String?, modified: String?, kbps: Int): CarVersion? {
+internal fun versionOf(code: Int, range: String?, length: String?, modified: String?, kbps: Int, etag: String? = null): CarVersion? {
     val total = (if (code == 206) range?.substringAfterLast('/', "") else if (code == 200) length else null)?.trim()?.toLongOrNull() ?: return null
-    return if (total <= 0) null else CarVersion(total, if (kbps == 0) modified.orEmpty() else "")
+    return if (total <= 0) null else CarVersion(total, if (kbps == 0) etag?.takeIf { it.isNotBlank() } ?: modified.orEmpty() else "")
 }
 
 /** 存着的一份。[full] 才能拿来放。 */
@@ -629,7 +629,7 @@ internal object CarStore {
         val since = generation
         val guard = Guard(audioSource(preload ?: calls), key, kbps, since, strict, preload)
         return CacheDataSource.Factory().setCache(store).setUpstreamDataSourceFactory { guard }
-            .setCacheWriteDataSinkFactory { Sink(store, key, strict, since, preload) }
+            .setCacheWriteDataSinkFactory { Sink(store, key, strict, since, preload, guard) }
             .setFlags(if (strict) 0 else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR).createDataSource()
     }
 
@@ -679,7 +679,7 @@ internal object CarStore {
             val http = audioSource(preload ?: NasPlayback.calls)
             val fresh = try {
                 http.open(DataSpec.Builder().setUri(address(track, c.kbps)).setPosition(0).setLength(1).build())
-                http.version(c.kbps, 0)
+                if (http.dtsFallback()) null else http.version(c.kbps, 0)
             } finally { http.close() }
             synchronized(this) {
                 preload?.check()
@@ -692,18 +692,24 @@ internal object CarStore {
         }
     }
 
+    private fun OkHttpDataSource.dtsFallback() = responseHeaders.entries.any {
+        it.key.equals("X-TrackFerry-DTS-Fallback", true) && it.value.firstOrNull() == "1"
+    }
+
     private fun OkHttpDataSource.version(kbps: Int, position: Long): CarVersion? {
         val head = responseHeaders.entries.associate { it.key.orEmpty().lowercase() to it.value.firstOrNull() }
         if (responseCode == 206) {
             val start = head["content-range"]?.trim()?.substringAfter("bytes ", "")?.substringBefore('-', "")?.toLongOrNull()
             if (start != position) throw IOException("音频起点不对")
         }
-        return versionOf(responseCode, head["content-range"], head["content-length"], head["last-modified"], kbps)
+        return versionOf(responseCode, head["content-range"], head["content-length"], head["last-modified"], kbps, head["etag"])
     }
 
     /** 每次从网络接着取时核对是不是同一版，不是就整首重来，绝不把两版拼在一起。 */
     private class Guard(private val http: OkHttpDataSource, private val key: String, private val kbps: Int, private val since: Long,
                         private val download: Boolean, private val preload: NextRequest?) : DataSource by http {
+        var fallback = false
+            private set
         private var seen = version(key)
         private var changed = false
         private var bytes = 0L
@@ -727,6 +733,8 @@ internal object CarStore {
                 changed(before)
             }
             val got = try {
+                fallback = http.dtsFallback()
+                if (fallback && download) throw IOException("暂时只能播放兼容 MP3，请稍后重试存歌")
                 if (preload != null) {
                     preload.check()
                     remaining = preload.length
@@ -735,6 +743,12 @@ internal object CarStore {
             } catch (e: IOException) { http.close(); throw e }
             val known = seen ?: version(key)
             if (known != null && (got == null || !known.same(got))) changed(before)
+            if (fallback) {
+                // Play the response without publishing a cache version or any spans.
+                if (version(key) != null) changed(before)
+                seen = got
+                return length
+            }
             if (got != null) {
                 seen = got
                 synchronized(CarStore) {
@@ -785,7 +799,7 @@ internal object CarStore {
 
     /** 放不下就不存。[strict] 是提前存，存不了就停；边放边存时写盘出错不能影响播放。 */
     private class Sink(private val store: SimpleCache, val key: String, private val strict: Boolean, private val since: Long,
-                       private val preload: NextRequest?) : DataSink {
+                       private val preload: NextRequest?, private val guard: Guard) : DataSink {
         val track = key.split('/')[1].toLong()
         var reserved = 0L
         var done = 0L
@@ -795,6 +809,7 @@ internal object CarStore {
         private var to: CacheDataSink? = null
         override fun open(spec: DataSpec) = synchronized(CarStore) {
             preload?.check()
+            if (guard.fallback) return
             val total = version(key)?.total
             if (!CarLibrary.trusted || since != generation || !CarMode.on.value || key in doomed || !key.startsWith("${owner()}/") ||
                 total == null || busy(track)) { if (strict) throw IOException("暂时不能写入"); return }

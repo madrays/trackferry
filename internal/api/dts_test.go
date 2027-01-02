@@ -62,6 +62,7 @@ type dtsNAS struct {
 	body              map[string][]byte
 	mp3               []byte
 	opened, converted atomic.Int32
+	interrupt         atomic.Bool
 	manager           *feiniu.Manager
 }
 
@@ -85,6 +86,14 @@ func setupDTS(t *testing.T, files map[string][]byte) (*Server, *dtsNAS) {
 		p := strings.TrimPrefix(r.URL.Path, "/music/api/v1")
 		switch p {
 		case "/track/list":
+			if f.interrupt.Load() {
+				if r.URL.Query().Get("page") != "1" {
+					http.Error(w, "unavailable", http.StatusInternalServerError)
+					return
+				}
+				reply(map[string]any{"total": len(f.songs) + 1, "list": f.songs})
+				return
+			}
 			reply(map[string]any{"total": len(f.songs), "list": f.songs})
 		case "/track/transcode":
 			f.converted.Add(1)
@@ -178,6 +187,9 @@ func TestFeiniuDTSOriginals(t *testing.T) {
 				mime = "audio/mpeg"
 			}
 			rec := clientCall(h, "GET", clientAPI+"/stream/"+id+query, token, "", nil, "")
+			if rec.Header().Get(stream.DTSFallbackHeader) != "" {
+				t.Fatal("marked a negotiated, non-fallback response", rec.Header())
+			}
 			tag := rec.Header().Get("ETag")
 			if rec.Code != 200 || tag == "" || rec.Header().Get("Content-Type") != mime || !bytes.Equal(rec.Body.Bytes(), want) {
 				t.Fatalf("stream %d %v %d, expected %d", rec.Code, rec.Header(), rec.Body.Len(), len(want))
@@ -378,7 +390,7 @@ func TestFeiniuDTSIdentityAndRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		blocked := get(nil)
-		if blocked.Code != 200 || !bytes.Equal(blocked.Body.Bytes(), nas.mp3) {
+		if blocked.Code != 200 || !bytes.Equal(blocked.Body.Bytes(), nas.mp3) || blocked.Header().Get(stream.DTSFallbackHeader) != "1" {
 			t.Fatal("conflicting GUID or shared path", sameGUID, blocked.Code, blocked.Body.Len())
 		}
 		nas.songs = []feiniu.Song{original}
@@ -486,4 +498,63 @@ func TestDtsWaveZeroPadding(t *testing.T) {
 	if !bytes.Equal(r.Body.Bytes(), wave) {
 		t.Fatal("original lost", r.Code, r.Header())
 	}
+}
+
+func TestDTSFallbackHeadersAndVerifiedListing(t *testing.T) {
+	core := dtsCore(180)
+	s, nas := setupDTS(t, map[string][]byte{"one": core})
+	row, _ := s.Library.ByPath("fn:one")
+	h := s.Handler()
+	token := issueTestClientToken(t, h)
+	id := strconv.FormatInt(row.ID, 10)
+	check := func(original bool) {
+		t.Helper()
+		path := clientAPI + "/stream/" + id + "?quality=original&originals=dts"
+		w := clientCall(h, "GET", path, token, "", map[string]string{"Range": "bytes=0-31"}, "")
+		want, format, marker := core, "dts", ""
+		if !original {
+			want, format, marker = nas.mp3, "mp3", "1"
+		}
+		if w.Code != 206 || w.Header().Get(stream.DTSFallbackHeader) != marker || !bytes.Equal(w.Body.Bytes(), want[:32]) {
+			t.Fatal(format, w.Code, w.Header())
+		}
+		rec := httptest.NewRecorder()
+		s.tech(rec, httptest.NewRequest("GET", "/api/tech?track="+id+"&originals=dts", nil))
+		var v techView
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Format != format {
+			t.Fatal(v, err)
+		}
+		tv := httptest.NewRecorder()
+		s.tvAudio(tv, httptest.NewRequest("GET", "/?track="+id+"&originals=opus,dts,dts-wav", nil))
+		if tv.Header().Get(stream.DTSFallbackHeader) != marker || !bytes.Equal(tv.Body.Bytes(), want) {
+			t.Fatal("TV", tv.Header())
+		}
+	}
+	// A temporary truncated response is playable as MP3 but cannot occupy an original cache key.
+	nas.body["one"] = core[:len(core)-7]
+	check(false)
+	nas.body["one"] = core
+	check(true)
+	nas.interrupt.Store(true)
+	if err := s.Library.Scan(t.Context()); err == nil {
+		t.Fatal("expected interrupted listing")
+	}
+	check(true)
+	// A contradictory page must immediately revoke the old permission.
+	original := nas.songs[0]
+	nas.songs[0].Cue = true
+	if err := s.Library.Scan(t.Context()); err == nil {
+		t.Fatal("expected interrupted listing")
+	}
+	check(false)
+	nas.songs[0] = original
+	if err := s.Library.Scan(t.Context()); err == nil {
+		t.Fatal("expected interrupted listing")
+	}
+	check(false)
+	nas.interrupt.Store(false)
+	if err := s.Library.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
 }

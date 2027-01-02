@@ -142,6 +142,12 @@ func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackR
 	return nil
 }
 
+// DTSAvailable never fetches a file for an audio badge.
+func (l *Library) DTSAvailable(t store.TrackRow) bool {
+	cache, ok := l.CueCache.(interface{ DTSAvailable(string, *media.Cue) bool })
+	return ok && cache.DTSAvailable(t.GUID, t.Cue)
+}
+
 func (l *Library) readyCue(t store.TrackRow) *media.Representation {
 	m := &media.Representation{Format: t.Format, Size: t.Size, Duration: time.Duration(t.DurationMS) * time.Millisecond, Version: t.Cue.Version}
 	current := func() bool {

@@ -57,6 +57,7 @@ struct Representation {
     length: Option<u64>,
     etag: Option<String>,
     seekable: bool,
+    fallback: bool,
 }
 
 struct DownloadState {
@@ -197,11 +198,24 @@ impl RemoteAudio {
             200 if known.map_or(offset == 0, |rep| !rep.seekable) => (declared, 0, declared, false),
             _ => return Err(invalid_range()),
         };
+        // Keep fallback MP3 bytes in this playback's temporary file only.
+        // An older server may identify them solely by their media type.
+        let fallback = response.header("X-TrackFerry-DTS-Fallback") == Some("1")
+            || response.header("Content-Type").is_some_and(|v| {
+                let mime = v.split(';').next().unwrap_or_default().trim();
+                (mime.eq_ignore_ascii_case("audio/mpeg") || mime.eq_ignore_ascii_case("audio/mp3"))
+                    && Url::parse(&self.uri).is_ok_and(|u| {
+                        u.query_pairs().any(|(k, v)| {
+                            k == "originals" && matches!(v.as_ref(), "dts" | "dts-wav")
+                        })
+                    })
+            });
         if let Some(previous) = known {
-            if previous
-                .length
-                .zip(length)
-                .is_some_and(|(before, after)| before != after)
+            if previous.fallback != fallback
+                || previous
+                    .length
+                    .zip(length)
+                    .is_some_and(|(before, after)| before != after)
                 || previous
                     .etag
                     .as_ref()
@@ -215,6 +229,7 @@ impl RemoteAudio {
             length,
             etag,
             seekable,
+            fallback,
         };
         Ok((
             representation,
@@ -350,8 +365,12 @@ fn download(
                 if active.as_ref().is_some_and(|stream| stream.end.is_none()) {
                     break covered;
                 }
+                let fallback = state
+                    .representation
+                    .as_ref()
+                    .is_some_and(|rep| rep.fallback);
                 drop(state);
-                if let Some(path) = destination {
+                if let Some(path) = destination.filter(|_| !fallback) {
                     let _ = temporary.persist_noclobber(path);
                 }
                 return Ok(());
@@ -745,6 +764,13 @@ mod tests {
 
     /// 不支持 Range 的来源依次这样回答，返回读到的字节数、是否放完、缓存的字节数和各次的请求头。
     fn play_without_ranges(answers: Vec<Vec<u8>>) -> (usize, bool, Option<u64>, Vec<String>) {
+        play_responses(answers, "")
+    }
+
+    fn play_responses(
+        answers: Vec<Vec<u8>>,
+        query: &str,
+    ) -> (usize, bool, Option<u64>, Vec<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let worker = thread::spawn(move || {
@@ -760,7 +786,7 @@ mod tests {
         let destination = dir.path().join("track");
         let mut source = HttpRangeSource::open(
             audio_http_agent(),
-            format!("http://{address}/fake"),
+            format!("http://{address}/fake{query}"),
             None,
             Some(&destination),
             Arc::default(),
@@ -779,6 +805,40 @@ mod tests {
         assert_eq!(Arc::strong_count(&source.shared), 1);
         let cached = destination.metadata().ok().map(|file| file.len());
         (bytes.len(), complete, cached, asked)
+    }
+
+    #[test]
+    fn dts_fallback_plays_but_is_not_persisted_as_an_original() {
+        for (query, header, kept) in [
+            (
+                "?originals=dts-wav",
+                "X-TrackFerry-DTS-Fallback: 1\r\n",
+                None,
+            ),
+            ("?originals=dts", "Content-Type: audio/mpeg\r\n", None),
+            (
+                "?originals=dts",
+                "Content-Type: audio/vnd.dts\r\n",
+                Some(128),
+            ),
+            (
+                "?quality=original",
+                "Content-Type: audio/mpeg\r\n",
+                Some(128),
+            ),
+        ] {
+            let response = answer(
+                "206 Partial Content",
+                &format!("Content-Length: 128\r\nContent-Range: bytes 0-127/128\r\n{header}"),
+                128,
+            );
+            let (len, complete, cached, _) = play_responses(vec![response], query);
+            assert_eq!(
+                (len, complete, cached),
+                (128, true, kept),
+                "{query} {header}"
+            );
+        }
     }
 
     fn answer(status: &str, headers: &str, body: usize) -> Vec<u8> {
