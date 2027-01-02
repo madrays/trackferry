@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"trackferry/internal/feiniu"
 	"trackferry/internal/library"
 	"trackferry/internal/online"
 	"trackferry/internal/routing"
@@ -32,16 +33,16 @@ func TestClientOpenAPIRegistration(t *testing.T) {
 	if err := yaml.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
-	// 语音接口由网页和原生客户端共用，保留 /api/intent 路径。
-	// 从完整路由表核对两个入口的全部方法和权限。
+	// 语音和音质接口由网页和原生客户端共用，按原路径核对所有方法和权限。
 	server, _ := newServer(t)
 	server.Library = library.New(t.TempDir(), server.Store, server.Log)
+	server.Feiniu = &feiniu.Manager{} // 注册共用音质接口，不访问远程服务
 	server.Router = &routing.Router{Library: server.Library}
 	server.Handler()
 	registered := server.RegisteredRoutes()
 	maps.DeleteFunc(registered, func(pattern string, _ RouteRole) bool {
 		_, path, _ := strings.Cut(pattern, " ")
-		return !strings.HasPrefix(path, clientAPI+"/") && path != "/api/intent" && !strings.HasPrefix(path, "/api/intent/")
+		return !strings.HasPrefix(path, clientAPI+"/") && path != "/api/tech" && path != "/api/intent" && !strings.HasPrefix(path, "/api/intent/")
 	})
 	for path, methods := range spec.Paths {
 		for method, operation := range methods {

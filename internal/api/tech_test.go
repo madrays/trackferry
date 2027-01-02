@@ -2,11 +2,11 @@ package api
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"trackferry/internal/feiniu"
 	"trackferry/internal/online"
 )
 
@@ -31,6 +31,8 @@ func TestTechLabels(t *testing.T) {
 func TestTechReplayGain(t *testing.T) {
 	t.Parallel()
 	s := sourceServer(t)
+	s.Feiniu = &feiniu.Manager{}
+	handler := s.Handler()
 	row, _ := s.Library.Track(1)
 	path := s.Library.File(row.Path)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -46,8 +48,7 @@ func TestTechReplayGain(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := func(id string) map[string]any {
-		w := httptest.NewRecorder()
-		s.tech(w, httptest.NewRequest("GET", "/api/tech?gain=1&track="+id, nil))
+		w, _ := doJSONReq(t, handler, "GET", "/api/tech?gain=1&track="+id, nil, s.web.ck, "")
 		var v map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || w.Code != 200 {
 			t.Fatal(w.Body.String())
