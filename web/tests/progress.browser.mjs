@@ -287,6 +287,26 @@ async function seedHereQueue(page, { song, songs, i = 0, at = 0, drift = false, 
   }, { songs: list, i, at, drift, theme });
 }
 
+async function restoreListening(page, song) {
+  await page.evaluate(async (song) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('trackferry-listen', 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('player');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const scope = 'fake:1';
+    const songs = [song];
+    const tx = db.transaction('player', 'readwrite');
+    const st = tx.objectStore('player');
+    st.put({ revision: 'rev1', songs }, `${scope}/queue`);
+    st.put({ schema: 1, revision: 'rev1', owner: 'old-tab', i: 0, at: 4000, list: '', drift: false, mode: 'loop', volume: 100, current: song.key }, scope);
+    await new Promise((r, j) => { tx.oncomplete = r; tx.onerror = () => j(tx.error); });
+    db.close();
+  }, song);
+  await page.reload();
+}
+
 async function dragBar(page, fromFrac, toFrac, dy = 0) {
   await page.evaluate(() => window.scrollTo(0, 0));
   const box = await page.locator('.swim > div').boundingBox();
@@ -457,6 +477,59 @@ try {
     await page.locator('button.tech-pill').waitFor({ timeout: 6000 });
     await page.waitForTimeout(3300);
     assert.deepEqual(queries, ['128']);
+    await ctx.close();
+  }
+
+  // 不只看胶囊本身的宽度，来源、完整规格和按钮都要在屏内，且能分别点到。
+  for (const [mode, source, tech] of [
+    ['local_player', '音乐文件夹', { format: 'mp3', label: 'MP3', origin: 'folder', origin_name: '音乐文件夹' }],
+    ['local_player', '曲库', { format: 'flac', tier: 'hires', bits: 24, sample_rate: 192000, label: 'FLAC 24bit 192kHz' }],
+    ['home_control', 'YouTube Music', { source: 'subsonic-demo', upstream: 'ytm', format: 'flac', tier: 'hires', bits: 24, sample_rate: 192000, label: 'FLAC · 24bit/192kHz' }],
+    ['home_control', '', { format: 'mp3', label: 'MP3 320k' }],
+    ['home_control', '飞牛音乐', { format: 'dts-wav', label: 'DTS-WAV', origin: 'feiniu', origin_name: '飞牛音乐' }],
+  ]) {
+    state.experience = mode;
+    const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    const song = { title: '夜渡潮声', artist: '林渡舟', duration_ms: 30000, ...(!source
+      ? { key: 'name:1', online: 'name:1', n: 0 }
+      : tech.source ? { key: 'subsonic-demo:1', online: 'subsonic-demo:1', source: tech.source, n: 0 }
+      : { key: 't1', track_id: 1, n: 1 }) };
+    await page.route('**/api/tech?*', (r) => r.fulfill({ json: { known: true, ...tech } }));
+    if (tech.format === 'dts-wav') await page.route('**/lyrics*', (r) => r.fulfill({ json: { lyrics: '' } }));
+    await seedHereQueue(page, { song, theme: mode === 'local_player' ? 'dark' : 'light' });
+    await page.goto(base + '/#/home');
+    if (mode === 'local_player') await restoreListening(page, song);
+    const pill = page.locator('button.tech-pill');
+    await pill.waitFor({ timeout: 6000 });
+    await page.locator(tech.format === 'dts-wav' ? '.acts [aria-label="手动查找歌词"]' : '.sheet-words').waitFor({ timeout: 6000 });
+    for (const [width, height] of [[320, 640], [390, 844], [844, 390], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      await waitStable(page);
+      const visible = await pill.innerText();
+      if (source) assert.ok(visible.includes(source) && visible.includes(tech.label), visible);
+      else assert.equal(visible, tech.label);
+      assert.ok(await pill.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        const hit = (node, box) => node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        while (walker.nextNode()) {
+          range.selectNodeContents(walker.currentNode);
+          for (const box of range.getClientRects()) {
+            if (box.left < rect.left - 1 || box.right > rect.right + 1 || box.top < rect.top - 1 || box.bottom > rect.bottom + 1 || !hit(el, box)) return false;
+          }
+        }
+        const buttons = el.closest('.title').querySelectorAll('.acts button');
+        return buttons.length > 0 && [...buttons].every((button) => {
+          const b = button.getBoundingClientRect();
+          return hit(button, b) && (b.top >= rect.bottom || b.bottom <= rect.top || b.left >= rect.right || b.right <= rect.left);
+        });
+      }), `${mode} ${width}px 来源、音质或操作按钮被挡`);
+      if (process.env.TRACKFERRY_UI_PREVIEW) await page.screenshot({
+        path: path.join(process.env.TRACKFERRY_UI_PREVIEW, `网页-${mode === 'local_player' ? '纯听' : '全功能'}-${source || '仅音质'}-${width}.png`),
+      });
+    }
     await ctx.close();
   }
 
@@ -930,23 +1003,7 @@ try {
     const ctx = await browser.newContext({ viewport: { width: 1564, height: 846 }, serviceWorkers: 'block' });
     const page = await ctx.newPage();
     await page.goto(`${base}/#/home`);
-    await page.evaluate(async () => {
-      const db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open('trackferry-listen', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('player');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      const scope = 'fake:1';
-      const songs = [{ key: 't1', n: 0, track_id: 1, title: '纯听恢复曲', artist: '林渡舟', duration_ms: 30000 }];
-      const tx = db.transaction('player', 'readwrite');
-      const st = tx.objectStore('player');
-      st.put({ revision: 'rev1', songs }, `${scope}/queue`);
-      st.put({ schema: 1, revision: 'rev1', owner: 'old-tab', i: 0, at: 4000, list: '', drift: false, mode: 'loop', volume: 100, current: 't1' }, scope);
-      await new Promise((r, j) => { tx.oncomplete = r; tx.onerror = () => j(tx.error); });
-      db.close();
-    });
-    await page.reload();
+    await restoreListening(page, { key: 't1', n: 0, track_id: 1, title: '纯听恢复曲', artist: '林渡舟', duration_ms: 30000 });
     await page.waitForSelector('.swim.can', { timeout: 6000 });
     await waitStable(page);
     assert.equal(await page.locator('.swim > span').first().innerText(), '0:04');

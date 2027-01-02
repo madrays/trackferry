@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError, type SongTech, type SongVersion } from '../api';
 import { length, singer } from '../copy';
 import { cachedOriginal, plainWMA, playingWMA, playsOriginal, useHere } from '../here';
@@ -23,16 +23,8 @@ function fixedLabel(t: SongTech) {
 
 const tierName: Record<SongTech['tier'], string> = { hires: '高解析', lossless: '无损', high: '高品质', standard: '标准', '': '' };
 
-/** The quality the song really plays at; a tap lists the other copies there are and plays one from here. */
-/** The label told shortly, for a narrow screen: FLAC 24/96 for FLAC 24bit 96kHz. */
-const short = (t: SongTech) => (t.tier === "hires" || t.tier === "lossless") && t.bits && t.sample_rate ? `${t.format.toUpperCase()} ${t.bits}/${+(t.sample_rate / 1000).toFixed(1)}` : t.label;
-const Label = ({ tech, text = tech.label }: { tech: SongTech; text?: string }) => {
-  const s = text === tech.label ? short(tech) : text;
-  return s === text ? <span>{text}</span> : <span className="q-label"><i>{text}</i><i>{s}</i></span>;
-};
-
 /** Where the song comes from: the platform of an online song, or where the library keeps it. */
-function From({ online, source, onlineKey, origin, tech, tight }: { online: boolean; source?: string; onlineKey?: string; origin?: string; tech: SongTech | null; tight: boolean }) {
+function From({ online, source, onlineKey, origin, tech }: { online: boolean; source?: string; onlineKey?: string; origin?: string; tech: SongTech | null }) {
   if (online && !source) return null; // found by name: the platform is known once it plays
   if (!online && !tech) return null; // asked with its quality, so it does not change a moment later
   const upstream = resolveOrigin(source, tech?.upstream ?? origin, onlineKey);
@@ -46,31 +38,7 @@ function From({ online, source, onlineKey, origin, tech, tight }: { online: bool
     : tech?.origin === 'feiniu' ? [<SourceIcon name="feiniu" />, tech.origin_name, `来源：${tech.origin_name}`]
     : tech?.origin === 'folder' ? [<SourceIcon name="folder" />, tech.origin_name, `来源：${tech.origin_name}`]
     : [<SourceIcon name="library" />, '曲库', '来源：曲库'];
-  return <span className={`tech-from ${tight ? 'tight' : ''}`} title={tip}>{icon}<span>{name}</span></span>;
-}
-
-/** A source's name is shown whole or not at all: where the line is too short for it and the
- *  quality, only its mark is left (the name stays in the tooltip). */
-function useWhole(pill: RefObject<HTMLElement | null>, deps: unknown[]) {
-  const [tight, setTight] = useState(false);
-  useLayoutEffect(() => {
-    const el = pill.current, line = el?.parentElement;
-    if (!el || !line) return;
-    const check = () => {
-      const from = el.querySelector<HTMLElement>('.tech-from'), name = from?.querySelector<HTMLElement>('span');
-      if (!from || !name) { setTight(false); return; }
-      const gap = 6, rest = [...el.children].filter((c) => c !== from && c.tagName !== 'SMALL');
-      const others = rest.reduce((n, c) => n + (c as HTMLElement).offsetWidth + parseFloat(getComputedStyle(c).marginLeft || '0'), 0);
-      const mark = from.offsetWidth - name.offsetWidth - (from.classList.contains('tight') ? 0 : gap);
-      const need = mark + gap + name.scrollWidth + (rest.length ? parseFloat(getComputedStyle(from).marginRight || '0') + others : 0);
-      setTight(need > line.clientWidth + .5);
-    };
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(line);
-    return () => ro.disconnect();
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
-  return tight;
+  return <span className="tech-from" title={tip}>{icon}<span>{name}</span></span>;
 }
 
 /** source: an online song's platform; a library song's is asked with its quality. */
@@ -97,7 +65,6 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     read();
     return () => { ctl.abort(); clearTimeout(t); };
   }, [key, song.kbps, song.codec, !!original]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pill = useRef<HTMLElement>(null);
   // 在线歌的平台以键里写的为准：播放路线可能还停在上一首，键却总是这首自己的。
   // 预取没有更新上一次代放记录。命中原版本时，那份记录的来源和规格都不适用。
   const stale = original?.stale;
@@ -108,12 +75,11 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
     ? '选原文件时，本机优先播放 WMA。浏览器不支持、解码失败或选择其他音质时，用 MP3 320k 播放。下载保留 WMA 原文件。'
     : undefined;
   const wma = wmaNote && playingWMA(song.track);
-  const tight = useWhole(pill, [tech, playedFrom, key, wma]);
   if (!key) return null;
   const localCopy = rate && tech?.compatibility && !tech.from && !playsOriginal(song.track, tech.format);
   const converted = tech && song.mp3 && (tech.compatibility || tech.tier === 'hires' || tech.tier === 'lossless' || plainWMA(tech));
-  const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} tight={tight} />;
-  if (!tech) return <span ref={pill} className="tech-pill">{from}</span>;
+  const from = <From online={!song.track && !!song.online} source={song.track ? undefined : playedFrom || undefined} onlineKey={song.online} origin={original?.origin} tech={stale ? null : tech} />;
+  if (!tech) return <span className="tech-pill">{from}</span>;
   const fixed = fixedLabel(tech);
   const cueNote = tech.cue ? `飞牛只提供转码后的单曲。即使选择原文件或省流音质，也会播放 MP3 320k。${fixed}，来自${tech.from || '整轨'}。`
     : fixed ? `这首歌由飞牛转成 MP3 320k。选择任何音质，播放和下载都会使用这份 MP3。${fixed}。` : undefined;
@@ -126,13 +92,13 @@ export function Quality({ song, onPick, rate, source, onFrom }: { song: QualityR
       ? ['high', wmaNote, <><b>兼容</b><span>MP3 320k</span><small>原 {tech.label || 'WMA'}</small></>]
       : [tech.tier, wmaNote, <span>{tech.label || 'WMA'}</span>]
     : tech.from
-    ? [tech.tier, `原文件 ${tech.from}，本机按选的音质放 ${tech.label}；点开换音质或版本`, <><b>转码</b><Label tech={tech} /><small>原 {tech.from}</small></>]
+    ? [tech.tier, `原文件 ${tech.from}，本机按选的音质放 ${tech.label}；点开换音质或版本`, <><b>转码</b><span>{tech.label}</span><small>原 {tech.from}</small></>]
     : converted
     ? ['high', `原文件 ${tech.label}，转成 320k MP3 给音箱；点开换一个版本`, <><b>转码</b><span>MP3 320k</span><small>原 {tech.label}</small></>]
-    : [tech.tier, tech.known ? '换一个版本' : '播放后才读得到码率；点开换一个版本', <>{tech.tier === 'hires' || tech.tier === 'lossless' ? <b>{tierName[tech.tier]}</b> : null}<Label tech={tech} /></>];
+    : [tech.tier, tech.known ? '换一个版本' : '播放后才读得到码率；点开换一个版本', <>{tech.tier === 'hires' || tech.tier === 'lossless' ? <b>{tierName[tech.tier]}</b> : null}<span>{tech.label}</span></>];
   return (
     <>
-      <button ref={pill as RefObject<HTMLButtonElement>} type="button" className={`tech-pill quality q-${tier || 'plain'}`} onClick={() => setOpen(true)} aria-haspopup="dialog" title={title}>{from}{body}</button>
+      <button type="button" className={`tech-pill quality q-${tier || 'plain'}`} onClick={() => setOpen(true)} aria-haspopup="dialog" title={title}>{from}{body && <span className="tech-spec">{body}</span>}</button>
       {open && <Versions song={song} current={key} cueNote={cueNote} wmaNote={wmaNote} onPick={onPick} rate={rate} onClose={() => setOpen(false)} />}
     </>
   );
