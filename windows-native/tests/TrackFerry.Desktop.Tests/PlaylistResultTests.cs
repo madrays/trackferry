@@ -70,10 +70,39 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.False(write.Complete);
         Assert.Equal(2000, write["b"].Added);
         await write.SubmitAsync("a", Send);
-        await write.SubmitAsync("b", Send);
+        await write.SubmitAsync("b", Send, read: _ => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string>()));
         Assert.True(write.Complete);
         Assert.Equal([("a,b", "1"), ("a,b", "2001"), ("b", "2001")], calls);
         Assert.Equal(2001, write["b"].Added);
+    }
+
+    [Fact]
+    public async Task MissingReceiptChecksOnlyFailedListAndDoesNotCreditExistingSongs()
+    {
+        var song = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0];
+        var list = new PlaylistItem("a", "通勤", "", null, 0, []);
+        var write = new PlaylistWrite([list, list with { Id = "b" }],
+            Enumerable.Range(1, 2001).Append(1).Select(i => song with { Id = i.ToString() }).ToArray());
+        await write.SubmitAsync(null, (ids, part) => Task.FromResult(new PlaylistWriteResult(ids.Select(id =>
+            id == "a" ? new PlaylistWriteTarget(id, "failed", Added: 1, Failed: 1998, Unchanged: 1) :
+                new PlaylistWriteTarget(id, "changed", Added: part.Length)).ToArray())));
+        Assert.Equal(2001, write["b"].Added);
+        _reply = _ => (200, """{"list":{"guid":"a"},"total":3,"entries":[]}""");
+        Task<IReadOnlySet<string>?> Read(string id) => _repository.ReadPlaylistMembershipAsync(id);
+        await write.SubmitAsync("a", (_, _) => throw new Exception(), read: Read);
+        Assert.False(write.Complete);
+        _reply = _ => (200, """{"list":{"guid":"a","read_only":true},"total":0,"entries":[]}""");
+        await write.SubmitAsync("a", (_, _) => throw new Exception(), read: Read);
+        _reply = _ => (200, """{"list":{"guid":"a"},"total":3,"entries":[{"track":{"id":1}},{"track":{"id":4}},{"track":{"id":2001}}]}""");
+        await write.SubmitAsync("a", (ids, part) =>
+        {
+            Assert.Equal("a", Assert.Single(ids));
+            Assert.Equal(1998, part.Length);
+            Assert.DoesNotContain(part, t => t.Id is "1" or "4" or "2001");
+            return Task.FromResult(new PlaylistWriteResult([new("a", "changed", Added: part.Length)]));
+        }, read: Read);
+        Assert.True(write.Complete);
+        Assert.Equal((1999, 2), (write["a"].Added, write["a"].Unchanged));
     }
 
     [Fact]

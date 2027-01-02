@@ -1023,6 +1023,31 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return list.FirstOrDefault(p => p.Id == playlistId);
     }
 
+    public async Task<IReadOnlySet<string>?> ReadPlaylistMembershipAsync(string id, CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+        if (doc?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Object ||
+            GetStr(list, "guid") != id || GetBool(list, "read_only") || GetStr(list, "kind") is "mirror" or "chart" ||
+            !root.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array ||
+            GetInt(root, "total", -1) != entries.GetArrayLength() || GetBool(root, "more")) return null;
+
+        var keys = new HashSet<string>();
+        foreach (var entry in entries.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) return null;
+            if (entry.TryGetProperty("track", out var track) && track.ValueKind == JsonValueKind.Object &&
+                GetLong(track, "id") is > 0 and var number) keys.Add(number.ToString());
+            else if (GetStr(entry, "state") is "online" or "missing")
+            {
+                var key = ListEntryKey(entry, GetStr(entry, "ref") ?? "");
+                if (key.Length > 0) keys.Add(key);
+            }
+            else return null;
+        }
+        return keys;
+    }
+
     public async Task<IReadOnlyList<TrackItem>> GetPlaylistTracksAsync(string playlistId, CancellationToken ct = default)
     {
         return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;

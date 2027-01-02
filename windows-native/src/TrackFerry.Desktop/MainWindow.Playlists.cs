@@ -51,7 +51,12 @@ public sealed partial class MainWindow
                         return PlaylistWriteResult.Unconfirmed(ids, "未连接到服务端");
                     }
                     catch (Exception ex) { return PlaylistWriteResult.Unconfirmed(ids, ex.Message); }
-                }, retry == null ? progress : null);
+                }, retry == null ? progress : null, async id =>
+                {
+                    if (!Current() || _services.ActiveRepository is not CoreMusicRepository core) return null;
+                    var keys = await core.ReadPlaylistMembershipAsync(id);
+                    return Current() ? keys : null;
+                });
                 if (!Current()) return;
                 OnPlaylistsMutatedFromSheet(this, EventArgs.Empty);
                 ShowPlaylistResult(write, allowed.AutoScan, async (id, action) =>
