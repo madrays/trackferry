@@ -462,6 +462,9 @@ public sealed class MvController(IMvHost host)
     }
 
     /// <summary>锁屏、休眠或收起窗口就停下，不转成只放声音；回来以后由用户自己接着放。</summary>
+    public void SetDisplayVisibility(bool main, bool? compact, bool locked) =>
+        SetVisible(!locked && (compact ?? main));
+
     public void SetVisible(bool visible)
     {
         if (_visible == visible) return;

@@ -479,14 +479,27 @@ public sealed partial class DiscoverHomePage : Page
         HomeDevicesStack.Children.Clear();
         if (speakers.Count == 0)
         {
-            HomeDevicesStack.Children.Add(new TextBlock
+            if (!_services.CanOfferSpeakers || _services.LiveApiClient is not { } api) return;
+            var scope = _services.SearchScope;
+            bool Current() => IsLoaded && scope == _services.SearchScope && _services.LiveApiClient == api && _services.CanOfferSpeakers;
+            if (!await api.NeedsSpeakerSetupAsync(_services.CurrentMe) || !Current() || HomeDevicesStack.Children.Count > 0) return;
+            var start = new Button { Content = "关联小米账号", Style = (Style)Application.Current.Resources["TfPrimaryButtonStyle"] };
+            var skip = new Button { Content = "跳过", Style = (Style)Resources["GhostButton"] };
+            start.Click += (_, _) =>
             {
-                Text = "还没有接入音箱。去「音箱管理」登录小米账号，家里的小爱就会出现在这里。",
-                TextWrapping = TextWrapping.Wrap,
-                FontSize = 13,
-                LineHeight = 20,
-                Margin = new Thickness(0, 10, 0, 0),
-                Foreground = B(p.Ink3),
+                if (!Current()) return;
+                _services.FinishSpeakerGuide();
+                _services.MainWindow?.NavigateToSection("console", "settings:xiaomi");
+            };
+            skip.Click += (_, _) =>
+            {
+                if (!Current()) return;
+                _services.FinishSpeakerGuide();
+                HomeDevicesStack.Children.Clear();
+            };
+            HomeDevicesStack.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = DesignTokens.Gutter, Children = { start, skip }
             });
             return;
         }

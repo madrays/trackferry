@@ -306,6 +306,38 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void ShowAvatar()
+    {
+        var scope = _services.SearchScope;
+        AvatarMenu.Visibility = !_services.IsSandboxMode && scope.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AccountAvatar.ProfilePicture = null;
+        ClearAvatarItem.Visibility = Visibility.Collapsed;
+        try
+        {
+            if (AvatarMenu.Visibility == Visibility.Visible && _services.Avatars.Read(scope) is { } image)
+            {
+                AccountAvatar.ProfilePicture = BrandAssets.CoverFor("data:image/jpeg;base64," + Convert.ToBase64String(image), null);
+                ClearAvatarItem.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+    }
+
+    private async void OnAvatar(object sender, RoutedEventArgs args)
+    {
+        var scope = _services.SearchScope;
+        if (!Current || scope.Length == 0 || _services.IsSandboxMode) return;
+        try
+        {
+            var clear = sender is MenuFlyoutItem { Tag: "clear" };
+            var image = clear ? null : await SquarePicture.PickAsync(256);
+            if (!Current || scope != _services.SearchScope || image == null && !clear) return;
+            _services.Avatars.Set(scope, image);
+            ShowAvatar();
+        }
+        catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+    }
+
     private async Task RefreshAccountAsync()
     {
         if (!Current || !_access.Allows("password")) return;
@@ -313,6 +345,8 @@ public sealed partial class SettingsPage : Page
         var role = user.IsAdmin ? "管理员" : user.Role == "member" ? "家庭成员" : "身份待确认";
         var name = string.IsNullOrWhiteSpace(user.Name) ? user.Username : user.Name;
         AccountIdentity.Text = string.Join(" · ", new[] { name, user.Username, role }.Where(t => t.Length > 0).Distinct());
+        AccountAvatar.DisplayName = name;
+        ShowAvatar();
         Status("password", role);
         var devicesTask = _owner.GetMyDevicesAsync();
         var usersTask = _access.Family && CanAdmin ? _owner.GetUsersAsync() : null;
@@ -488,6 +522,7 @@ public sealed partial class SettingsPage : Page
         RetryListeningBtn.Visibility = RetryPlayingBtn.Visibility = RetryAcquireBtn.Visibility = RetryCommentsBtn.Visibility = Visibility.Collapsed;
         await RefreshAccountAsync();
         if (!CanAdmin || version != _settingsVersion) return;
+        if (!_savingFolderView) _ = ReadFolderViewAsync();
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
         await RefreshBrandSectionAsync();
@@ -629,6 +664,7 @@ public sealed partial class SettingsPage : Page
             XiaomiMetaText.Text = snap.Xiaomi.Linked
                 ? $"小米 ID：{snap.Xiaomi.UserId} · 关联时间：{snap.Xiaomi.LinkedAt ?? "-"} · 令牌更新：{snap.Xiaomi.TokenObtainedAt ?? "-"}"
                 : "尚未关联小米账号";
+            ChooseSpeakersBtn.Visibility = snap.Xiaomi.Linked && !snap.Xiaomi.RelinkRequired ? Visibility.Visible : Visibility.Collapsed;
             XiaomiUnlinkBtn.Visibility = snap.Xiaomi.Linked ? Visibility.Visible : Visibility.Collapsed;
 
             // 8. 音箱取歌地址与在外地址
@@ -1203,8 +1239,8 @@ public sealed partial class SettingsPage : Page
             stack.Children.Add(head);
 
             var opts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-            var keepChk = new CheckBox { Content = "听过的存到本机", IsChecked = cur.Keep };
-            ToolTipService.SetToolTip(keepChk, "需开启「听过的歌留一份」。听满约 20 秒后，整首存到 TrackFerry 服务器。");
+            var keepChk = new CheckBox { Content = "服务器缓存", IsChecked = cur.Keep };
+            ToolTipService.SetToolTip(keepChk, "需开启「服务器缓存」。听满约 20 秒后，整首存到 TrackFerry 服务器。");
             keepChk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keep: keepChk.IsChecked == true)).Message);
             var keepMp3Chk = new CheckBox { Content = "存本机转 MP3", IsChecked = cur.KeepMp3 };
             keepMp3Chk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keepMp3: keepMp3Chk.IsChecked == true)).Message);
@@ -1835,6 +1871,43 @@ public sealed partial class SettingsPage : Page
 
     private void OnSyncClick(object sender, RoutedEventArgs e) => OpenCard("sync");
 
+    private int _viewRequest;
+    private bool _savingFolderView;
+
+    private async Task ReadFolderViewAsync(bool? next = null)
+    {
+        if (!CanAdmin || _services.LiveApiClient is not { } api) return;
+        var request = ++_viewRequest;
+        FoldersViewSwitch.IsEnabled = false;
+        _savingFolderView = next.HasValue;
+        try
+        {
+            var result = await api.FoldersViewAsync(next);
+            if (!CanAdmin || request != _viewRequest) return;
+            if (result.Enabled is not bool enabled)
+            {
+                if (next != null)
+                {
+                    FoldersViewSwitch.IsOn = !next.Value;
+                    NotifyFeedback(result.Error, true);
+                }
+                else Status("folders-view", "暂不可用");
+                FoldersViewSwitch.IsEnabled = next.HasValue;
+                return;
+            }
+            FoldersViewSwitch.IsOn = enabled;
+            FoldersViewSwitch.IsEnabled = true;
+            Status("folders-view", !enabled ? "已隐藏" : result.Available ? "可用" : "暂无路径");
+            if (next.HasValue) _services.CoreRepository.NotifyFoldersChanged();
+        }
+        finally { if (request == _viewRequest) _savingFolderView = false; }
+    }
+
+    private async void OnFoldersViewChanged(object sender, RoutedEventArgs e)
+    {
+        if (FoldersViewSwitch.IsEnabled && !_savingFolderView) await ReadFolderViewAsync(FoldersViewSwitch.IsOn);
+    }
+
     private async void OnFolderToggled(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
@@ -2128,6 +2201,11 @@ public sealed partial class SettingsPage : Page
         {
             NotifyFeedback(st?.Message ?? "小米账号登录失败。");
         }
+    }
+
+    private void OnChooseSpeakers(object sender, RoutedEventArgs e)
+    {
+        if (CanAdmin) OpenCard("speakers");
     }
 
     private async void OnUnlinkXiaomiClick(object sender, RoutedEventArgs e)
@@ -2654,7 +2732,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_isInitializing || sender is not ToggleSwitch sw) return;
         var on = sw.IsOn;
-        // 同步两处“听过的歌留一份”开关
+        // 同步两处服务器缓存开关
         _isInitializing = true;
         KeepOnlineSongSwitch.IsOn = on;
         AutoCacheOnlineSwitch.IsOn = on;
@@ -3394,13 +3472,23 @@ public sealed partial class SettingsPage : Page
 
     private async void OnLogoutServerClick(object sender, RoutedEventArgs e)
     {
+        if (!Current) return;
+        var scope = _services.SearchScope;
+        void Forget()
+        {
+            try { _services.ForgetProfile(scope); }
+            catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+        }
         if (_services.IsLocalPlayer && _services.LiveApiClient is { } client)
         {
+            Forget();
             _services.HandleTokenRevoked("已退出登录");
             await client.LogoutDeviceAsync();
             return;
         }
-        NotifyFeedback((await _services.ApiClient.LogoutAsync()).Message);
+        var result = await _owner.LogoutAsync();
+        if (result.Ok) Forget();
+        if (Current) { ShowAvatar(); NotifyFeedback(result.Message); }
     }
 
     private async void OnSaveUpdateProxyClick(object sender, RoutedEventArgs e) => await SaveProxyAsync(clear: false);

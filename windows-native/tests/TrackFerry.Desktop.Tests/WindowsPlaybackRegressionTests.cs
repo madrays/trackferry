@@ -191,6 +191,25 @@ public sealed partial class WindowsPlaybackRegressionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListFiltersKeepMissingAndLockedEntriesWithoutPlayingThem()
+    {
+        _reply = _ => (200, """
+            {"entries":[{"state":"library","track":{"id":7}},{"state":"missing","title":"空"},
+              {"state":"online","key":"demo:1","restricted":true},{"state":"online","key":"demo:2"}]}
+            """);
+        using var client = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var fixedList = await _repository.GetFixedListAsync("album:demo:1");
+        foreach (var rows in new[] { fixedList!.Entries.Select(e => e.Track).ToArray(),
+            (await client.GetChartTracksAsync("demo", "hot")).ToArray(), (await _repository.GetPlaylistTracksAsync("mirror")).ToArray() })
+        {
+            Assert.Equal(3, rows.Count(t => SongFilter.Missing.Includes(t)));
+            Assert.Equal(["7", "demo:2"], rows.Where(t => SongFilter.Playable.Includes(t)).Select(t => t.Id));
+            Assert.False(rows[1].CanPlay);
+            Assert.True(SongFilter.Missing.Includes(rows[1], "空"));
+        }
+    }
+
+    [Fact]
     public async Task FixedListKeepsFailedSongsVisibleButOutOfPlayback()
     {
         _reply = _ => (200, """

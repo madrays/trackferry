@@ -37,12 +37,48 @@ public sealed partial class PlaybackStore
         }, ct).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<TrackItem>> PlaylistQueueAsync(CancellationToken ct)
+    public IReadOnlyList<TrackItem> RelatedPicks(IEnumerable<TrackItem> songs)
+    {
+        if (!ViewingLocal || CurrentTrack == null) return [];
+        var index = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
+        IEnumerable<TrackItem?> Window(int offset, int count) => _libraryQueue != null
+            ? _libraryQueue.Read(offset, count).Rows : _queue.Skip(offset).Take(count).Cast<TrackItem?>();
+        var recent = Window(Math.Max(0, index - 10), 21).Concat(Window(Math.Max(0, QueueTotalCount - 10), 10));
+        var ids = new HashSet<string>();
+        var titles = new HashSet<(string, string)>();
+        bool Take(TrackItem t) => ids.Add(t.Id) && titles.Add((t.Title.Trim().ToUpperInvariant(), t.ArtistName.Trim().ToUpperInvariant()));
+        Take(CurrentTrack);
+        foreach (var track in recent.OfType<TrackItem>()) Take(track);
+        return songs.Where(t => t.CanPlay && t.Id.Length > 0 && Take(t)).ToArray();
+    }
+
+    public int AppendRelated(IReadOnlyList<TrackItem> songs, Func<bool> current)
+    {
+        if (!current() || !ViewingLocal || songs.Count == 0 || QueueTotalCount + songs.Count > ListRules.MaxQueue) return 0;
+        var picks = RelatedPicks(songs);
+        if (picks.Count != songs.Count) return 0;
+        var before = QueueTotalCount;
+        foreach (var song in picks) EnqueueEnd(song);
+        return QueueTotalCount - before;
+    }
+
+    public Func<bool> CaptureQueue()
     {
         var view = _view;
         var revision = QueueRevision;
+        var request = _queueRequest;
+        var current = CurrentTrack?.Id;
+        var index = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
+        return () => !_disposed && view == _view && revision == QueueRevision && request == _queueRequest &&
+            current == CurrentTrack?.Id && index == (_libraryQueue == null ? CurrentQueueIndex : _libraryIndex);
+    }
+
+    public async Task<IReadOnlyList<TrackItem>> PlaylistQueueAsync(CancellationToken ct)
+    {
+        var current = CaptureQueue();
         IReadOnlyList<TrackItem> rows;
-        if (_libraryQueue is { } library) rows = await Task.Run(() => library.Complete(ct), ct);
+        if (_libraryQueue is { } library)
+            rows = await Task.Run(() => library.Entries(ct).Select(row => row.Track ?? UnavailableTrack).ToArray(), ct);
         else if (ViewingLocal) rows = _queue.ToArray();
         else if (_homeAllowed && ActiveRemoteSnapshot is { } snap)
         {
@@ -53,9 +89,8 @@ public sealed partial class PlaybackStore
         }
         else throw new InvalidDataException("请先打开一个列表");
         ct.ThrowIfCancellationRequested();
-        if (view != _view || revision != QueueRevision) throw new InvalidDataException("队列已变化，请重试");
-        if (rows.Count == 0 || rows.Any(t => !t.CanPlay || t.Id.Length == 0 || t.Id.StartsWith("remote:", StringComparison.Ordinal)))
-            throw new InvalidDataException("列表为空或含失效歌曲，请先检查列表");
+        if (!current()) throw new InvalidDataException("队列已变化，请重试");
+        if (rows.Count == 0) throw new InvalidDataException("列表为空");
         return rows;
     }
 

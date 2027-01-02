@@ -64,7 +64,7 @@
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource TfSecondaryButtonStyle}" Click="OnDownloadAlbumClick">
-                            <TextBlock Text="离线缓存" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                            <TextBlock Text="下载到本机" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
                     </StackPanel>
                 </ScrollViewer>

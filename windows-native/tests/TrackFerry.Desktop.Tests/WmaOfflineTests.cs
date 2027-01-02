@@ -125,6 +125,108 @@ public sealed partial class PlaybackPreloadTests
             Assert.False(s.Repo.ParseMirrorTrack(row).IsLibraryWma());
     }
 
+    [Theory]
+    [InlineData("favorites")]
+    [InlineData("local:7")]
+    public async Task FollowingAddsNewSongsAndRespectsExplicitRemoval(string list)
+    {
+        using var s = new Scene();
+        var follow = new DownloadFollow("demo:7", list, "通勤");
+        var path = "/api/client/v1/playlists/" + Uri.EscapeDataString(list);
+        s.Http.JsonReplies[path] = """{"entries":[{"track":{"id":101,"format":"flac"}},{"track":{"id":102,"format":"flac"}}]}""";
+        s.Network = PreloadConnection.Metered;
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Equal(0, s.Http.Downloads);
+        s.Network = PreloadConnection.Unmetered;
+        await s.Repo.FillDownloadsAsync(follow, default);
+        var first = Assert.Single(await s.Repo.GetDownloadTasksAsync(), x => x.TrackId == "101");
+        await s.Repo.RemoveDownloadAsync(first);
+        follow.Skip(first);
+        s.Http.JsonReplies[path] = """{"entries":[{"track":{"id":101,"format":"flac"}},{"track":{"id":103,"format":"flac"}}]}""";
+        await s.Repo.FillDownloadsAsync(JsonSerializer.Deserialize<DownloadFollow>(JsonSerializer.Serialize(follow))!, default);
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Equal(3, s.Http.Downloads);
+        Assert.Equal(["102", "103"], (await s.Repo.GetDownloadTasksAsync()).Select(x => x.TrackId).Order());
+        s.Cache.Bind("demo:8");
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Empty(await s.Repo.GetDownloadTasksAsync());
+        Assert.Equal(3, s.Http.Downloads);
+    }
+
+    [Fact]
+    public async Task AutomaticDownloadsWaitForUnmeteredAndKeepRemovedSongs()
+    {
+        using var s = new Scene();
+        var task = await s.Repo.EnqueueDownloadAsync(Wma, AudioQuality.Original);
+        var count = s.Http.WmaRequests.Count;
+        var pending = await s.Repo.PlanDownloadsAsync([Wma with { Id = "999" }]);
+        foreach (var connection in new[] { PreloadConnection.Unknown, PreloadConnection.Metered, PreloadConnection.Restricted, PreloadConnection.Offline })
+        {
+            s.Network = connection;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Repo.DownloadAsync(pending, default, automatic: true));
+        }
+        Assert.Equal(count, s.Http.WmaRequests.Count);
+        s.Network = PreloadConnection.Unmetered;
+        await s.Repo.DownloadAsync(pending, default, automatic: true);
+        Assert.Contains(task, await s.Repo.GetDownloadTasksAsync());
+        Assert.Empty((await s.Repo.PlanDownloadsAsync(pending.Pending)).Pending);
+        s.Cache.Bind("demo:9");
+        Assert.Single((await s.Repo.PlanDownloadsAsync(pending.Pending)).Pending);
+    }
+
+    [Fact]
+    public async Task DownloadPlanOnlyTakesEligibleSongsFromFilteredChart()
+    {
+        using var s = new Scene();
+        TrackItem[] songs = [First, Next with { Id = "demo:1" }, Next with { Id = "name:next" },
+            Third with { IsMissing = true }, Wma with { Restricted = true }];
+        var missing = songs.Where(t => SongFilter.Missing.Includes(t)).ToArray();
+        var plan = await s.Repo.PlanDownloadsAsync(missing);
+        Assert.Equal("demo:1", Assert.Single(plan.Pending).Id);
+        Assert.Equal(2, plan.Skipped);
+    }
+
+    [Fact]
+    public async Task RemovePinnedVariantAfterPlaybackAcrossFolderChanges()
+    {
+        using var s = new Scene();
+        await s.Repo.EnqueueDownloadAsync(Wma, AudioQuality.Original);
+        s.Audio.WmaSupported = false;
+        await s.Repo.DownloadSelectionAsync([Wma]);
+        var item = Assert.Single(await s.Repo.GetDownloadTasksAsync(), d => d.WmaMp3);
+        var path = await s.Repo.ResolveStreamUriAsync(Wma, AudioQuality.Original);
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            s.Repo.SetMediaFolder(folder.FullName);
+            s.Cache.Bind("other");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => s.Repo.RemoveDownloadAsync(item));
+            s.Cache.Bind("demo:7");
+            await s.Store.PlayQueueAsync([Wma]);
+            var remove = s.Repo.RemoveDownloadAsync(item);
+            Assert.False(remove.IsCompleted);
+            Assert.True(File.Exists(path));
+            await s.Cache.StopAsync(s.Audio, default);
+            await remove.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.False(File.Exists(path));
+            Assert.False(Assert.Single(await s.Repo.GetDownloadTasksAsync()).WmaMp3);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task QueueDownloadSkipsUnavailableAndSavedAndRejectsStaleOwner()
+    {
+        using var s = new Scene();
+        await s.Repo.DownloadSelectionAsync([Wma]);
+        var plan = await s.Repo.PlanDownloadsAsync([Wma, Next, First with { IsMissing = true }, Next]);
+        Assert.Equal(1, plan.Saved);
+        Assert.Equal(2, plan.Skipped);
+        Assert.Equal(Next, Assert.Single(plan.Pending));
+        s.Cache.Bind("other");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Repo.DownloadAsync(plan));
+    }
+
     [Fact]
     public async Task SavingForOfflinePlaybackPreservesTheExplicitOriginalAndCanRecoverWithoutNetwork()
     {

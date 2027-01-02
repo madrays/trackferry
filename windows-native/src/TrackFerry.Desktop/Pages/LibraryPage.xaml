@@ -48,7 +48,9 @@
                         PlaceholderForeground="{ThemeResource TfInk2Brush}"
                         PlaceholderText="筛选歌名、歌手或拼音首字母"
                         TextChanged="OnFilterTextChanged" />
+                    <Button x:Name="SyncPlaylistBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="同步网易云歌单" Click="OnSyncPlaylist" Visibility="Collapsed" />
                     <Button x:Name="ImportPlaylistTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导入歌单" Click="OnImportPlaylistClick" Visibility="Collapsed" />
+                    <Button x:Name="FollowFavoritesBtn" Style="{StaticResource TfSecondaryButtonStyle}" Click="OnFollowFavorites" Visibility="Collapsed" />
                     <Button x:Name="ExportFavoritesTopBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="导出收藏" Click="OnExportFavoritesClick" Visibility="Collapsed" />
                     <Button x:Name="RandomAllButton" Style="{StaticResource TfSecondaryButtonStyle}" Content="随机播放" Click="OnRandomLibraryClick" Visibility="Collapsed" />
                     <Button x:Name="PlayAllButton" Style="{StaticResource TfPrimaryButtonStyle}" Content="播放全部" Click="OnPlayAllClick" />

@@ -71,6 +71,27 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search" or "folders" or "lists" or "mv";
     }
 
+    public async Task<(bool? Enabled, bool Available, string Error)> FoldersViewAsync(bool? enabled = null, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed) return (null, false, "当前模式无法修改文件夹视图");
+        (bool ok, JsonDocument? doc, string error) = (true, null, "");
+        if (enabled is bool value)
+            (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Put, "/api/library/folders/setting", new { enabled = value }, ct);
+        else
+        {
+            try { doc = await GetFoldersTreeJsonAsync(ct, summary: true); }
+            catch (HttpRequestException) { return (null, false, "未能读取文件夹视图设置"); }
+        }
+        using (doc)
+        {
+            var prefix = enabled == null ? "" : "folders_";
+            if (ok && doc?.RootElement is { ValueKind: JsonValueKind.Object } root &&
+                root.TryGetProperty(prefix + "enabled", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return (flag.GetBoolean(), GetBool(root, prefix + "available"), "");
+            return (null, false, string.IsNullOrEmpty(error) ? "未能读取文件夹视图设置" : error);
+        }
+    }
+
     public Task<JsonDocument?> GetFoldersTreeJsonAsync(CancellationToken ct = default, bool summary = false)
         => GetJsonAsync("/api/client/v1/folders/tree" + (summary ? "?summary=1" : ""), ct);
 
@@ -91,6 +112,16 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         return GetJsonAsync($"/api/client/v1/folders/{Uri.EscapeDataString(target)}{suffix}", ct,
             folderProgress: recursive == null ? progress : null);
     }
+
+    public Task<ApiActionResult> RenamePlaylistAsync(PlaylistItem list, string name, CancellationToken ct = default)
+        => list.CanRename && !string.IsNullOrWhiteSpace(name)
+            ? SendJsonAsync(HttpMethod.Patch, $"/api/lists/{Uri.EscapeDataString(list.Id)}", new { name = name.Trim() }, "已重命名", ct)
+            : Task.FromResult(new ApiActionResult(false, "不能重命名这张歌单"));
+
+    public Task<ApiActionResult> RemovePlaylistEntryAsync(PlaylistItem list, string entryRef, CancellationToken ct = default)
+        => list.Editable && !string.IsNullOrWhiteSpace(entryRef)
+            ? SendJsonAsync(HttpMethod.Delete, $"/api/lists/{Uri.EscapeDataString(list.Id)}/items", new { @ref = entryRef }, "已从歌单移除", ct)
+            : Task.FromResult(new ApiActionResult(false, "无法移除这首歌"));
 
     public async Task<(bool Ok, string Error)> SetListListeningAsync(
         string listId,
@@ -277,7 +308,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
             using (req)
             {
-                if (payload is byte[] wav)
+                if (payload is HttpContent content) req.Content = content;
+                else if (payload is byte[] wav)
                 {
                     req.Content = new ByteArrayContent(wav);
                     req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");
@@ -313,7 +345,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     {
                         if (method != HttpMethod.Get && (path.StartsWith("/api/sources/", StringComparison.Ordinal) ||
                             path.StartsWith("/api/library/servers/", StringComparison.Ordinal) ||
-                            path.StartsWith("/api/library/folder", StringComparison.Ordinal) ||
+                            path.StartsWith("/api/library/folder", StringComparison.Ordinal) && path != "/api/library/folders/setting" ||
                             path is "/api/library/sources" or "/api/feiniu"))
                             PlaybackSourcesChanged?.Invoke(this, EventArgs.Empty);
                         return (true, doc, string.Empty);
@@ -388,6 +420,20 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         => SendJsonAsync(HttpMethod.Post, "/api/client/v1/logout", new { }, "已退出登录", ct);
 
     // ==================== 2. 小爱音箱与控制 ====================
+
+    public async Task<bool> NeedsSpeakerSetupAsync(ClientMeInfo me, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed || !me.CanUseHomeControl || !me.Can.Settings || !me.User.IsAdmin) return false;
+        var token = _bearerToken;
+        using var account = await GetJsonAsync("/api/xiaomi", ct);
+        if (account?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("account", out var info) || info.ValueKind != JsonValueKind.Object ||
+            !info.TryGetProperty("linked", out var linked) || linked.ValueKind != JsonValueKind.False ||
+            GetBool(info, "relink_required") || token != _bearerToken || !HomeControlAllowed) return false;
+        using var devices = await GetJsonAsync("/api/devices", ct);
+        return token == _bearerToken && HomeControlAllowed && devices?.RootElement is { ValueKind: JsonValueKind.Object } state &&
+            state.TryGetProperty("devices", out var rows) && rows.ValueKind == JsonValueKind.Array && rows.GetArrayLength() == 0;
+    }
 
     public async Task<IReadOnlyList<SpeakerDevice>> GetSpeakersAsync(CancellationToken ct = default)
     {
@@ -2504,7 +2550,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         using (doc)
         {
             var r = doc.RootElement;
-            var guid = GetString(r, "guid") ?? GetString(r, "id") ?? Guid.NewGuid().ToString("N");
+            var guid = GetString(r, "guid") ?? GetString(r, "id");
+            if (string.IsNullOrWhiteSpace(guid)) return (false, null, "未收到新歌单编号，请先检查歌单");
             var created = new PlaylistItem(guid, GetString(r, "name") ?? name.Trim(), source == "local" ? "TrackFerry 本地歌单" : $"来自 {source}", null, 0x2F7F8A, Array.Empty<string>(), null, TimeSpan.Zero, null, 0, source, false);
             return (true, created, $"已创建歌单「{created.Name}」。");
         }
@@ -2696,7 +2743,7 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 var state = GetString(e, "state") ?? "online";
                 if (e.TryGetProperty("track", out var tr) && tr.ValueKind == JsonValueKind.Object)
                 {
-                    var tid = tr.TryGetProperty("id", out var idEl) ? idEl.ToString() : idx.ToString();
+                    var tid = tr.TryGetProperty("id", out var idEl) ? idEl.ToString() : "";
                     var title = GetString(tr, "title") ?? GetString(e, "title") ?? "";
                     var artist = GetString(tr, "artist") ?? GetString(e, "artist") ?? "";
                     var album = GetString(tr, "album") ?? GetString(e, "album") ?? "";
@@ -2704,12 +2751,14 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     var track = new TrackItem(tid, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(tr, "duration_ms", GetLong(e, "duration_ms"))),
                         GetStrOr(tr, "format", ""), GetInt(tr, "sample_rate"), GetInt(tr, "bits"), GetInt(tr, "bitrate_kbps"),
-                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++, SourceKey: "library");
+                        cover, 0x1A4E5E, 0xF4C95D, GetBool(tr, "favorite"), false, false, "曲库", title, idx++,
+                        IsMissing: string.IsNullOrEmpty(tid), SourceKey: "library",
+                        Restricted: GetBool(tr, "restricted") || GetBool(tr, "vip"), Dead: GetString(tr, "dead") ?? "");
                     list.Add(CoreMusicRepository.WithWmaMetadata(track, tr));
                 }
                 else
                 {
-                    var key = GetString(e, "key") ?? GetString(e, "ref") ?? $"chart-{idx}";
+                    var key = GetString(e, "key") ?? GetString(e, "ref") ?? "";
                     var title = GetString(e, "title") ?? "";
                     var artist = GetString(e, "artist") ?? "";
                     var album = GetString(e, "album") ?? "";
@@ -2719,8 +2768,9 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                     list.Add(new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")),
                         "", 0, 0, 0, ResolveAbsoluteCoverUrl(GetString(e, "cover")),
-                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing",
-                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin));
+                        0x1A4E5E, 0xF4C95D, false, false, false, src, title, idx++, IsMissing: state == "missing" || key.Length == 0,
+                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin,
+                        Restricted: GetBool(e, "restricted") || GetBool(e, "vip"), Dead: GetString(e, "dead") ?? GetString(e, "why") ?? ""));
                 }
             }
         }

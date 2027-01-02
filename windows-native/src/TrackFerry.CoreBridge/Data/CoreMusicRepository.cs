@@ -79,6 +79,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>本机改了歌单（新建、加歌）后丢掉缓存，下次直接读新的。</summary>
     private void ForgetPlaylists() => _cachedPlaylists = null;
 
+    public void NotifyFoldersChanged() => LibraryChanged?.Invoke(this, EventArgs.Empty);
+
     public void NotifyPlaylistsChanged()
     {
         ForgetPlaylists();
@@ -918,7 +920,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     try
                     {
                         var fresh = await FetchPlaylistsAsync(CancellationToken.None).ConfigureAwait(false);
-                        if (fresh is not null && !fresh.Select(p => (p.Id, p.TrackCount, p.Name)).SequenceEqual(cached.Select(p => (p.Id, p.TrackCount, p.Name))))
+                        if (fresh is not null && !fresh.Select(p => (p.Id, p.TrackCount, p.Name, p.CoverUri, p.CanManage, p.IsReadOnly)).SequenceEqual(cached.Select(p => (p.Id, p.TrackCount, p.Name, p.CoverUri, p.CanManage, p.IsReadOnly))))
                         {
                             LibraryChanged?.Invoke(this, EventArgs.Empty);
                         }
@@ -935,10 +937,16 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>从服务端读歌单；读不到返回 null，不动缓存。</summary>
     private async Task<List<PlaylistItem>?> FetchPlaylistsAsync(CancellationToken ct)
     {
+        var session = SessionKey;
         using var doc = await GetClientV1Async("/api/client/v1/playlists?source=all", ct).ConfigureAwait(false);
         if (doc is not null && doc.RootElement.TryGetProperty("playlists", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             var baseUrl = ActiveBaseUrl ?? "";
+            using var covers = await GetClientV1Async("/api/lists/covers", ct).ConfigureAwait(false);
+            if (session != SessionKey) return null;
+            var custom = covers?.RootElement is { ValueKind: JsonValueKind.Object } data &&
+                data.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array
+                ? ids.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToHashSet() : [];
             var list = new List<PlaylistItem>();
             foreach (var el in arr.EnumerateArray())
             {
@@ -971,7 +979,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     Id: guid,
                     Name: GetStr(el, "name") ?? "未命名歌单",
                     Description: from == "local" ? "TrackFerry 本地歌单" : $"来自 {from}",
-                    CoverUri: coverUri,
+                    CoverUri: custom.Contains(guid) ? $"{baseUrl}/api/lists/{Uri.EscapeDataString(guid)}/cover" : coverUri,
                     AccentColorRgb: 0x2F7F8A,
                     TrackIds: Array.Empty<string>(),
                     LastPlayedTrackId: null,
@@ -982,7 +990,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     IsReadOnly: readOnly,
                     CanManage: canManage,
                     ManagersLabel: mgrNames.Count > 0 ? string.Join("、", mgrNames) : "",
-                    Deletable: GetBool(el, "deletable")));
+                    Deletable: GetBool(el, "deletable")) { CustomCover = custom.Contains(guid) });
             }
             _cachedPlaylists = list;
             return list;
@@ -995,11 +1003,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (!HomeControlAllowed) return new(true, false);
         using var doc = await GetClientV1Async("/api/acquire", ct).ConfigureAwait(false);
         if (!HomeControlAllowed || doc?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
-            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Object || !GetBool(status, "ready") ||
-            !root.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object || !GetBool(settings, "auto_playlist"))
+            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.Object || !GetBool(status, "ready"))
             return new(true, false);
+        if (!root.TryGetProperty("settings", out var settings) || settings.ValueKind != JsonValueKind.Object || !GetBool(settings, "auto_playlist"))
+            return new(true, false, AcquireReady: true);
         return new(true, true, settings.TryGetProperty("auto_scan", out var scan) &&
-            scan.ValueKind is JsonValueKind.True or JsonValueKind.False ? scan.GetBoolean() : null);
+            scan.ValueKind is JsonValueKind.True or JsonValueKind.False ? scan.GetBoolean() : null, AcquireReady: true);
     }
 
     public async Task<IReadOnlyList<(string Id, string Name)>> GetPlaylistDestinationsAsync(CancellationToken ct = default)
@@ -1023,18 +1032,52 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return list.FirstOrDefault(p => p.Id == playlistId);
     }
 
+    public async Task<IReadOnlySet<string>?> ReadPlaylistMembershipAsync(string id, CancellationToken ct = default)
+    {
+        using var doc = await GetClientV1Async($"/api/client/v1/playlists/{Uri.EscapeDataString(id)}", ct).ConfigureAwait(false);
+        if (doc?.RootElement is not { ValueKind: JsonValueKind.Object } root ||
+            !root.TryGetProperty("list", out var list) || list.ValueKind != JsonValueKind.Object ||
+            GetStr(list, "guid") != id || GetBool(list, "read_only") || GetStr(list, "kind") is "mirror" or "chart" ||
+            !root.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array ||
+            GetInt(root, "total", -1) != entries.GetArrayLength() || GetBool(root, "more")) return null;
+
+        var keys = new HashSet<string>();
+        foreach (var entry in entries.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object) return null;
+            if (entry.TryGetProperty("track", out var track) && track.ValueKind == JsonValueKind.Object &&
+                GetLong(track, "id") is > 0 and var number) keys.Add(number.ToString());
+            else if (GetStr(entry, "state") is "online" or "missing")
+            {
+                var key = ListEntryKey(entry, GetStr(entry, "ref") ?? "");
+                if (key.Length > 0) keys.Add(key);
+            }
+            else return null;
+        }
+        return keys;
+    }
+
     public async Task<IReadOnlyList<TrackItem>> GetPlaylistTracksAsync(string playlistId, CancellationToken ct = default)
     {
         return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;
     }
 
-    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered, ListAboutModel? About)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered, ListAboutModel? About,
+        FolderListeningPolicy? Listening, bool? Excluded, bool? CanManage, bool ReadOnly)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, null);
+        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, null, null, null, null, false);
         using var doc = await GetRequiredObjectAsync($"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}", ct).ConfigureAwait(false);
         var tracks = ParseCollection(doc.RootElement);
         var (index, position) = ParseResume(doc.RootElement, tracks);
-        return (tracks, index, position, ListeningRule(doc.RootElement, "ordered"), ListAboutModel.From(doc.RootElement));
+        var root = doc.RootElement;
+        bool? Flag(string key) => root.TryGetProperty(key, out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? flag.GetBoolean() : null;
+        var rules = root.TryGetProperty("listening", out var info) && info.ValueKind == JsonValueKind.Object
+            ? new FolderListeningPolicy(ListeningRule(root, "ordered"), ListeningRule(root, "remember"), ListeningRule(root, "by_title")) : null;
+        var readOnly = root.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Object &&
+            (GetBool(list, "read_only") || GetStr(list, "kind") is "mirror" or "chart");
+        return (tracks, index, position, rules?.Ordered == true, ListAboutModel.From(root),
+            rules, Flag("random_excluded"), Flag("can_manage"), readOnly);
     }
 
     public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Remember, bool Ordered, ListAboutModel? About)> GetAlbumDetailAsync(string albumId, CancellationToken ct = default)
@@ -1578,7 +1621,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 }
                 else
                 {
-                    var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? $"entry-{i}";
+                    var key = GetStr(e, "key") ?? GetStr(e, "ref") ?? "";
                     var rawSrc = GetStr(e, "source") ?? "online";
                     var rawOrigin = GetStr(e, "origin") ?? "";
                     var src = state == "missing" ? "没找到"
@@ -1587,7 +1630,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     track = new TrackItem(key, title, artist, artist, album, album,
                         TimeSpan.FromMilliseconds(GetLong(e, "duration_ms")), "", 0, 0, 0,
                         NormalizeCover(GetStr(e, "cover")), 0x1A4E5E, 0xF4C95D, false, false, false, src, title, i,
-                        SourceKey: state == "missing" ? "" : rawSrc, Origin: rawOrigin, Dead: why ?? "");
+                        IsMissing: state == "missing" || key.Length == 0, SourceKey: state == "missing" ? "" : rawSrc,
+                        Origin: rawOrigin, Restricted: GetBool(e, "restricted") || GetBool(e, "vip"), Dead: GetStr(e, "dead") ?? why ?? "");
                 }
                 entries.Add(new FixedListEntry(GetStr(e, "ref") ?? $"entry-{i}", track, state, string.IsNullOrWhiteSpace(why) ? null : why));
             }
@@ -2529,7 +2573,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     "", 0, 0, 0,
                     NormalizeCover(GetStr(el, "cover")),
                     0x1A4E5E, 0xF4C95D, false, false, false, srcLabel, title, IsMissing: missing, EntryRef: entryRef,
-                    SourceKey: missing ? "" : rawSrc, Origin: rawOrigin);
+                    SourceKey: missing ? "" : rawSrc, Origin: rawOrigin,
+                    Restricted: GetBool(el, "restricted") || GetBool(el, "vip"), Dead: GetStr(el, "dead") ?? GetStr(el, "why") ?? "");
             }
             list.Add(item);
         }

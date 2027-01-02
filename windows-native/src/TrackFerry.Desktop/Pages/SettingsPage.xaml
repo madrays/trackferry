@@ -158,6 +158,10 @@
                     <TextBlock Text="密码只用来换 Emby 发的访问令牌，不保存；在 Emby 控制台的「设备」里能看到并随时撤销。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                 </StackPanel>
 
+                <StackPanel Tag="folders-view">
+                    <ToggleSwitch x:Name="FoldersViewSwitch" Header="在曲库显示文件夹" IsEnabled="False"
+                                  OnContent="开" OffContent="关" Toggled="OnFoldersViewChanged" />
+                </StackPanel>
                 <StackPanel Tag="folder" Spacing="12">
                     <ToggleSwitch x:Name="FolderEnableSwitch" Header="启用音乐文件夹" OnContent="开" OffContent="关" Toggled="OnFolderToggled" />
                     <StackPanel x:Name="MusicFolderRows" Spacing="8" Visibility="Collapsed" />
@@ -454,6 +458,7 @@
                             <Button Style="{StaticResource TfPrimaryButtonStyle}" Content="扫码登录" Click="OnXiaomiQrLoginClick" />
                             <Button Content="账号密码登录" Click="OnXiaomiPasswordLoginClick" Padding="12,3" />
                             <Button Content="刷新音箱" Click="OnRefreshServerClick" />
+                            <Button x:Name="ChooseSpeakersBtn" Content="选择音箱" Click="OnChooseSpeakers" Visibility="Collapsed" />
                             <Button x:Name="XiaomiUnlinkBtn" Content="解除关联" Click="OnUnlinkXiaomiClick" Visibility="Collapsed" />
                         </StackPanel>
                     </ScrollViewer>
@@ -701,7 +706,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
-                            <TextBlock Text="听过的歌留一份" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="服务器缓存" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock TextWrapping="Wrap" Text="线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                         <ToggleSwitch x:Name="KeepOnlineSongSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="OnCacheSongsToggled" />
@@ -936,7 +941,24 @@
                 </StackPanel>
 
                 <StackPanel Tag="password" Spacing="12">
-                    <TextBlock x:Name="AccountIdentity" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <PersonPicture x:Name="AccountAvatar" />
+                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="AccountIdentity" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <DropDownButton x:Name="AvatarMenu" Content="本机头像" Visibility="Collapsed">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="选择图片" Click="OnAvatar" />
+                                        <MenuFlyoutItem x:Name="ClearAvatarItem" Text="恢复默认" Tag="clear" Click="OnAvatar" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
+                        </StackPanel>
+                    </Grid>
                     <Button x:Name="MyDevicesButton" Click="OnMyDevices" Content="登录设备" />
                     <Expander x:Name="PasswordEditor" Header="修改密码" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="10">
@@ -1086,7 +1108,7 @@
                             <ComboBoxItem Content="50 GB" Tag="51200" />
                             <ComboBoxItem Content="不限" Tag="-1" />
                         </ComboBox>
-                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="线上听过的歌留一份" ToolTipService.ToolTip="线上歌听满约 20 秒后，服务器会存下整首。" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
+                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="服务器缓存" ToolTipService.ToolTip="线上歌听满约 20 秒后，服务器会存下整首。" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
                     </Grid>
 
                     <Grid x:Name="CacheMountPlaceGrid" ColumnSpacing="16" Visibility="Collapsed">

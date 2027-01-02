@@ -326,18 +326,18 @@ public sealed partial class TrackTableView : UserControl
         DurationHeaderText.Text = Mark(TrackSortColumn.Duration, "操作 / 时长");
     }
 
-    private async Task<List<PlaylistItem>> WritablePlaylistsAsync(IReadOnlyList<TrackItem> tracks)
+    private async Task<(List<PlaylistItem> Lists, bool AcquireReady)> WritablePlaylistsAsync(IReadOnlyList<TrackItem> tracks)
     {
         var repository = _services.ActiveRepository;
         var targets = await PlaylistTargets.ForAsync(repository, tracks);
-        return (await repository.GetPlaylistsAsync()).Where(targets.CanAdd).ToList();
+        return ((await repository.GetPlaylistsAsync()).Where(targets.CanAdd).ToList(), targets.AcquireReady);
     }
 
     private async void OnRowAddToPlaylistClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track || _services.MainWindow is not { } window) return;
         var searchRevision = _searchRevision;
-        var playlists = await WritablePlaylistsAsync([track]);
+        var (playlists, _) = await WritablePlaylistsAsync([track]);
         if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track) || searchRevision != _searchRevision) return;
         if (playlists.Count == 0)
         {
@@ -430,9 +430,26 @@ public sealed partial class TrackTableView : UserControl
         }
     }
 
+    public Func<TrackItem, Task>? RemoveFromPlaylist { get; set; }
+
+    private void AddRemoveCommand(MenuFlyout menu, TrackItem track)
+    {
+        if (RemoveFromPlaylist is not { } remove || string.IsNullOrEmpty(track.EntryRef)) return;
+        var item = new MenuFlyoutItem { Text = "从歌单移除" };
+        item.Click += async (_, _) => await remove(track);
+        menu.Items.Add(item);
+    }
+
     private async void OnListRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem { CanPlay: true } clicked }) return;
+        if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem clicked }) return;
+        if (!clicked.CanPlay)
+        {
+            var only = new MenuFlyout();
+            AddRemoveCommand(only, clicked);
+            if (only.Items.Count > 0) only.ShowAt(TracksListView, e.GetPosition(TracksListView));
+            return;
+        }
         var searchRevision = _searchRevision;
         if (searchRevision != 0 && !ViewModel.DisplayedTracks.Contains(clicked, ReferenceEqualityComparer.Instance)) return;
         if (!TracksListView.SelectedItems.Contains(clicked))
@@ -518,7 +535,11 @@ public sealed partial class TrackTableView : UserControl
             choose.Click += async (_, _) => await window.ChoosePlaylistForTracksAsync(selected);
             flyout.Items.Add(choose);
         }
-        var playlists = await WritablePlaylistsAsync(selected);
+        var owner = _services.LiveApiClient;
+        var account = _services.SearchScope;
+        var (playlists, ready) = await WritablePlaylistsAsync(selected);
+        bool Current() => IsLoaded && account == _services.SearchScope && owner == _services.LiveApiClient && searchRevision == _searchRevision;
+        if (!Current()) return;
         if (searchRevision != _searchRevision || searchRevision != 0 && !SelectedSearchTracks().SetEquals(selected)) return;
         if (playlists.Count > 0 && _services.MainWindow is not null)
         {
@@ -538,14 +559,27 @@ public sealed partial class TrackTableView : UserControl
             flyout.Items.Add(addSub);
         }
 
+        if (selected.Count == 1 && primary.IsOnlineSource && ready && _services.CanSettings && owner != null)
+        {
+            var acquire = new MenuFlyoutItem { Text = "转存到曲库" };
+            acquire.Click += async (_, _) =>
+            {
+                if (!Current() || !_services.CanSettings) return;
+                var result = await owner.AcquireTrackToLibraryAsync(primary.Title, primary.ArtistName, primary.Id);
+                if (Current()) _services.MainWindow?.ShowToast(result.Message);
+            };
+            flyout.Items.Add(acquire);
+        }
+
         var commentsItem = new MenuFlyoutItem { Text = "查看热评" };
         commentsItem.Click += async (_, _) =>
         {
             if (_services.MainWindow is { } window) await window.OpenCommentsDrawerAsync(clicked);
         };
         flyout.Items.Add(commentsItem);
+        if (selected.Count == 1) AddRemoveCommand(flyout, clicked);
 
-        var downloadItem = new MenuFlyoutItem { Text = "离线缓存" };
+        var downloadItem = new MenuFlyoutItem { Text = "下载到本机" };
         downloadItem.Click += async (_, _) =>
         {
             var result = await _services.ActiveRepository.DownloadSelectionAsync(selected);

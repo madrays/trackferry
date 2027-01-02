@@ -74,39 +74,66 @@ public sealed class PlaylistWrite(IReadOnlyList<PlaylistItem> lists, IReadOnlyLi
     private readonly Dictionary<string, int> _next = new();
     private readonly Dictionary<string, PlaylistWriteTarget> _results = new();
     public IReadOnlyList<PlaylistItem> Lists { get; } = lists;
-    public IReadOnlyList<TrackItem> Tracks { get; } = tracks;
+    public IReadOnlyList<TrackItem> Tracks { get; } = tracks.DistinctBy(t => t.Id).ToArray();
     public PlaylistWriteTarget this[string id] => _results[id];
     public bool Complete => Lists.All(list => _results.TryGetValue(list.Id, out var result) && result.Ok);
 
     public async Task SubmitAsync(string? retryId,
-        Func<string[], TrackItem[], Task<PlaylistWriteResult>> send, Action<int, int>? progress = null)
+        Func<string[], TrackItem[], Task<PlaylistWriteResult>> send, Action<int, int>? progress = null,
+        Func<string, Task<IReadOnlySet<string>?>>? read = null)
     {
         var pending = Lists.Select(l => l.Id).Where(id => retryId == null ? !_results.ContainsKey(id)
             : id == retryId && _results.TryGetValue(id, out var result) && !result.Ok).ToList();
         if (pending.Count == 0) return;
+        IReadOnlySet<string>? existing = null;
+        if (retryId != null && Tracks.Any(t => long.TryParse(t.Id, out var number) && number > 0))
+        {
+            if (read != null) existing = await read(retryId);
+            if (existing == null)
+            {
+                _results[retryId] = _results[retryId] with { Message = "未能核对完整歌单，请稍后重试" };
+                return;
+            }
+        }
         for (var start = _next.GetValueOrDefault(pending[0]); start < Tracks.Count && pending.Count > 0; start += 2000)
         {
-            var part = Tracks.Skip(start).Take(2000).ToArray();
-            progress?.Invoke(start, part.Length);
+            var batch = Tracks.Skip(start).Take(2000).ToArray();
+            var part = existing == null ? batch : batch.Where(t => !existing.Contains(t.Id)).ToArray();
+            progress?.Invoke(start, batch.Length);
             var ids = pending.ToArray();
-            var response = await send(ids, part);
+            PlaylistWriteResult? response = null;
+            try
+            {
+                if (part.Length > 0) response = await send(ids, part);
+            }
+            catch (Exception error) when (error is IOException or HttpRequestException or TimeoutException)
+            {
+                response = PlaylistWriteResult.Unconfirmed(ids, error.Message);
+            }
             foreach (var id in ids)
             {
-                var target = response.Targets.Single(t => t.Id == id);
-                if (_done.TryGetValue(id, out var earlier))
-                    target = target with
-                    {
-                        Added = earlier.Added + target.Added,
-                        Unchanged = earlier.Unchanged + target.Unchanged,
-                        Queued = earlier.Queued + target.Queued,
-                        Name = target.Name.Length > 0 ? target.Name : earlier.Name
-                    };
+                var target = response == null ? new PlaylistWriteTarget(id, "unchanged")
+                    : response.Targets.Single(t => t.Id == id);
+                if (target.Ok && (target.Added < 0 || target.Unchanged < 0 || target.Queued < 0 ||
+                    (long)target.Added + target.Unchanged + target.Queued != part.Length))
+                    target = new(id, "unconfirmed", Message: "回执数量不完整");
+                var earlier = _done.GetValueOrDefault(id);
+                // 详情只证明存在。只把原回执明确报出的新增数计入这一次。
+                var present = batch.Length - part.Length;
+                var known = Math.Clamp((_results.GetValueOrDefault(id)?.Added ?? 0) - (earlier?.Added ?? 0), 0, present);
+                target = target with
+                {
+                    Added = (earlier?.Added ?? 0) + target.Added + known,
+                    Unchanged = (earlier?.Unchanged ?? 0) + target.Unchanged + present - known,
+                    Queued = (earlier?.Queued ?? 0) + target.Queued,
+                    Name = target.Name.Length > 0 ? target.Name : earlier?.Name ?? ""
+                };
                 _results[id] = target;
                 if (!target.Ok) pending.Remove(id);
                 else
                 {
                     _done[id] = target;
-                    _next[id] = start + part.Length;
+                    _next[id] = start + batch.Length;
                 }
             }
         }

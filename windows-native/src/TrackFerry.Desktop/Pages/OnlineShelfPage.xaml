@@ -65,11 +65,9 @@
                             <TextBlock Text="推到音箱" FontSize="12.5" Foreground="{ThemeResource TfInkBrush}" />
                         </StackPanel>
                     </Button>
-                    <Button Style="{StaticResource TfActionIconStyle}" x:Name="OnlyLibraryBtn" Padding="15,3" Click="OnOnlyLibraryClick" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
-                        <TextBlock x:Name="OnlyLibraryLabel" Text="只看曲库有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
-                    </Button>
+                    <DropDownButton x:Name="SongScope" HorizontalAlignment="Left" />
                     <Button Style="{StaticResource TfActionIconStyle}" x:Name="ExportMissingBtn" Padding="15,3" Click="OnExportMissingClick" BorderBrush="{ThemeResource TfLineBrush}" Visibility="Collapsed">
-                        <TextBlock Text="导出曲库没有的" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
+                        <TextBlock Text="导出整单缺歌" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                     </Button>
                 </StackPanel>
                 </ScrollViewer>
@@ -100,6 +98,8 @@
             <TextBox x:Name="FilterBox" PlaceholderText="在这里面找" MaxWidth="360" HorizontalAlignment="Left" Width="360" Visibility="Collapsed" TextChanged="OnFilterChanged" />
         </StackPanel>
 
+        <TextBlock x:Name="EmptySelection" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Foreground="{ThemeResource TfInk2Brush}" Visibility="Collapsed" Text="没有符合条件的歌曲" />
         <pages:TrackTableView x:Name="EntriesTable" Grid.Row="2" />
 
         <Expander x:Name="MissingExpander" Grid.Row="3" Margin="0,0,0,104" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Visibility="Collapsed">

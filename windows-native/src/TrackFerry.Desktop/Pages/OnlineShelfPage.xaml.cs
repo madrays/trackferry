@@ -18,7 +18,7 @@ public sealed partial class OnlineShelfPage : Page
     private readonly AppServices _services = AppServices.Instance;
     private OnlineShelfItem? _shelf;
     private FixedListDetail? _detail;
-    private bool _onlyLibrary;
+    private SongFilter _filter;
     private bool _acquireReady;
     private OnlineShelfResult? _albums;
     private List<OnlineShelfItem> _albumItems = new();
@@ -30,6 +30,7 @@ public sealed partial class OnlineShelfPage : Page
     public OnlineShelfPage()
     {
         InitializeComponent();
+        SongFilterMenu.Attach(SongScope, filter => { _filter = filter; Render(); });
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -108,35 +109,39 @@ public sealed partial class OnlineShelfPage : Page
         WhenText.Text = $"曲目来自{(string.IsNullOrWhiteSpace(src) ? "在线平台" : src)}；曲库有的放曲库的，放不了的换一家在线音源";
         AboutView.Show(d.About, _services.ThemeManager.CurrentPalette);
 
-        var playable = _onlyLibrary ? d.Library : d.Library + d.Online;
+        var shown = d.Entries.Where(Matches).ToList();
+        SongScope.Content = _filter.Label(shown.Count);
+        var playable = shown.Count(x => x.Track.CanPlay);
         UpdateAcquireButton();
-        PlayAllLabel.Text = _onlyLibrary ? $"播放这 {d.Library} 首" : $"播放全部 {playable} 首";
+        PlayAllLabel.Text = $"播放 {playable} 首";
         PlayAllBtn.Visibility = playable > 0 ? Visibility.Visible : Visibility.Collapsed;
         PushBtn.Visibility = _services.CanUseHomeControl && playable > 0 ? Visibility.Visible : Visibility.Collapsed;
-        OnlyLibraryBtn.Visibility = d.Library > 0 && d.Library < d.Library + d.Online ? Visibility.Visible : Visibility.Collapsed;
-        OnlyLibraryLabel.Text = _onlyLibrary ? "看全部" : "只看曲库有的";
         ExportMissingBtn.Visibility = _services.CanUseHomeControl && d.Library < d.Total ? Visibility.Visible : Visibility.Collapsed;
 
-        var dead = d.Entries.Count(x => x.Why is not null);
+        var dead = shown.Count(x => x.Why is not null);
         DeadBar.Title = $"有 {dead} 首刚试过放不了，放的时候会自动跳过";
         DeadBar.IsOpen = dead > 0;
         FilterBox.Visibility = d.Total > 30 ? Visibility.Visible : Visibility.Collapsed;
 
-        EntriesTable.BindTracks(PlayableTracks(), albumTrackNumbers: _shelf.Kind == "album");
+        EmptySelection.Visibility = shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var table = shown.Where(OnTable).Select(x => x.Track).ToList();
+        EntriesTable.Visibility = table.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EntriesTable.BindTracks(table, albumTrackNumbers: _shelf.Kind == "album");
         RenderMissing();
     }
 
+    private bool Matches(FixedListEntry entry) => _filter.Includes(entry.Track, FilterBox.Text.Trim());
+
     // 刚试过放不了的留在原位（放的时候跳过）；在线哪里都没有的收到最后
+    private static bool OnTable(FixedListEntry entry) => entry.State != "missing" || entry.Why is not null;
+
     private IReadOnlyList<TrackItem> PlayableTracks() =>
-        _detail?.Entries
-            .Where(x => (!_onlyLibrary || x.State == "library") && (x.State != "missing" || x.Why is not null))
-            .Select(x => x.Track)
-            .ToList() ?? new List<TrackItem>();
+        _detail?.Entries.Where(x => Matches(x) && x.Track.CanPlay).Select(x => x.Track).ToList() ?? [];
 
     private void RenderMissing()
     {
         var p = _services.ThemeManager.CurrentPalette;
-        var cannot = _detail?.Entries.Where(x => x.State == "missing" && x.Why is null && !_onlyLibrary).ToList() ?? new();
+        var cannot = _detail?.Entries.Where(x => !OnTable(x) && Matches(x)).ToList() ?? new();
         MissingPanel.Children.Clear();
         MissingExpander.Visibility = cannot.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         MissingHeader.Text = $"暂时放不了的 {cannot.Count} 首";
@@ -245,11 +250,11 @@ public sealed partial class OnlineShelfPage : Page
         }
     }
 
-    private List<TrackItem> OnlineTracks() => _detail?.Entries.Where(e => e.State == "online" && e.Why == null).Select(e => e.Track).ToList() ?? [];
+    private List<TrackItem> OnlineTracks() => _detail?.Entries.Where(e => Matches(e) && e.State == "online" && e.Track.CanPlay).Select(e => e.Track).ToList() ?? [];
 
     // 服务器没配好转存、纯听模式或演示模式都不显示
     private void UpdateAcquireButton() =>
-        AcquireAllBtn.Visibility = _acquireReady && !_onlyLibrary && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
+        AcquireAllBtn.Visibility = _acquireReady && _services.CanUseHomeControl && !_services.IsSandboxMode && OnlineTracks().Count > 0
             ? Visibility.Visible : Visibility.Collapsed;
 
     private async Task LoadAcquireReadyAsync()
@@ -260,7 +265,7 @@ public sealed partial class OnlineShelfPage : Page
 
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {
-        if (!_onlyLibrary && _services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
+        if (_services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
     }
 
     private async void OnPlayAllClick(object sender, RoutedEventArgs e)
@@ -290,13 +295,7 @@ public sealed partial class OnlineShelfPage : Page
         flyout.ShowAt(PushBtn);
     }
 
-    private void OnOnlyLibraryClick(object sender, RoutedEventArgs e)
-    {
-        _onlyLibrary = !_onlyLibrary;
-        Render();
-    }
-
-    private void OnFilterChanged(object sender, TextChangedEventArgs e) => EntriesTable.SetFilter(FilterBox.Text);
+    private void OnFilterChanged(object sender, TextChangedEventArgs e) => Render();
 
     private async void OnExportMissingClick(object sender, RoutedEventArgs e)
     {

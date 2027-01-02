@@ -142,8 +142,14 @@ public sealed class MvView : UserControl
     /// <summary>当前高对比度是否开启（供主窗口决定是否强制浅色系统标题栏按钮）。</summary>
     internal bool IsHighContrast => _contrast?.HighContrast == true;
 
-    public MvView()
+    private readonly bool _compact;
+    private readonly Button _detach;
+
+    public MvView() : this(false) { }
+
+    internal MvView(bool compact)
     {
+        _compact = compact;
         IsTabStop = true;
         UseSystemFocusVisuals = false;
         RequestedTheme = ElementTheme.Dark;
@@ -160,6 +166,9 @@ public sealed class MvView : UserControl
         Typography.SetNumeralAlignment(_elapsed, FontNumeralAlignment.Tabular);
         Typography.SetNumeralAlignment(_duration, FontNumeralAlignment.Tabular);
 
+        var label = compact ? "返回主窗口" : "小窗播放";
+        _detach = MakeIconButton(new MorphIcon { Kind = compact ? IconKind.Monitor : IconKind.Detach, Size = 18 },
+            label, label, () => _services.MainWindow?.ToggleVideoWindow(), 44);
         _close = MakeIconButton(new MorphIcon { Kind = IconKind.Close, Size = 18 }, "关闭 MV", "关闭 MV (Esc)", _services.Mv.Close, 44);
         _close.HorizontalAlignment = HorizontalAlignment.Left;
         _close.VerticalAlignment = VerticalAlignment.Top;
@@ -333,9 +342,8 @@ public sealed class MvView : UserControl
         _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _top.ColumnDefinitions.Add(_captionInsetCol);
-        Grid.SetColumn(_close, 0);
         Grid.SetColumn(_dragRegion, 1);
-        _top.Children.Add(_close);
+        _top.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { _close, _detach } });
         _top.Children.Add(_dragRegion);
 
         // 底栏：无框两行（小鱼进度条 + 左封面歌名 / 中退播进 / 右工具）
@@ -540,7 +548,7 @@ public sealed class MvView : UserControl
         _busy.Foreground = new SolidColorBrush(high ? _ink : Microsoft.UI.Colors.White);
         _thumbBox.Background = new SolidColorBrush(high ? window : Color.FromArgb(255, 24, 34, 38));
 
-        foreach (var button in new[] { _close, _back, _play, _forward, _mute, _swap, _full })
+        foreach (var button in new[] { _close, _detach, _back, _play, _forward, _mute, _swap, _full })
         {
             button.Foreground = new SolidColorBrush(high ? Sys(UIElementType.ButtonText) : _ink);
             Edge(button);
@@ -643,7 +651,7 @@ public sealed class MvView : UserControl
 
     private void UpdateCaptionInset()
     {
-        if (_isFull)
+        if (_isFull || _compact)
         {
             _captionInsetCol.Width = new GridLength(0);
             return;
@@ -656,7 +664,7 @@ public sealed class MvView : UserControl
 
     private void SyncTitleBarChrome()
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _compact) return;
         _services.MainWindow?.SyncMvChrome(_drawn is not null && Visibility == Visibility.Visible, _isFull ? null : _dragRegion, IsHighContrast);
     }
 
@@ -674,6 +682,7 @@ public sealed class MvView : UserControl
         var layout = MvControlLayout.Compute(width, height, on, hasComments, hasSwap);
 
         _close.Margin = new Thickness(layout.SideMargin, layout.TopCloseMargin, 8, 0);
+        _detach.Margin = new Thickness(0, layout.TopCloseMargin, 0, 0);
         _bottom.Margin = new Thickness(layout.SideMargin, 0, layout.SideMargin, layout.BottomMargin);
         _shadeTop.Height = layout.ShadeTopHeight;
         _shadeBottom.Height = layout.ShadeBottomHeight;
@@ -729,7 +738,7 @@ public sealed class MvView : UserControl
         _mute.Visibility = layout.ShowMute ? Visibility.Visible : Visibility.Collapsed;
         _talk.Visibility = layout.ShowTalk ? Visibility.Visible : Visibility.Collapsed;
         _swap.Visibility = layout.ShowSwap ? Visibility.Visible : Visibility.Collapsed;
-        _full.Visibility = layout.ShowFull ? Visibility.Visible : Visibility.Collapsed;
+        _full.Visibility = !_compact && layout.ShowFull ? Visibility.Visible : Visibility.Collapsed;
 
         if (width > 0)
         {
@@ -778,7 +787,7 @@ public sealed class MvView : UserControl
     /// <summary>MV 有变化就重画一遍；没有 MV 时由播放页收起这一层。</summary>
     public void Refresh()
     {
-        if (_services.Mv.Show is not { } show)
+        if (_services.Mv.Show is not { } show || _compact != (_services.MainWindow?.VideoDetached == true))
         {
             _drawn = null;
             _displayKey = null;
@@ -1056,14 +1065,14 @@ public sealed class MvView : UserControl
     {
         _awake = on;
         var animate = _ui.AnimationsEnabled;
-        foreach (var part in new UIElement[] { _close, _bottom, _shadeTop, _shadeBottom })
+        foreach (var part in new UIElement[] { _close, _detach, _bottom, _shadeTop, _shadeBottom })
         {
             part.OpacityTransition = animate ? new ScalarTransition { Duration = FadeDuration } : null;
             part.Opacity = on ? 1 : 0;
         }
         _bottom.TranslationTransition = animate ? new Vector3Transition { Duration = FadeDuration } : null;
         _bottom.Translation = on ? Vector3.Zero : new Vector3(0, 14, 0);
-        _close.IsHitTestVisible = _bottom.IsHitTestVisible = on;
+        _close.IsHitTestVisible = _detach.IsHitTestVisible = _bottom.IsHitTestVisible = on;
         _danmaku.SetControlsVisible(on);
     }
 
@@ -1109,7 +1118,11 @@ public sealed class MvView : UserControl
         ToggleFull();
     }
 
-    private void ToggleFull() => _services.MainWindow?.ToggleImmersiveFullScreen();
+    private void ToggleFull()
+    {
+        if (_compact) _services.MainWindow?.ToggleVideoWindow();
+        else _services.MainWindow?.ToggleImmersiveFullScreen();
+    }
 
     /// <summary>空格暂停、左右键跳 5 秒、F 全屏。Esc 在主窗口那里按先后处理。</summary>
     private void OnKeyDown(object sender, KeyRoutedEventArgs args)
@@ -1117,6 +1130,7 @@ public sealed class MvView : UserControl
         if (args.Handled || !_services.Mv.OwnsKeys || Held(VirtualKey.Control) || Held(VirtualKey.Menu) || Held(VirtualKey.Shift)) return;
         Action? act = args.Key switch
         {
+            VirtualKey.Escape when _compact => _services.Mv.Close,
             VirtualKey.Space => _services.Mv.Toggle,
             VirtualKey.Left => () => _services.Mv.Jump(-5),
             VirtualKey.Right => () => _services.Mv.Jump(5),

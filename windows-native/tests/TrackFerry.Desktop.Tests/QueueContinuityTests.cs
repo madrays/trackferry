@@ -12,6 +12,95 @@ public sealed class QueueContinuityTests
         TimeSpan.FromMinutes(3), "flac", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
 
     [Fact]
+    public async Task SplitQueueRetainsOrderAndResumesOnlyUnconfirmedPart()
+    {
+        var plan = new QueuePlaylists(Enumerable.Range(1, 2002).Select(Song).Append(Song(1))
+            .Append(Song(9) with { IsMissing = true }).ToArray());
+        Assert.Equal((2, 2), (plan.Skipped, plan.Count));
+        Assert.Equal(40, plan.Name(new string('琴', plan.TitleLimit), plan.Count - 1).Length);
+        var created = new List<string>();
+        var parts = new List<TrackItem[]>();
+        Task Save(bool current) => plan.SaveAsync("旅程", name =>
+        {
+            created.Add(name);
+            return Task.FromResult(new PlaylistItem(name, name, "", null, 0, []));
+        }, (ids, songs) =>
+        {
+            parts.Add(songs);
+            return Task.FromResult(parts.Count == 2 ? PlaylistWriteResult.Unconfirmed(ids, "") :
+                new PlaylistWriteResult([new(ids[0], "changed", Added: songs.Length)]));
+        }, id => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string> { "2001" }), () => current);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(true));
+        Assert.Equal(1, plan.Saved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(false));
+        await Save(true);
+        Assert.Equal(2, created.Distinct().Count());
+        Assert.Equal(2, created.Count);
+        Assert.Equal(2000, parts[0].Length);
+        Assert.Equal("2001", parts[1][0].Id);
+        Assert.Equal("2002", Assert.Single(parts[2]).Id);
+    }
+
+    [Fact]
+    public async Task RelatedPicksAvoidNeighborsAndDoNotStartPausedMusic()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new([Song(1), Song(2)], 0, null, false, "1", false, 37, PlaybackMode.RepeatAll, 0));
+        var same = store.CaptureQueue();
+        var picks = store.RelatedPicks([Song(2), Song(1) with { Id = "other:1" }, Song(3), Song(3), Song(4) with { Restricted = true }]);
+        Assert.Equal("3", Assert.Single(picks).Id);
+        Assert.Equal(1, store.AppendRelated(picks, same));
+        Assert.Equal(0, store.AppendRelated([Song(4)], same));
+        Assert.Equal(["1", "2", "3"], (await store.PlaylistQueueAsync(default)).Select(t => t.Id));
+        Assert.False(store.IsPlaying);
+        Assert.Equal(37, store.PositionSeconds);
+    }
+
+    [Fact]
+    public void AvatarIsLocalToOneServerAndMemberAndCanBeForgotten()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var avatars = new LocalAvatars(root.FullName);
+            avatars.Set("one:1", [1]);
+            avatars.Set("one:2", [2]);
+            avatars.Set("two:1", [3]);
+            avatars.Set("one:1", null);
+            Assert.Null(avatars.Read("one:1"));
+            Assert.Equal(new byte[] { 2 }, avatars.Read("one:2"));
+            Assert.Equal(new byte[] { 3 }, new LocalAvatars(root.FullName).Read("two:1"));
+            Assert.Throws<ArgumentException>(() => avatars.Set("", [0]));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task QueueChangesInvalidateConfirmationAndLaterSplitWrites()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        var rows = Enumerable.Range(1, 2001).Select(Song).ToArray();
+        await store.RestoreAfterUpdateAsync(new(rows, 0, null, false, "1", false, 20, PlaybackMode.RepeatAll, 0));
+        var current = store.CaptureQueue();
+        var plan = new QueuePlaylists(await store.PlaylistQueueAsync(default));
+        var calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.SaveAsync("早班", name =>
+        {
+            calls++;
+            store.EnqueueEnd(Song(9001));
+            return Task.FromResult(new PlaylistItem("a", name, "", null, 0, []));
+        }, (_, _) => throw new Exception(), _ => throw new Exception(), current));
+        Assert.Equal(1, calls);
+        Assert.Equal(0, plan.Saved);
+        Assert.False(current());
+        var next = store.CaptureQueue();
+        await store.PlayQueueIndexAsync(1);
+        Assert.False(next());
+    }
+
+    [Fact]
     public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
     {
         var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();

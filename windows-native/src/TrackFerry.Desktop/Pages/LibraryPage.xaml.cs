@@ -153,7 +153,11 @@ public sealed partial class LibraryPage : Page
         LocalFilterBox.Visibility = listMode ? Visibility.Visible : Visibility.Collapsed;
         PlayAllButton.Visibility = listMode || mode == "wall" ? Visibility.Visible : Visibility.Collapsed;
         RandomAllButton.Visibility = mode == "tracks" ? Visibility.Visible : Visibility.Collapsed;
+        SyncPlaylistBtn.Visibility = mode == "playlists" && _services.CanSettings && !_services.IsSandboxMode &&
+            HttpTrackFerryApiClient.CanSync(_services.CurrentMe) ? Visibility.Visible : Visibility.Collapsed;
         ImportPlaylistTopBtn.Visibility = mode == "playlists" ? Visibility.Visible : Visibility.Collapsed;
+        FollowFavoritesBtn.Visibility = mode == "favorites" && _services.CanFollow ? Visibility.Visible : Visibility.Collapsed;
+        FollowFavoritesBtn.Content = _services.FollowLabel("favorites");
         ExportFavoritesTopBtn.Visibility = mode == "favorites" ? Visibility.Visible : Visibility.Collapsed;
 
         LoadingRing.IsActive = true;
@@ -734,6 +738,65 @@ public sealed partial class LibraryPage : Page
         {
             await _services.PlaybackStore.PlayQueueAsync(_wallRandomPicks);
         }
+    }
+
+    private async void OnFollowFavorites(object sender, RoutedEventArgs e)
+    {
+        await _services.ChangeFollowAsync(this, "favorites", "我的收藏");
+        FollowFavoritesBtn.Content = _services.FollowLabel("favorites");
+    }
+
+    private async void OnSyncPlaylist(object sender, RoutedEventArgs e)
+    {
+        if (_services.LiveApiClient is not { } api || !_services.CanSettings) return;
+        var scope = _services.SearchScope;
+        using var cancel = new CancellationTokenSource();
+        bool Current() => IsLoaded && !cancel.IsCancellationRequested && api == _services.LiveApiClient &&
+            scope == _services.SearchScope && _services.CanSettings;
+        var link = new TextBox { PlaceholderText = "网易云歌单分享链接或编号" };
+        var mine = new ComboBox { DisplayMemberPath = "Name", PlaceholderText = "从已关联账号选择",
+            HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
+        var dialog = new ContentDialog
+        {
+            Title = "同步网易云歌单", XamlRoot = XamlRoot, RequestedTheme = DialogLook.Theme,
+            Content = new StackPanel { Spacing = Design.DesignTokens.Gutter, Children = { link, mine } },
+            PrimaryButtonText = "同步", CloseButtonText = "取消", IsPrimaryButtonEnabled = false
+        };
+        link.TextChanged += (_, _) =>
+        {
+            if (link.Text.Length > 0) mine.SelectedIndex = -1;
+            dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(link.Text) || mine.SelectedIndex >= 0;
+        };
+        mine.SelectionChanged += (_, _) =>
+        {
+            if (mine.SelectedIndex >= 0) link.Text = "";
+            dialog.IsPrimaryButtonEnabled = mine.SelectedIndex >= 0 || !string.IsNullOrWhiteSpace(link.Text);
+        };
+        dialog.Opened += async (_, _) =>
+        {
+            try
+            {
+                var choices = await api.SyncChoicesAsync(_services.CurrentMe, cancel.Token);
+                if (!Current() || choices.Count == 0) return;
+                mine.ItemsSource = choices;
+                mine.Visibility = Visibility.Visible;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (Current()) _services.MainWindow?.ShowToast(ex.Message); }
+        };
+        var answer = await dialog.ShowAsync();
+        if (answer != ContentDialogResult.Primary || !Current()) { cancel.Cancel(); return; }
+        var choice = mine.SelectedItem as HttpTrackFerryApiClient.SyncChoice;
+        SyncPlaylistBtn.IsEnabled = false;
+        try
+        {
+            using var loading = _services.MainWindow?.BeginLoading("正在同步歌单…");
+            var result = await api.FollowPlaylistAsync(_services.CurrentMe, choice?.Id ?? link.Text, choice?.Liked == true);
+            if (!Current()) return;
+            _services.MainWindow?.ShowToast(result.Message);
+            _services.CoreRepository.NotifyPlaylistsChanged();
+        }
+        finally { SyncPlaylistBtn.IsEnabled = true; }
     }
 
     private void OnWallCreatePlaylistClick(object sender, RoutedEventArgs e)

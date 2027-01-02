@@ -632,6 +632,28 @@ public sealed class MvTests
     }
 
     [Fact]
+    public void CompactVideoUsesOnePlayerAndOnlyItsVisibilityControlsKeys()
+    {
+        var (host, mv) = Opened();
+        var player = mv.Player;
+        mv.SetDisplayVisibility(false, true, false);
+        Assert.True(mv.OwnsKeys);
+        Assert.True(mv.Playing);
+        mv.SetDisplayVisibility(true, false, false);
+        Assert.False(mv.OwnsKeys);
+        Assert.False(mv.Playing);
+        mv.SetDisplayVisibility(true, true, true);
+        Assert.False(mv.OwnsKeys);
+        mv.SetDisplayVisibility(true, null, false);
+        Assert.Same(player, mv.Player);
+        mv.Play();
+        mv.Close();
+        mv.Close();
+        Assert.Single(host.Players);
+        Assert.Equal(["停", "放"], host.Songs.Calls);
+    }
+
+    [Fact]
     public void HidingPausesAndComingBackDoesNotPlayByItself()
     {
         var (_, mv) = Opened();

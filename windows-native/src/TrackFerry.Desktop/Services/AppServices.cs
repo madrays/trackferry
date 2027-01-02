@@ -27,6 +27,8 @@ public sealed partial class AppServices : IDisposable
         public bool WaterStageEnabled { get; set; } = true;
         public string[]? LibraryKinds { get; set; }
         public string? LibraryServer { get; set; }
+        public HashSet<string>? SpeakerSetupSeen { get; set; }
+        public List<DownloadFollow>? Follows { get; set; }
         public OnlineSearchPreferences? OnlineSearch { get; set; }
         public PreloadOptions? Preload { get; set; }
         // 以下四项是旧版 5 段配置，只在 Eq 为空时用来迁移
@@ -452,7 +454,11 @@ public sealed partial class AppServices : IDisposable
         catch { return PreloadConnection.Unknown; }
     }
 
-    private void OnNetworkCostChanged(object sender) => CoreRepository.PlaybackCache.Interrupt();
+    private void OnNetworkCostChanged(object sender)
+    {
+        CoreRepository.PlaybackCache.Interrupt();
+        OnUi(RestartDownloads);
+    }
 
     private void RegisterSystemNetworkAndPowerHooks()
     {
@@ -767,6 +773,7 @@ public sealed partial class AppServices : IDisposable
         }
         var resume = !client.HomeControlAllowed;
         if (previous.User.Id != identity.User.Id || previous.IsLocalPlayer != identity.IsLocalPlayer) Mv.Abandon();
+        if (previous.User.Id != identity.User.Id || previous.ServerId != identity.ServerId) RestartDownloads();
         CurrentMe = identity;
         CoreRepository.PlaybackCache.Bind(identity.ExperienceMode == "unconfirmed" ? "" : CurrentPlaybackScopeId);
         Recent.Bind(identity);
@@ -1004,6 +1011,28 @@ public sealed partial class AppServices : IDisposable
         MainWindow?.DispatcherQueue.TryEnqueue(() => { if (IsCurrent(client)) SyncServerNetworkUrls(client, addresses); });
     }
 
+    private HashSet<string> _speakerSetupSeen = [];
+    internal bool CanOfferSpeakers => CanSettings && CurrentMe.User.IsAdmin && !IsSandboxMode &&
+        SearchScope.Length > 0 && !_speakerSetupSeen.Contains(SearchScope);
+
+    internal void FinishSpeakerGuide()
+    {
+        if (_speakerSetupSeen.Add(SearchScope)) SaveLocalPrefs();
+    }
+
+    internal LocalAvatars Avatars { get; } = new(Path.GetDirectoryName(PrefsPath)!);
+
+    internal void ForgetProfile(string scope)
+    {
+        if (scope.Length == 0) return;
+        Avatars.Set(scope, null);
+        if (_follows.RemoveAll(x => x.Scope == scope) > 0)
+        {
+            RestartDownloads();
+            SaveLocalPrefs();
+        }
+    }
+
     public void ClearSavedServerConfig()
     {
         try { if (File.Exists(ConnectionPath)) File.Delete(ConnectionPath); } catch { }
@@ -1170,6 +1199,8 @@ public sealed partial class AppServices : IDisposable
             _preload = dto.Preload?.Sanitized() ?? new();
             _gainMode = Enum.IsDefined(dto.GainMode) ? dto.GainMode : ReplayGainMode.Off;
             _crossfadeMs = Math.Clamp(dto.CrossfadeMs, 0, 8000);
+            _speakerSetupSeen = dto.SpeakerSetupSeen ?? [];
+            _follows = dto.Follows ?? [];
             _onlineSearch = dto.OnlineSearch is { ShowRestrictedFor: not null } search ? search : new();
             _waterStageEnabled = dto.WaterStageEnabled;
             Eq = dto.Eq is { } saved
@@ -1205,6 +1236,8 @@ public sealed partial class AppServices : IDisposable
                 Shortcuts = _shortcuts,
                 LibraryKinds = _libraryKinds,
                 LibraryServer = _libraryServer,
+                SpeakerSetupSeen = _speakerSetupSeen,
+                Follows = _follows,
                 OnlineSearch = _onlineSearch,
                 Preload = _preload,
                 GainMode = _gainMode,
@@ -1358,6 +1391,7 @@ public sealed partial class AppServices : IDisposable
         _sessionSaveCts?.Dispose();
         _sessionSaveCts = null;
         StopReconnectLoop();
+        RestartDownloads();
         DisposeMv();
         DesktopLyricsWindow?.Dispose();
         MiniPlayerWindow?.Close();

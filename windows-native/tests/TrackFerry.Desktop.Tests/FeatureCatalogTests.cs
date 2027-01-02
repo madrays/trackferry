@@ -21,7 +21,7 @@ public sealed class FeatureCatalogTests
         ["library"] = FeatureTerms.Library, ["local"] = FeatureTerms.Local, ["server"] = FeatureTerms.Server
     };
 
-    private static void Check(string id, int count, string? title = null, string? oldTitle = null)
+    private static void Check(string id, int count, string? title = null)
     {
         var feature = Features[id];
         var where = $"windows {feature.GetProperty("when")} {id}";
@@ -29,10 +29,9 @@ public sealed class FeatureCatalogTests
         var gap = feature.TryGetProperty("gap", out var gaps) && gaps.TryGetProperty("windows", out _);
         var term = feature.TryGetProperty("term", out var key) ? Terms[key.GetString()!] : null;
         Assert.False(gap && count > 0 && title == term, $"{where} 已补齐，请移入 required");
-        var legacy = gap && oldTitle != null;
-        var expected = required || legacy ? 1 : 0;
+        var expected = required ? 1 : 0;
         Assert.True(expected == count, $"{where} 期望 {expected} 个入口，实际 {count} 个");
-        if (count > 0) Assert.Equal(legacy ? oldTitle : term, title);
+        if (count > 0) Assert.Equal(term, title);
     }
 
     // 单测不启动 WinUI。按 XAML 的事件名找绑定，语法树只取对应方法里的命令和菜单项。
@@ -134,14 +133,14 @@ public sealed class FeatureCatalogTests
         var toggle = Named(card, "KeepOnlineSongSwitch");
         var handler = Method("Pages/SettingsPage.xaml", toggle.Attribute("Toggled")!.Value);
         var title = toggle.Parent!.Descendants().First(e => e.Attribute("Text") != null).Attribute("Text")!.Value;
-        Check("server.cache", Calls(handler, "SaveCacheSongsAsync").Count(), title, "听过的歌留一份");
+        Check("server.cache", Calls(handler, "SaveCacheSongsAsync").Count(), title);
 
         var servers = forms.Single(e => (string?)e.Attribute("Tag") == "servers");
         Named(servers, "SubsonicListStack");
         var render = Method("Pages/SettingsPage.xaml", "RenderSubsonicList");
         var keep = Clicks(render).Where(click => Calls(click, "UpdateSubsonicKeepAsync").Any(call =>
             call.ArgumentList.Arguments.Any(arg => arg.NameColon?.Name.Identifier.ValueText == "keep"))).ToArray();
-        Check("server.cache", keep.Length, BoundTitle(render, Assert.Single(keep), "Content"), "听过的存到本机");
+        Check("server.cache", keep.Length, BoundTitle(render, Assert.Single(keep), "Content"));
     }
 
     [Fact]
@@ -175,15 +174,19 @@ public sealed class FeatureCatalogTests
         var downloads = handlers.Where(h => Calls(h, "DownloadSelectionAsync").Any()).ToArray();
         var download = Assert.Single(downloads);
         Assert.Equal("(selected)", Calls(download, "DownloadSelectionAsync").Single().ArgumentList.ToString());
-        Check("song.download", downloads.Length, BoundTitle(menu, download, "Text"), "离线缓存");
-        var acquire = handlers.Count(h => h.Right.DescendantTokens().Any(t => t.ValueText.Contains("Acquire")));
-        var labels = menu.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => a.Left.ToString() == "Text");
-        Check("song.acquire", Math.Max(acquire, labels.Count(a => Strings(a.Right).Contains(FeatureTerms.Library))));
+        Check("song.download", downloads.Length, BoundTitle(menu, download, "Text"));
+        var acquire = handlers.Where(h => Calls(h, "AcquireTrackToLibraryAsync").Any()).ToArray();
+        var single = Assert.Single(acquire);
+        Assert.Equal("primary.Id", Calls(single, "AcquireTrackToLibraryAsync").Single().ArgumentList.Arguments.Last().Expression.ToString());
+        Check("song.acquire", acquire.Length, BoundTitle(menu, single, "Text"));
 
         var queue = Page("MainWindow").Descendants().Single(e => (string?)e.Attribute("Click") == "OnQueueActions");
         Assert.Single(Calls(Method("MainWindow.xaml", queue.Attribute("Click")!.Value), "Open"), c => c.Expression.ToString() == "QueueActions.Open");
         var actions = Calls(Method("Controls/QueueActions", "Open"), "Add").Where(c => c.Expression is IdentifierNameSyntax).ToArray();
         Assert.NotEmpty(actions);
-        Check("queue.download", actions.Count(c => c.DescendantTokens().Any(t => t.ValueText.Contains("Download") || t.ValueText.Contains("下载"))));
+        var queueDownload = actions.Where(c => Calls(c, "ShowAsync").Any(call => call.Expression.ToString() == "DownloadDialog.ShowAsync")).ToArray();
+        var command = Assert.Single(queueDownload);
+        Assert.Single(Calls(command, "PlaylistQueueAsync"));
+        Check("queue.download", queueDownload.Length, Strings(command.ArgumentList.Arguments.First()).Single());
     }
 }

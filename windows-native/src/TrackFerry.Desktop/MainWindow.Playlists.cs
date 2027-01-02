@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         => AddSelectedTracksAsync(tracks, [target]);
 
     internal async Task<bool> AddSelectedTracksAsync(IReadOnlyList<TrackItem> tracks,
-        IReadOnlyList<PlaylistItem> lists, Action<int, int>? progress = null)
+        IReadOnlyList<PlaylistItem> lists, Action<int, int>? progress = null, Func<bool>? valid = null)
     {
         if (tracks.Count == 0 || lists.Count == 0) return false;
         if (progress == null && tracks.Count > 2000) { ShowToast("一次最多选 2,000 首，请分批加入"); return false; }
@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         var scope = _services.SearchScope;
         var localPlayer = _services.IsLocalPlayer;
         var write = new PlaylistWrite(lists, tracks.ToArray());
-        bool Current() => client == _services.ApiClient && scope == _services.SearchScope && localPlayer == _services.IsLocalPlayer;
+        bool Current() => valid?.Invoke() != false && client == _services.ApiClient && scope == _services.SearchScope && localPlayer == _services.IsLocalPlayer;
 
         async Task Submit(string? retry)
         {
@@ -51,7 +51,12 @@ public sealed partial class MainWindow
                         return PlaylistWriteResult.Unconfirmed(ids, "未连接到服务端");
                     }
                     catch (Exception ex) { return PlaylistWriteResult.Unconfirmed(ids, ex.Message); }
-                }, retry == null ? progress : null);
+                }, retry == null ? progress : null, async id =>
+                {
+                    if (!Current() || _services.ActiveRepository is not CoreMusicRepository core) return null;
+                    var keys = await core.ReadPlaylistMembershipAsync(id);
+                    return Current() ? keys : null;
+                });
                 if (!Current()) return;
                 OnPlaylistsMutatedFromSheet(this, EventArgs.Empty);
                 ShowPlaylistResult(write, allowed.AutoScan, async (id, action) =>
@@ -121,7 +126,8 @@ public sealed partial class MainWindow
                     () => run(list.Id, action));
             }
         }
-        DisplayToast(12000, playlist: true);
+        // 断线可能比成功提示停留得久。保留未完成的批量回执，直到用户点掉或有新操作。
+        DisplayToast(write.Complete || write.Tracks.Count == 1 ? 12000 : Timeout.Infinite, playlist: true);
         PlaylistToastScroll.ChangeView(null, 0, null, true);
     }
 

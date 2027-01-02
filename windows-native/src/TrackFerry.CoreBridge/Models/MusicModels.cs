@@ -248,6 +248,9 @@ public sealed record PlaylistItem(
     bool Deletable = false
 )
 {
+    public bool CustomCover { get; init; }
+    public bool Editable => CanManage && !IsReadOnly;
+    public bool CanRename => Editable && SourceKind == "local";
     public int DisplayTrackCount => TrackCount >= 0 ? TrackCount : TrackIds.Count;
 }
 
@@ -372,6 +375,7 @@ public sealed record DownloadTaskItem(
     internal string? WmaDownloadKey { get; init; }
     internal bool WmaMp3 { get; init; }
     internal string? DownloadKey { get; init; }
+    public bool CanRemove => DownloadKey != null || WmaDownloadKey != null;
     internal string FileKey => WmaDownloadKey ?? DownloadKey ?? TrackId;
     public double Progress => TotalBytes <= 0 ? 0 : Math.Clamp((double)DownloadedBytes / TotalBytes, 0, 1);
     public string StatusLabel => Status switch

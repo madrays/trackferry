@@ -23,9 +23,8 @@
     },
     {
       "id": "folders-view", "surface": "settings", "when": "homeAdmin",
-      "required": ["web", "phone"],
-      "omit": {"tv": "配对端不改曲库视图", "car": "配对端不改曲库视图"},
-      "gap": {"windows": "可以浏览文件夹，设置中还不能开关文件夹视图"}
+      "required": ["web", "phone", "windows"],
+      "omit": {"tv": "配对端不改曲库视图", "car": "配对端不改曲库视图"}
     },
     {
       "id": "player.mv", "surface": "player", "when": "withMv",
@@ -33,26 +32,24 @@
     },
     {
       "id": "song.acquire", "surface": "song", "when": "onlineReady", "term": "library",
-      "required": ["web", "phone", "tv", "car"],
-      "gap": {"windows": "在线歌曲右键菜单缺单首转存"}
+      "required": ["web", "phone", "tv", "car", "windows"]
     },
     {
       "id": "song.download", "surface": "song", "when": "localEligible", "term": "local",
-      "required": ["phone"],
+      "required": ["phone", "windows"],
       "omit": {"web": "网页只预取，不保存离线副本", "tv": "普通电视不管理离线歌曲"},
-      "gap": {"car": "单曲仍叫「存到车里」", "windows": "右键菜单仍叫「离线缓存」"}
+      "gap": {"car": "单曲仍叫「存到车里」"}
     },
     {
       "id": "queue.download", "surface": "queue", "when": "localEligible", "term": "local",
-      "required": ["phone"],
+      "required": ["phone", "windows"],
       "omit": {"web": "网页只预取，不保存离线副本", "tv": "普通电视不管理离线歌曲"},
-      "gap": {"car": "存歌上车还不能选播放队列", "windows": "完整队列只能存歌单或存档"}
+      "gap": {"car": "存歌上车还不能选播放队列"}
     },
     {
       "id": "server.cache", "surface": "server", "when": "homeAdmin", "term": "server",
-      "required": ["web", "phone"],
-      "omit": {"tv": "配对端只管理本机缓存", "car": "配对端只管理本机存歌"},
-      "gap": {"windows": "在线音源开关仍叫「听过的歌留一份」"}
+      "required": ["web", "phone", "windows"],
+      "omit": {"tv": "配对端只管理本机缓存", "car": "配对端只管理本机存歌"}
     }
   ]
 }

@@ -3,7 +3,7 @@ using TrackFerry.CoreBridge.Models;
 namespace TrackFerry.CoreBridge.Data;
 
 /// <summary>加入歌单和新建歌单使用同一组可选位置。管理权只影响删歌等操作。</summary>
-public readonly record struct PlaylistTargets(bool Local, bool Server, bool? AutoScan = null)
+public readonly record struct PlaylistTargets(bool Local, bool Server, bool? AutoScan = null, bool AcquireReady = false)
 {
     public static async Task<PlaylistTargets> ForAsync(IMusicRepository repository, IReadOnlyList<TrackItem> tracks)
     {

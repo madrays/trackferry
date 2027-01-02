@@ -62,11 +62,16 @@ public static class AuthenticatedImageLoader
         return bytes is { Length: > 0 } ? bytes : null;
     }
 
+    private static bool IsPlaylistCover(string uri) =>
+        uri.Contains("/api/lists/", StringComparison.OrdinalIgnoreCase) && uri.EndsWith("/cover", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsEphemeralImage(string uri) =>
+        IsPlaylistCover(uri) ||
         uri.Contains("/api/xiaomi/password/captcha.png", StringComparison.OrdinalIgnoreCase) ||
         uri.Contains("/api/xiaomi/qr.png", StringComparison.OrdinalIgnoreCase);
 
     public static bool NeedsAuthenticatedFetch(string uri) =>
+        IsPlaylistCover(uri) ||
         uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
         uri.Contains("/api/client/v1/", StringComparison.OrdinalIgnoreCase) ||
         uri.Contains("/api/about/partners/avatar/", StringComparison.OrdinalIgnoreCase) ||

@@ -113,7 +113,11 @@ public sealed partial class MainWindow : Window
         SidebarCard.Visibility = Visibility.Collapsed;
         FloatingPlayerCapsule.Visibility = ArtworkLayer.Visibility = Visibility.Collapsed;
         _services.Mv.Changed += OnMvChanged;
-        Closed += (_, _) => _services.Mv.Changed -= OnMvChanged;
+        Closed += (_, _) =>
+        {
+            _services.Mv.Changed -= OnMvChanged;
+            ReleaseVideoWindow();
+        };
         GlobalCommentsDrawer.IsOpenChanged += (_, open) => _immersiveOverlayPage?.SetCommentsDrawerOpen(open);
         Activated += async (_, args) =>
         {
@@ -605,7 +609,13 @@ public sealed partial class MainWindow : Window
 
     private void OnMvChanged()
     {
-        if (_services.Mv.Show is not null || !_mvFromList) return;
+        if (_services.Mv.Show is not null)
+        {
+            _compactView?.Refresh();
+            return;
+        }
+        ReleaseVideoWindow();
+        if (!_mvFromList) return;
         _mvFromList = false;
         var back = _returnFromMv;
         _returnFromMv = null;
@@ -624,7 +634,7 @@ public sealed partial class MainWindow : Window
 
     public void CloseImmersiveOverlay()
     {
-        _services.Mv.Close(); // 播放页收起，MV 也一起关
+        if (!VideoDetached) _services.Mv.Close();
         SyncMvChrome(mvActive: false, dragRegion: null, highContrast: false);
         if (IsStageFullScreen) ToggleImmersiveFullScreen();
         if (!_stageOpen || _immersiveOverlayPage == null) return;
@@ -715,6 +725,7 @@ public sealed partial class MainWindow : Window
         var store = _services.PlaybackStore;
         store.SyncFromClock();
         _services.TickMv();
+        _services.CheckDownloads();
         _services.Smtc?.SyncTimeline();
         _services.DesktopLyricsWindow?.RenderFrame();
 
@@ -1180,7 +1191,8 @@ public sealed partial class MainWindow : Window
     private bool _batchSaving;
 
     /// <summary>把已选歌曲写入选定的歌单，全部确认后才退出多选。</summary>
-    public async Task<bool> ChoosePlaylistForTracksAsync(IReadOnlyList<TrackItem> tracks, XamlRoot? owner = null)
+    public async Task<bool> ChoosePlaylistForTracksAsync(IReadOnlyList<TrackItem> tracks, XamlRoot? owner = null,
+        QueuePlaylists? plan = null, Func<bool>? valid = null)
     {
         if (_services.IsSandboxMode || _services.LiveApiClient is not { } api) return false;
         if (_batchSaving) { ShowToast("上一批还在写入，请稍候"); return false; }
@@ -1190,28 +1202,39 @@ public sealed partial class MainWindow : Window
             var targets = await PlaylistTargets.ForAsync(_services.ActiveRepository, tracks);
             if (!targets.Local) return false;
             var choicesForWrite = PlaylistChoice.For((await _services.ActiveRepository.GetPlaylistsAsync()).Where(targets.CanAdd)).ToList();
+            var split = plan?.Count > 1;
+            if (split) choicesForWrite.RemoveAll(c => c.Lists.Any(l => l.SourceKind == "local"));
             var choices = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-            choices.ItemsSource = choicesForWrite.Select(p => $"{p.Title} · {p.Detail}").Append("新建本地歌单").ToList();
-            var name = new TextBox { PlaceholderText = "歌单名称", MaxLength = 40 };
+            choices.ItemsSource = choicesForWrite.Select(p => $"{p.Title} · {p.Detail}").Append(split ? $"新建 {plan!.Count} 张本地歌单" : "新建本地歌单").ToList();
+            var name = new TextBox { PlaceholderText = "歌单名称", MaxLength = plan?.TitleLimit ?? 40 };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var preview = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var creations = new PlaylistCreations();
+            var frozen = false;
             var complete = false;
             var busy = false;
             var dialog = new ContentDialog
             {
-                XamlRoot = owner ?? Content.XamlRoot, Title = $"把已选的 {tracks.Count} 首歌加入",
-                Content = new StackPanel { Spacing = 10, Children = { choices, name, status } },
+                XamlRoot = owner ?? Content.XamlRoot, Title = plan == null ? $"把已选的 {tracks.Count} 首歌加入" : $"保存 {tracks.Count:N0} 首 · 跳过 {plan.Skipped:N0} 首",
+                Content = new ScrollViewer
+                {
+                    Content = new StackPanel { Spacing = 10, Children = { choices, name, preview, status } }
+                },
                 PrimaryButtonText = "加入歌单", CloseButtonText = "取消"
             };
             void Update()
             {
                 var creating = choices.SelectedIndex == choicesForWrite.Count;
                 name.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+                preview.Visibility = creating && split && name.Text.Trim().Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (preview.Visibility == Visibility.Visible)
+                    preview.Text = string.Join("、", Enumerable.Range(0, plan!.Count).Select(i => plan.Name(name.Text.Trim(), i)));
+                dialog.PrimaryButtonText = frozen ? "继续保存" : creating ? "创建并保存" : "加入歌单";
                 dialog.IsPrimaryButtonEnabled = !busy && choices.SelectedIndex >= 0 && (!creating || !string.IsNullOrWhiteSpace(name.Text));
             }
             choices.SelectionChanged += (_, _) => Update();
             name.TextChanged += (_, _) => Update();
-            choices.SelectedIndex = 0;
+            choices.SelectedIndex = split ? choicesForWrite.Count : 0;
             Update();
             dialog.Closing += (_, args) => args.Cancel = busy;
             dialog.PrimaryButtonClick += async (_, args) =>
@@ -1225,20 +1248,36 @@ public sealed partial class MainWindow : Window
                 try
                 {
                     if (_services.IsSandboxMode || api != _services.LiveApiClient) { status.Text = "服务器已切换，请重新选择"; return; }
+                    if (valid?.Invoke() == false) { status.Text = "队列已变化，请重新选择"; return; }
                     var title = name.Text.Trim();
+                    if (split && choices.SelectedIndex == choicesForWrite.Count)
+                    {
+                        frozen = true;
+                        var core = _services.CoreRepository;
+                        await plan!.SaveAsync(title, n => core.CreatePlaylistAsync(n, ""),
+                            (ids, songs) => api.AddTracksToPlaylistsAsync(ids, songs),
+                            id => core.ReadPlaylistMembershipAsync(id),
+                            () => api == _services.LiveApiClient && valid?.Invoke() == true,
+                            i => status.Text = $"正在保存第 {i + 1} / {plan.Count} 张");
+                        core.NotifyPlaylistsChanged();
+                        ShowToast($"已保存 {plan.Count} 张歌单");
+                        complete = true;
+                        args.Cancel = false;
+                        return;
+                    }
                     IReadOnlyList<PlaylistItem> selected = choices.SelectedIndex < choicesForWrite.Count
                         ? choicesForWrite[choices.SelectedIndex].Lists
                         : [await creations.GetOrCreateAsync("local", title, () => _services.ActiveRepository.CreatePlaylistAsync(title, ""))];
-                    if (api != _services.LiveApiClient) { status.Text = "服务器已切换，请重新选择"; return; }
+                    if (api != _services.LiveApiClient || valid?.Invoke() == false) { status.Text = "队列或账号已变化，请重新选择"; return; }
                     complete = await AddSelectedTracksAsync(tracks, selected,
-                        (start, count) => status.Text = $"正在提交 {start + 1}–{start + count} / {tracks.Count}");
+                        (start, count) => status.Text = $"正在提交 {start + 1}–{start + count} / {tracks.Count}", valid);
                     args.Cancel = false;
                 }
                 catch (Exception ex) { status.Text = $"未能加入歌单：{ex.Message}"; }
                 finally
                 {
                     busy = false;
-                    choices.IsEnabled = name.IsEnabled = true;
+                    choices.IsEnabled = name.IsEnabled = !frozen;
                     Update();
                     deferral.Complete();
                 }
@@ -2009,7 +2048,7 @@ public sealed partial class MainWindow : Window
             ToggleImmersiveFullScreen();
             args.Handled = true;
         }
-        else if (_services.Mv.Show is not null)
+        else if (!VideoDetached && _services.Mv.Show is not null)
         {
             _services.Mv.Close();
             args.Handled = true;

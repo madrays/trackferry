@@ -66,6 +66,9 @@ public sealed partial class MainWindow
 
     private void OnChooseDifferentUpdateServerClick(object sender, RoutedEventArgs e)
     {
+        try { _services.ForgetProfile(_services.SearchScope); }
+        catch (IOException error) { ShowToast(error.Message); }
+        catch (UnauthorizedAccessException error) { ShowToast(error.Message); }
         _services.HandleTokenRevoked("请连接另一台服务端");
         _services.ClearSavedServerConfig();
         ShowLoginGate();

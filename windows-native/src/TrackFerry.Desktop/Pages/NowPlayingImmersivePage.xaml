@@ -195,7 +195,7 @@
                         <Button Style="{StaticResource TfActionIconStyle}" x:Name="ImmersiveAddToBtn" Click="OnImmersiveAddToPlaylistClick" ToolTipService.ToolTip="加入歌单（在线曲目自动先下载转存）">
                             <controls:MorphIcon Kind="Add" Size="14" />
                         </Button>
-                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" ToolTipService.ToolTip="转存当前歌曲到曲库">
+                        <Button Style="{StaticResource TfActionIconStyle}" x:Name="AcquireBtn" Click="OnAcquireClick" ToolTipService.ToolTip="转存到曲库">
                             <controls:MorphIcon Kind="Download" Size="14" />
                         </Button>
                     </StackPanel>
