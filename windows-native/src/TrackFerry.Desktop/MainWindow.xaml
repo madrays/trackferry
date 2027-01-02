@@ -217,13 +217,13 @@
                     VerticalAlignment="Bottom"
                     HorizontalAlignment="Stretch"
                     MaxWidth="1060"
-                    Height="90"
+                    MinHeight="90"
                     Margin="28,0,28,6"
                     SizeChanged="OnPlayerCapsuleSizeChanged">
-                    <!-- 紧凑单行悬浮胶囊（68px 固定不撑高，材质与 EQ 面板 100% 统一） -->
+                    <!-- 给底部小鱼留出原有高度，播放信息可以向上换行。 -->
                     <Border
-                        Height="68"
-                        VerticalAlignment="Top"
+                        MinHeight="68"
+                        Margin="0,0,0,22"
                         UseLayoutRounding="True"
                         BackgroundSizing="OuterBorderEdge"
                         Background="{ThemeResource TfSheetBrush}"
@@ -231,15 +231,24 @@
                         BorderThickness="1"
                         CornerRadius="18">
                         <!-- 三段式专业实用布局（左曲目信息 | 中核心播控 | 右输出与音量） -->
-                        <Grid Padding="16,0,16,0" ColumnSpacing="14">
+                        <Grid Padding="16,6" ColumnSpacing="14">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="1*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="1*" />
                             </Grid.ColumnDefinitions>
 
-                            <!-- 左段：高清封面 + 曲名/音质微标/歌手/时间 + 收藏 + 加入歌单（随文字自然收紧，长标题自动省略） -->
-                            <Grid Grid.Column="0" HorizontalAlignment="Left" ColumnSpacing="10" VerticalAlignment="Center">
+                            <!-- 歌名和歌手右侧保留操作，来源和音质另起一行。 -->
+                            <Grid x:Name="BarSong" HorizontalAlignment="Left" ColumnSpacing="10" VerticalAlignment="Center">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -247,30 +256,14 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <Button Style="{StaticResource TfIconButtonStyle}"
-                                    Click="OnOpenImmersiveClick"
+                                    Click="OnOpenImmersiveClick" Grid.RowSpan="2"
                                     Padding="0"
                                     ToolTipService.ToolTip="展开沉浸播放页">
                                     <Border x:Name="BarCoverBox" Width="42" Height="42" CornerRadius="8" Background="{ThemeResource TfFillBrush}" />
                                 </Button>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <Grid HorizontalAlignment="Left" ColumnSpacing="7">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="BarTrackTitle" Text="未在播放" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
-                                        <Border x:Name="BarQualityBox" Grid.Column="1" MaxWidth="136" Padding="5,1.5" CornerRadius="5" Background="{ThemeResource TfFillBrush}" VerticalAlignment="Center" Visibility="Collapsed">
-                                            <Grid VerticalAlignment="Center">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <controls:SourceBadgeControl x:Name="BarSourceIcon" BadgeSize="13" Margin="0,0,5,0" VerticalAlignment="Center" />
-                                                <TextBlock x:Name="BarQualityBadge" Grid.Column="1" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfStoneHiBrush}" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </Border>
-                                    </Grid>
+                                    <TextBlock x:Name="BarTrackTitle" Text="未在播放" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInkBrush}" VerticalAlignment="Center" />
                                     <Grid HorizontalAlignment="Left" ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -280,6 +273,9 @@
                                         <TextBlock x:Name="BarTimeText" Grid.Column="1" Text="00:00 / 00:00" FontSize="11.5" Typography.NumeralAlignment="Tabular" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
+
+                                <controls:PlaybackBadge x:Name="BarQualityBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3"
+                                    HorizontalAlignment="Left" Margin="0,3,0,0" Visibility="Collapsed" />
 
                                 <Button Style="{StaticResource TfCompactIconStyle}" Grid.Column="2" Click="OnToggleFavoriteClick" ToolTipService.ToolTip="收藏当前歌曲">
                                     <controls:MorphIcon x:Name="BarFavIcon" Kind="Favorite" Active="False" Size="14" Foreground="{ThemeResource TfHeartBrush}" />
@@ -291,7 +287,7 @@
                             </Grid>
 
                             <!-- 中段：核心播控键 -->
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel x:Name="BarTransport" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <Button Style="{StaticResource TfCompactIconStyle}" Click="OnCyclePlayModeClick" ToolTipService.ToolTip="切换播放模式">
                                     <controls:MorphIcon x:Name="PlayModeIcon" Kind="Sequential" Size="14" />
                                 </Button>
@@ -318,7 +314,7 @@
                             </StackPanel>
 
                             <!-- 右段：推送音箱 + EQ + 睡眠定时 + 音量 + 队列 -->
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
+                            <StackPanel x:Name="BarOutput" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
                                 <Button Style="{StaticResource TfCompactButtonStyle}"
                                     x:Name="OutputTargetChip"
                                     Click="OnOpenOutputTargetMenuClick"

@@ -480,7 +480,10 @@ class ClientApiServiceTest {
             """.trimIndent(),
         )
         assertEquals("hires", tech.tier)
-        assertEquals("FLAC 24/96", tech.shortLabel())
+        assertEquals("FLAC 24bit 96kHz", tech.label)
+        assertEquals("flac", tech.format)
+        assertEquals(24, tech.bits)
+        assertEquals(96000, tech.sampleRate)
         assertEquals("feiniu", tech.origin)
         assertEquals("飞牛音乐", tech.originName)
         assertEquals("qq", tech.upstream)

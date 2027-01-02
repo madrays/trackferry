@@ -366,10 +366,9 @@ internal fun TvFollowScreen(nas: NasConnection, target: FollowTarget, onSwitch: 
                                     fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
                                 val credit = listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString("  ·  ")
                                 val from = playedFrom(song.online.takeIf { song.id <= 0 }, song.source, song.origin, tech)
-                                if (credit.isNotBlank() || from != null) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (credit.isNotBlank()) FitText(credit, Modifier.weight(1f, fill = false), color = Ink.copy(alpha = .70f),
+                                if (credit.isNotBlank() || from != null) PlaybackInfo(from, null, short, Modifier.padding(top = 4.dp)) {
+                                    if (credit.isNotBlank()) FitText(credit, color = Ink.copy(alpha = .70f),
                                         fontSize = if (short) 14.sp else 18.sp)
-                                    from?.let { SourceTag(it.source, it.origin, size = if (short) 16.dp else 20.dp, text = if (short) 12.sp else 14.sp, color = Ink.copy(alpha = .72f), brand = it.brand, label = it.label) }
                                 }
                                 LyricFlow(lines, index, position, offset, reading, tone, Modifier.weight(1f).fillMaxWidth().padding(top = if (short) 6.dp else 14.dp),
                                     size = when { short -> 22.sp; compact -> 27.sp; else -> 33.sp }, gap = if (short) 10.dp else 16.dp, lead = .42f, playing = d.playing)

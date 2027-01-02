@@ -519,7 +519,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
           {!scene && (listen ? <div className="listen-idle"><RandomButton idle /><button className="link" onClick={() => navigate({ page: 'library' })}>去曲库</button></div>
             : <button className="link say-link" onClick={() => navigate({ page: ownDevice ? 'search' : 'say' })}>{ownDevice ? '去找歌' : '看看都能怎么说'}</button>)}
           {r && !native && <p className="by">{[singer(r.artist), singer(r.album)].filter(Boolean).join('　')}</p>}
-          {qref && !native && <p className="by tech-line"><Quality key={qref.track ?? qref.online} song={qref} source={r?.source} onFrom={setPlayedFrom} onPick={swap} rate={isHere ? { value: h.kbps, rates: hereRates, pick: here.quality, codec: h.codec } : undefined} /></p>}
+          {qref && !native && <p className="tech-line"><Quality key={qref.track ?? qref.online} song={qref} source={r?.source} onFrom={setPlayedFrom} onPick={swap} rate={isHere ? { value: h.kbps, rates: hereRates, pick: here.quality, codec: h.codec } : undefined} /></p>}
           {r && native && <p className="by">{r.reason || '由小爱处理'}</p>}
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />

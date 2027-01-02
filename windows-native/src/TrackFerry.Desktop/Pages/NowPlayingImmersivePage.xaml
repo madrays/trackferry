@@ -94,12 +94,7 @@
                             </Button>
                             <Button Style="{StaticResource TfIconButtonStyle}" Content="版本" Click="OnVersions" Padding="4,0" />
                         </StackPanel>
-                        <StackPanel x:Name="StageSpecRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <controls:SourceBadgeControl x:Name="StageSourceIcon" BadgeSize="15" VerticalAlignment="Center" Visibility="Collapsed" />
-                            <TextBlock x:Name="StageSourceText" MaxWidth="200" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" Visibility="Collapsed" />
-                            <TextBlock x:Name="StageSpecSep" Text="·" FontSize="12" Foreground="{ThemeResource TfInk3Brush}" VerticalAlignment="Center" Visibility="Collapsed" />
-                            <TextBlock x:Name="AudioSpecBadge" MaxWidth="220" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" VerticalAlignment="Center" />
-                        </StackPanel>
+                        <controls:PlaybackBadge x:Name="StageSpecRow" HorizontalAlignment="Center" Visibility="Collapsed" />
                     </StackPanel>
                 </Grid>
 

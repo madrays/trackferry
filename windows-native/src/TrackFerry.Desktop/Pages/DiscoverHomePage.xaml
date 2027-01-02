@@ -53,17 +53,25 @@
                 </Button>
             </Grid>
 
-            <Grid ColumnSpacing="20">
+            <Grid ColumnSpacing="20" SizeChanged="OnHeroLayoutChanged">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="1.4*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="HeroStage" CornerRadius="14" Height="292" VerticalAlignment="Top" Background="{ThemeResource TfElevatedBrush}">
+                <Border x:Name="HeroStage" CornerRadius="14" MinHeight="292" Background="{ThemeResource TfElevatedBrush}">
                 <Grid CornerRadius="14">
                     <Border x:Name="HeroBackdrop" CornerRadius="14" />
 
                     <Grid ColumnSpacing="28" Padding="28,26">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -80,7 +88,7 @@
                             <controls:CoverImageView x:Name="HeroCoverImage" />
                         </Border>
 
-                        <Grid Grid.Column="1" VerticalAlignment="Stretch" RowSpacing="0">
+                        <Grid x:Name="HeroDetails" Grid.Column="1" VerticalAlignment="Center" MinHeight="240">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
@@ -95,9 +103,7 @@
                             <StackPanel Grid.Row="1" VerticalAlignment="Center" Spacing="6" Margin="0,12">
                                 <TextBlock x:Name="HeroTrackTitle" Text="" FontSize="32" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap" LineHeight="38" Foreground="{ThemeResource TfInkBrush}" />
                                 <TextBlock x:Name="HeroTrackMeta" Text="" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TfInk2Brush}" />
-                                <Border x:Name="HeroSpecChip" HorizontalAlignment="Left" CornerRadius="6" Padding="8,2" Margin="0,4,0,0">
-                                    <TextBlock x:Name="HeroSpecText" FontSize="11" FontWeight="SemiBold" CharacterSpacing="30" FontFamily="{StaticResource TfMonoFont}" Foreground="{ThemeResource TfInk2Brush}" />
-                                </Border>
+                                <controls:PlaybackBadge x:Name="HeroSpecChip" HorizontalAlignment="Left" Margin="0,4,0,0" Visibility="Collapsed" />
                             </StackPanel>
 
                             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
