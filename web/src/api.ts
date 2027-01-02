@@ -1016,7 +1016,7 @@ export interface MusicServer {
   added_ms: number;
   /** 服务器不收令牌，只能把密码本身存下来。 */
   password?: boolean;
-  /** 听过的歌像平台的歌一样存到本机。 */
+  /** 听过的歌是否使用服务器缓存。 */
   keep: boolean;
   keep_mp3: boolean;
   cast_mp3: boolean;
@@ -1081,6 +1081,7 @@ export interface AcquireTask {
   artist: string;
   album?: string;
   status: AcquireTaskStatus;
+  result?: 'imported' | 'pending_scan' | 'unsynced' | 'failed';
   message?: string;
   saved_path?: string;
   format?: string;
@@ -1088,10 +1089,31 @@ export interface AcquireTask {
   track_id?: number;
   want_favorites?: string[];
   want_playlists?: string[];
-  created_ms: number;
+  created_ms?: number;
   updated_ms: number;
 }
+export type AcquireSource = { playlist_id: string } | { missing: true } | { songs: AcquireSongReq[] };
+export interface AcquireBatch {
+  batch_id: string;
+  name: string;
+  total: number;
+  existing: number;
+  already_queued: number;
+  duplicates: number;
+  skipped: number;
+  retained: number;
+  submitted: number;
+  imported: number;
+  pending_scan: number;
+  unsynced: number;
+  failed: number;
+  finished: boolean;
+  tasks?: AcquireTask[];
+  retained_tasks?: AcquireTask[];
+}
 export interface AcquireOverview {
+  batch_supported?: boolean;
+  batches?: AcquireBatch[];
   settings: AcquireSettings;
   status: AcquireDirInfo;
   tasks: AcquireTask[];
@@ -1506,10 +1528,10 @@ export const api = {
   deleteServer: (id: string) => request<MusicServers>('DELETE', `/api/sources/subsonic/${encodeURIComponent(id)}`),
   acquire: (signal?: AbortSignal) => request<AcquireOverview>('GET', '/api/acquire', undefined, signal),
   saveAcquireSettings: (settings: AcquireSettings) => request<AcquireOverview>('PUT', '/api/acquire/settings', settings),
+  submitAcquireBatch: (source: AcquireSource) => request<AcquireBatch>('POST', '/api/acquire/batches', source),
+  acquireBatch: (id: string) => request<AcquireBatch>('GET', `/api/acquire/batches/${encodeURIComponent(id)}`),
   enqueueAcquire: (songs: AcquireSongReq[], opts: { favorite?: boolean; favorites?: string[]; playlists?: string[] } = {}) =>
     request<{ tasks: AcquireTask[]; overview: AcquireOverview }>('POST', '/api/acquire/tasks', { songs, ...opts }),
-  enqueueMissing: (limit = 50) =>
-    request<{ queued: number; tasks: AcquireTask[]; overview: AcquireOverview }>('POST', '/api/acquire/missing', { limit }),
   retryAcquire: (id = '') =>
     request<{ tasks: AcquireTask[]; overview: AcquireOverview }>('POST', '/api/acquire/tasks/retry', id ? { id } : {}),
   scanAcquire: () => request<{ ok: boolean; overview: AcquireOverview }>('POST', '/api/acquire/scan'),

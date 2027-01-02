@@ -43,10 +43,8 @@
 .srv-opts { list-style: none; margin: 0; padding: 0; display: grid; border-radius: 16px; background: rgb(var(--shadow-rgb) / .14); }
 .srv-opts > li { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 58px; padding: 10px 14px; }
 .srv-opts > li + li { border-top: 1px solid rgb(var(--ink-rgb) / .06); }
-.srv-opt-text { display: grid; gap: 2px; min-width: 0; }
+.srv-opt-text { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .srv-opt-text b { font-weight: 500; font-size: 15px; }
-.srv-opt-text small { color: var(--ink3); font-size: 12.5px; line-height: 1.55; }
-.srv-opt-text code { color: var(--ink2); font-size: 12px; word-break: break-all; }
 .srv-opts .switch, .srv-opts .pick, .srv-opts .btn { flex: none; }
 .srv-acts { display: flex; justify-content: flex-end; gap: 2px; margin: -4px -8px 0; }
 .srv-drop { color: var(--ink3); } .srv-drop:hover { color: var(--bad); }
@@ -164,8 +162,6 @@
 .srv-badge-reset { font-size: 11px; }
 .srv-badge > small.bad { font-size: 11px; max-width: 80px; text-align: center; }
 @media (hover: none) { .srv-badge-btn > i { opacity: 1; transform: none; } }
-.srv-opts > li.srv-opt-where { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
-.srv-opt-where > code { grid-column: 1 / -1; padding: 7px 10px; border-radius: 10px; background: rgb(var(--ink-rgb) / .05); color: var(--ink2); font-size: 12px; line-height: 1.5; word-break: break-all; }
 .srv-seg { flex: none; display: inline-flex; padding: 3px; border-radius: 99px; background: var(--seg-track); box-shadow: var(--seg-track-shadow); }
 .srv-seg button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 99px; background: none; color: var(--ink3); font-size: 13px; white-space: nowrap; transition: background .2s, color .2s, box-shadow .2s; }
 .srv-seg button[aria-checked='true'] { background: var(--seg-on); color: var(--ink); font-weight: 560; box-shadow: var(--seg-on-shadow); }

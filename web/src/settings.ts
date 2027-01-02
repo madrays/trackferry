@@ -84,7 +84,7 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
       ...(mode ? [item('experience', '使用模式', '体验模式|纯听|全功能', { note: '选择全功能或纯听模式' })] : []),
       item('quality', '音质', '音质与音效|本机音质|网页播放|在家音质|在外音质|原文件|码率|播放设置|播放与账号', { fields: [
         ...(!local ? [item('codec', '转码格式', '编码|转成|AAC|MP3')] : []),
-        ...(manage ? [item('cast-format', '投屏格式', '电视|投屏|投放|无损转 MP3'), item('online-quality', '在线音质', '省流量')] : []),
+        ...(manage ? [item('cast-format', '投屏格式', '电视|投屏|投放|无损转 MP3'), item('online-quality', '在线音质', '省流量'), item('cache-format', '服务器缓存格式', '存到本机的格式')] : []),
       ] }),
       ...(eq ? [item('eq', '均衡器', '音效|音质与音效|音效预设')] : []),
       item('preload', '预加载与缓存', '网络状况|提前准备下一首|临时缓存上限|清理临时缓存', {
@@ -123,8 +123,8 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
       ...(manage ? [item('sources', '在线音源', '外部找歌|find-sources|在线音源与热评|comments|会员|VIP|会员优先|网易云音乐|补全封面和歌词')] : []),
       item('members', '显示会员歌曲', '会员|VIP'),
       ...(manage ? [
-        item('servers', 'Subsonic 服务器', '音乐服务器|Subsonic|外部找歌|find-sources|sources|添加服务器|自定义角标|缓存格式'),
-        item('acquire', '转存', '下载转存|转存与热评|find-extra|转存任务|存到哪里|转存音质|内嵌封面|内嵌歌词'),
+        item('servers', 'Subsonic 服务器', '音乐服务器|Subsonic|外部找歌|find-sources|sources|添加服务器|自定义角标|缓存格式|听过的存到本机|存到本机'),
+        item('acquire', '转存到曲库', '转存|全部转存|全部补齐|下载转存|转存与热评|find-extra|转存任务|存到哪里|转存音质|内嵌封面|内嵌歌词'),
         item('comments', '歌曲热评', '转存与热评|find-extra|在线音源与热评|翻唱版'),
       ] : []),
     ] },
@@ -141,7 +141,7 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
           item('push', '推送音频', '插播音频|对讲|播报|免打扰'),
         ] }),
         item('ops-storage', '空间与维护', 'storage', { note: '缓存、日志和备份', tabs: [
-          item('storage', '缓存与空间', '服务器缓存上限|线上听过的歌留一份|转码文件|清空缓存'),
+          item('storage', '缓存与空间', '服务器缓存|离线缓存|服务器缓存上限|线上听过的歌留一份|转码文件|清空缓存'),
           item('logs', '运行日志与诊断', '运行日志|日志与诊断|服务端诊断|日志级别|诊断包'),
           item('backup', '备份与恢复', '配置备份与恢复|导出备份|导入恢复'),
         ] }),

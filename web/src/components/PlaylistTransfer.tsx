@@ -331,7 +331,7 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
   const stepNum = result ? 3 : preview ? 2 : 1;
 
   return (
-    <Sheet title={result ? '导入完成' : '导入歌单'} className="sheet-wide" onClose={onClose}>
+    <Sheet title={result ? '已导入清单，未转存歌曲' : '导入歌单'} className="sheet-wide" onClose={onClose}>
       <div className="pt-wrap">
         {!result && (
           <div className="pt-steps" aria-label="导入步骤">
@@ -352,18 +352,12 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
                     {' · '}写入 <em className="num">{r.added}</em> 首{r.skipped > 0 ? `，跳过 ${r.skipped} 首` : ''}
                   </small>
                   {r.warning && <small className="pt-warn">{r.warning}</small>}
+                  {r.id && r.id !== 'favorites' && <button type="button" className="link" onClick={() => onImported(r.id)}>打开歌单</button>}
                 </li>
               ))}
             </ul>
             <div className="pt-actions">
               <button type="button" className="btn btn-quiet" onClick={onClose}>关闭</button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onImported(result.imported.find((x) => x.id !== 'favorites')?.id)}
-              >
-                打开歌单
-              </button>
             </div>
           </div>
         ) : !preview ? (

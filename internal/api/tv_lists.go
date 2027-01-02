@@ -20,37 +20,28 @@ func (s *Server) tvListRoutes(mux *http.ServeMux) {
 	// 转存：看能不能转存、各首到哪一步了，以及把一首加进队列
 	auth("GET", "/acquire", s.tvAcquire)
 	auth("POST", "/acquire/tasks", s.tvAcquireEnqueue)
-}
-
-// tvAcquireTask 是电视看得到的一首下载任务：不带保存路径。
-type tvAcquireTask struct {
-	ID        string `json:"id"`
-	Key       string `json:"key,omitempty"`
-	Title     string `json:"title"`
-	Artist    string `json:"artist"`
-	Status    string `json:"status"`
-	Message   string `json:"message,omitempty"`
-	TrackID   int64  `json:"track_id,omitempty"`
-	UpdatedMS int64  `json:"updated_ms"`
+	auth("POST", "/acquire/batches", s.acquireBatch)
+	auth("GET", "/acquire/batches/{id}", s.acquireBatch)
 }
 
 // tvAcquireView 是电视看得到的转存概况。
 type tvAcquireView struct {
-	On           bool            `json:"on"`            // 服务开着
-	Ready        bool            `json:"ready"`         // 存放位置和 Subsonic 服务器都就绪，能下
-	AutoPlaylist bool            `json:"auto_playlist"` // 在线歌可以加进曲库服务器的歌单（先转存再加）
-	AutoScan     bool            `json:"auto_scan"`     // 只用于说明排队后是否会通知曲库扫描
-	Error        string          `json:"error,omitempty"`
-	Via          string          `json:"via,omitempty"` // 经哪台下：「名字」，几台时「名字」等 N 台
-	Tasks        []tvAcquireTask `json:"tasks"`
+	BatchSupported bool               `json:"batch_supported"`
+	On             bool               `json:"on"`            // 服务开着
+	Ready          bool               `json:"ready"`         // 存放位置和 Subsonic 服务器都就绪，能下
+	AutoPlaylist   bool               `json:"auto_playlist"` // 在线歌可以加进曲库服务器的歌单（先转存再加）
+	AutoScan       bool               `json:"auto_scan"`     // 只用于说明排队后是否会通知曲库扫描
+	Error          string             `json:"error,omitempty"`
+	Via            string             `json:"via,omitempty"` // 经哪台下：「名字」，几台时「名字」等 N 台
+	Tasks          []acquire.TaskView `json:"tasks"`
 }
 
 // 电视最多看最近这么多首任务，够找到刚加的那几首。
 const tvAcquireTasks = 200
 
 func tvAcquireOf(o acquire.Overview, on bool) tvAcquireView {
-	v := tvAcquireView{On: on, Ready: o.Status.Ready, AutoPlaylist: o.Settings.AutoPlaylist, AutoScan: o.Settings.AutoScan,
-		Error: o.Status.Error, Tasks: []tvAcquireTask{}}
+	v := tvAcquireView{BatchSupported: o.BatchSupported, On: on, Ready: o.Status.Ready, AutoPlaylist: o.Settings.AutoPlaylist, AutoScan: o.Settings.AutoScan,
+		Error: o.Status.Error, Tasks: []acquire.TaskView{}}
 	switch from := o.Status.From; len(from) {
 	case 0:
 	case 1:
@@ -62,15 +53,14 @@ func tvAcquireOf(o acquire.Overview, on bool) tvAcquireView {
 		if i >= tvAcquireTasks {
 			break
 		}
-		v.Tasks = append(v.Tasks, tvAcquireTask{ID: t.ID, Key: t.Key, Title: t.Title, Artist: t.Artist, Status: t.Status,
-			Message: t.Message, TrackID: t.TrackID, UpdatedMS: t.UpdatedMS})
+		v.Tasks = append(v.Tasks, t.View())
 	}
 	return v
 }
 
 func (s *Server) tvAcquire(w http.ResponseWriter, r *http.Request) {
 	if s.Acquire == nil {
-		writeJSON(w, http.StatusOK, tvAcquireView{Error: "转存服务未启用", Tasks: []tvAcquireTask{}})
+		writeJSON(w, http.StatusOK, tvAcquireView{Error: "转存服务未启用", Tasks: []acquire.TaskView{}})
 		return
 	}
 	writeJSON(w, http.StatusOK, tvAcquireOf(s.Acquire.Overview(r.Context()), true))

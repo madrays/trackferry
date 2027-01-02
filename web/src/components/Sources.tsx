@@ -66,10 +66,10 @@ export function Sources() {
       )}
       {cache && (
         <div className="kept">
-          <div><b>听过的歌留一份</b><small>{cache.on ? <>线上歌听满约 20 秒后，服务器会存下整首。已存 <span className="num">{cache.songs}</span> 首，{size(cache.bytes)}{cache.fallback ? '；选的位置写不进去，暂放在另一处' : ''}</> : '开启后，服务器会存下听满约 20 秒的线上歌。'}</small></div>
+          <div><b>服务器缓存</b></div>
           <span className="kept-acts">
-          <button className="btn btn-small btn-quiet" onClick={() => goToSetting('storage')}>去看看</button>
-          <label className="switch"><input type="checkbox" role="switch" checked={cache.on} aria-label="听过的歌留一份" onChange={async (e) => {
+          <button className="link num" onClick={() => goToSetting('storage')} aria-label="查看服务器缓存用量">{cache.fallback ? '目录不可写' : cache.songs ? size(cache.bytes) : '管理'}</button>
+          <label className="switch"><input type="checkbox" role="switch" checked={cache.on} aria-label="服务器缓存" onChange={async (e) => {
             const on = e.target.checked;
             try { setCache(await api.setCacheSongs(on)); } catch (err) { setError((err as ApiError).message); }
           }} /><span /></label>

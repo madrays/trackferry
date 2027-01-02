@@ -7,9 +7,8 @@ import { onlineHere, trackHere, type New } from '../here';
 import type { Place } from '../nav';
 import { playOn, type Playback } from '../playback';
 import { sourceDisplayName, sourceTooltip } from '../route';
-import { useServersSaid } from '../servers-said';
 import { localPlayer } from '../experience';
-import { acquireChanged, downloadIcon, useAcquire } from './Acquire';
+import { AcquireMenuItem, useAcquire, useSingleAcquire } from './Acquire';
 import { AddToSheet } from './AddTo';
 import { Heart, listsChanged } from './Heart';
 import { MVMenu } from './MV';
@@ -45,7 +44,7 @@ function alone(e: ListEntry): Playback | null {
 export function EntryMenu({ e, from, devices, navigate, list }: { e: ListEntry; from: Playback | null; devices: Device[]; navigate: (p: Place) => void;
   /** The playlist the song is shown in, when songs can be taken out of it. */
   list?: { id: string; name: string } }) {
-  const said = useServersSaid();
+  const single = useSingleAcquire();
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const { overview: acq } = useAcquire(open && !localPlayer() && !e.track);
@@ -75,17 +74,6 @@ export function EntryMenu({ e, from, devices, navigate, list }: { e: ListEntry; 
     } catch (x) { say({ tone: 'bad', text: (x as Error).message }); }
   };
   const look = () => { setOpen(false); lookFor(`${e.title} ${e.artist}`.trim()); navigate({ page: 'search' }); };
-  const download = async () => {
-    setOpen(false);
-    try {
-      const r = await api.enqueueAcquire([{ key: e.key, title: e.title, artist: e.artist, album: e.album }]);
-      acquireChanged();
-      if (r.tasks[0]?.status === 'existed') say({ tone: 'ok', text: `《${e.title}》曲库里已经有了` });
-      else say({ tone: 'ok', text: `《${e.title}》已加入转存队列` });
-    } catch (x) {
-      say({ tone: 'bad', text: (x as Error).message });
-    }
-  };
   return (
     <>
       <button type="button" className="track-more" onClick={(x) => { x.stopPropagation(); setOpen(true); }} aria-haspopup="dialog" aria-label={`${e.title}，更多操作`}><svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7" /><circle cx="10" cy="10" r="1.7" /><circle cx="16" cy="10" r="1.7" /></svg></button>
@@ -108,7 +96,8 @@ export function EntryMenu({ e, from, devices, navigate, list }: { e: ListEntry; 
             {one && <button type="button" onClick={() => send('last')}><i>{icon('M4 6h16M4 11h16M4 16h6M17 14v7M13.5 17.5h7')}</i><span><b>放到队尾</b></span></button>}
             {song && <button type="button" onClick={() => { setOpen(false); setAdding(true); }}><i>{icon('M4 7h14M4 12h9M4 17h8M18 12v8M14 16h8')}</i><span><b>加入歌单</b></span></button>}
             {e.track && <MVMenu song={e.track} close={() => setOpen(false)} />}
-            {!localPlayer() && !e.track && acq?.status.ready && <button type="button" onClick={() => void download()}><i>{downloadIcon}</i><span><b>转存到曲库</b><small>经{said}转存进曲库</small></span></button>}
+            {acq && !e.why && !(e.state === 'missing' && e.ref.startsWith('lib:')) &&
+              <AcquireMenuItem overview={acq} close={() => setOpen(false)} onPick={() => void single.submit({ key: e.by_name ? undefined : e.key, title: e.title, artist: e.artist, album: e.album })} />}
             {e.track?.album_id && <button type="button" onClick={() => { setOpen(false); navigate({ page: 'library', kind: 'album', id: e.track!.album_id! }); }}><i>{icon('M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 9.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8z')}</i><span><b>看专辑</b><small>{e.track.album}</small></span></button>}
             {e.track && singers(e.artist).map((a) => <button key={a} type="button" onClick={() => { setOpen(false); navigate({ page: 'library', kind: 'artist', id: a }); }}><i>{icon('M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6')}</i><span><b>看歌手</b><small>{a}</small></span></button>)}
             {list && <button type="button" className="pick-danger" onClick={drop}><i>{icon('M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5')}</i><span><b>从这个歌单移除</b><small>{list.name}</small></span></button>}
@@ -117,6 +106,7 @@ export function EntryMenu({ e, from, devices, navigate, list }: { e: ListEntry; 
         </Sheet>
       )}
       {adding && song && <AddToSheet song={song} title={e.title} onClose={() => setAdding(false)} cover={e.track?.cover ?? e.cover} />}
+      {single.feedback}
       {toast}
     </>
   );

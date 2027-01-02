@@ -886,7 +886,7 @@ h1 { font-weight: 480; } h2 { font-weight: 520; } b { font-weight: 540; }
 }
 
 .lib-sub a { margin-left: 20px; color: var(--stone); text-underline-offset: 4px; }
-.lack-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 18px 40px; margin-bottom: 30px; } .lack-head h1 { font-size: clamp(30px, 3.4vw, 46px); font-weight: 480; line-height: 1.2; } .lack-head p { margin-top: 6px; color: var(--ink2); }
+.lack-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 40px; margin-bottom: 30px; } .lack-head h1 { font-size: clamp(30px, 3.4vw, 46px); font-weight: 480; line-height: 1.2; }
 .tracks.lacking li { grid-template-columns: minmax(0, 1fr) auto 62px; } .lacking .track-tech { display: block; } .lack-owned { color: var(--ink3); } .lack-owned b { font-weight: 400; text-decoration: line-through; }
 
 /* ---- buttons of a speaker ---- */
@@ -1171,7 +1171,7 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
   .speakers .segmented { display: flex; width: 100%; padding: 3px; border-radius: 22px; background: rgb(var(--ink-rgb) / .08); flex-wrap: nowrap; } .speakers .seg { flex: 1 1 0; min-width: 0; min-height: 38px; justify-content: center; padding: 0 6px; border-radius: 19px; font-size: 14px; white-space: nowrap; overflow: hidden; } .speakers .segmented .seg.on { background: var(--glass-hi-bg); color: var(--ink); box-shadow: var(--glass-hi-shadow); }
   .speakers .takeover { margin: 34px 0 0; padding: 20px 18px; border-radius: 28px; background: var(--panel); } .takeover-head p { margin: 4px 0 14px; font-size: 14px; } .takeover-form { flex-direction: column; } .takeover-form .segmented { flex-wrap: wrap; } .takeover-form .segmented:first-child .seg { flex: 1 0 30%; } .takeover-form .btn { width: 100%; min-height: 48px; border-radius: 24px; justify-content: center; }
   .at-speakers.shell { padding-bottom: calc(var(--dock) + 70px); }
-  .lack-head h1 { font-size: 34px; font-weight: 600; } .lack-head p { font-size: 15px; }
+  .lack-head h1 { font-size: 34px; font-weight: 600; }
 }
 
 /* ---- glass that scrolls with the page is plain glass: what a canvas or a filter draws arrives a frame late and shows double ---- */
@@ -2199,10 +2199,27 @@ html.flat .search-top::before { -webkit-backdrop-filter: blur(10px); backdrop-fi
 html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !important; backdrop-filter: blur(8px) !important; }
 .why { font-style: normal; }
 /* ---- 下载入库队列：页面上一段概况，全部和详情在弹窗里 ---- */
+.acq-play, .acq-select { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.acq-owned { display: inline-flex; align-items: center; }
+.acq-owned > button[aria-expanded=true] { color: var(--ink); background: var(--btn-hover); }
+.acq-owned [role=menuitem] { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; min-height: var(--compact); border: 0; background: none; color: var(--ink2); opacity: .8; font-size: 14px; white-space: nowrap; }
+.acq-select { display: flex; justify-content: flex-end; min-height: 44px; }
+.hit > .track-check { flex: none; }
+.hit[aria-checked=true] b { color: var(--stone-hi); }
+.acq-summary { display: grid; gap: 6px; justify-items: start; margin: 4px 0 14px; line-height: 1.55; }
+.acq-summary b { font-size: 15px; font-weight: 540; text-wrap: balance; }
+.acq-sheet .sheet-body > .acq-confirm { margin: 0; padding: 4px 0 10px; line-height: 1.5; font-size: 15px; }
+.acq-sheet .sides { margin: 0 0 18px; }
+.acq-sheet .acq-sheet-foot .btn-primary:only-child { flex: 1; }
+.acq-batches { display: grid; min-width: 0; max-height: 168px; overflow: auto; }
+.acq-batches button { display: flex; min-width: 0; min-height: 44px; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); }
+.acq-batches b { font-size: 14px; font-weight: 520; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acq-batches button > span:last-child { color: var(--stone-hi); font-size: 13px; flex: none; }
+.acq-queue, .acq-list { grid-template-columns: minmax(0, 1fr); }
 .acq-counts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .acq-counts em { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-style: normal; font-size: 12px; background: rgb(var(--ink-rgb) / .07); color: var(--ink2); }
-.acq-counts .is-active { color: var(--stone); } .acq-counts .is-failed { color: var(--bad); background: rgb(var(--bad-rgb) / .1); } .acq-counts .is-done { color: var(--ok); }
-.acq-task { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 9px 0; border: 0; border-radius: 10px; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; transition: background .2s; }
+.acq-counts .is-active { color: var(--stone); } .acq-counts .is-failed { color: var(--bad); background: rgb(var(--bad-rgb) / .1); } .acq-counts .is-imported { color: var(--ok); }
+.acq-task { display: grid; min-height: 48px; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 9px 0; border: 0; border-radius: 10px; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; transition: background .2s; }
 .acq-task:hover, .acq-task:focus-visible { background: rgb(var(--ink-rgb) / .05); }
 .acq-task .tag, .acq-detail-head .tag { gap: 5px; }
 .acq-all { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 40px; border: 0; border-radius: 10px; background: rgb(var(--ink-rgb) / .05); color: var(--ink2); font-size: 13.5px; transition: background .2s, color .2s; }
@@ -2219,7 +2236,7 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
   overflow-x: auto;
   scrollbar-width: none;
 }
-.acq-filters button { min-height: 34px; border: 0; border-radius: 99px; background: rgb(var(--ink-rgb) / .07); line-height: 1.5em; }
+.acq-filters button { padding-inline: 11px; min-height: 34px; border: 0; border-radius: 99px; background: rgb(var(--ink-rgb) / .07); line-height: 1.5em; }
 .acq-filters button small { color: var(--ink3); font-size: 11.5px; }
 .acq-filters button[aria-selected='true'] { background: var(--ink); color: var(--ink-inv); } .acq-filters button[aria-selected='true'] small { color: var(--ink-inv-2); }
 .acq-filters button:disabled { opacity: .4; }

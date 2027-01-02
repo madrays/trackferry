@@ -284,7 +284,7 @@ export function FolderCard({ onLibrary }: { onLibrary: (l: Awaited<ReturnType<ty
           <details className="howto howto-fold" open={unconfigured || missing || (serving && !!folder && !folder.readable) || undefined}>
             <summary>飞牛商店版配置方法（两步完成）</summary>
             <ol>
-              <li><b>先在飞牛授予目录权限</b>：打开飞牛桌面「应用中心」→ 找到 <b>TrackFerry</b> → 点「应用设置」→「授权目录」→ 添加你的音乐文件夹，权限选<b>只读</b>即可（如需把在线歌下载转存进该目录再选读写）。</li>
+              <li><b>先在飞牛授予目录权限</b>：打开飞牛桌面「应用中心」→ 找到 <b>TrackFerry</b> → 点「应用设置」→「授权目录」→ 添加你的音乐文件夹，权限选<b>只读</b>即可（使用「转存到曲库」并存入该目录时再选读写）。</li>
               <li><b>再添加文件夹</b>：点上方「添加文件夹」选中它；也可以在飞牛「文件管理」右键文件夹 →「详细信息」复制原始路径（如 <code>/vol1/1000/Music</code>）粘贴进去。加几个都行，加完就开始扫描。</li>
             </ol>
             <p className="hint">飞牛「应用设置 → 音乐文件夹」里填的是主文件夹；网页里的改动马上生效，不用重启应用。</p>
@@ -306,7 +306,7 @@ export function FolderCard({ onLibrary }: { onLibrary: (l: Awaited<ReturnType<ty
           )}
           {folder.readable && !folder.read_only && (
             <Notice tone="warn" title={packaged ? '当前为可写权限' : '挂载成了可写'}>
-              <p>{packaged ? 'TrackFerry 不会改动你的音乐文件；如果不需要把在线歌曲下载转存进这里，建议在飞牛「应用设置 → 授权目录」改为只读。' : 'TrackFerry 不会改动你的音乐，但建议在挂载路径末尾加上 :ro。'}</p>
+              <p>{packaged ? 'TrackFerry 不会改动你的音乐文件；如果「转存到曲库」不存入这里，建议在飞牛「应用设置 → 授权目录」改为只读。' : 'TrackFerry 不会改动你的音乐，但建议在挂载路径末尾加上 :ro。'}</p>
             </Notice>
           )}
           <div className="folder-scan">

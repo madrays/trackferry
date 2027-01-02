@@ -571,6 +571,8 @@ func (s *Server) Handler() http.Handler {
 		admin("GET /api/acquire", s.acquireOverview)
 		admin("PUT /api/acquire/settings", s.acquireSettingsSave)
 		admin("POST /api/acquire/tasks", s.acquireEnqueue)
+		admin("POST /api/acquire/batches", s.acquireBatch)
+		admin("GET /api/acquire/batches/{id}", s.acquireBatch)
 		admin("POST /api/acquire/tasks/retry", s.acquireRetry)
 		admin("POST /api/acquire/scan", s.acquireScan)
 		admin("POST /api/acquire/missing", s.acquireMissing)

@@ -1,11 +1,15 @@
 import type { AcquireTask } from '../api';
 
-type TaskResult = Pick<AcquireTask, 'status' | 'track_id' | 'saved_path' | 'message' | 'want_favorites' | 'want_playlists'>;
+type TaskResult = Pick<AcquireTask, 'status' | 'result' | 'track_id' | 'saved_path' | 'message' | 'want_favorites' | 'want_playlists'>;
 
 // 重试沿用原任务，旧的曲目编号可能还在。优先看这次明确的结果，再用编号和保存路径补足旧消息。
-function acquireOutcome(t: TaskResult) {
+export function acquireOutcome(t: TaskResult) {
   const message = t.message?.trim() ?? '';
   if (t.status !== 'done' && t.status !== 'failed') return t.status;
+  if (t.result === 'imported') return 'done';
+  if (t.result === 'unsynced') return 'unsynced';
+  if (t.result === 'failed') return 'downloadFailed';
+  if (t.result === 'pending_scan') return t.status === 'failed' || message.includes('还没扫到') ? 'unindexed' : 'saved';
   if (t.status === 'failed' && message.startsWith('下载失败')) return 'downloadFailed';
   if (message.startsWith('已存好') || message.startsWith('已存进文件夹')) {
     return t.status === 'failed' || message.includes('还没扫到') ? 'unindexed' : 'saved';
@@ -25,8 +29,8 @@ export const acquireMeta: Record<ReturnType<typeof acquireOutcome>, { label: str
   scanning: { label: '等待入库', tone: 'warn' },
   done: { label: '已入库', tone: 'ok' },
   existed: { label: '曲库已有', tone: 'ok' },
-  saved: { label: '已保存', tone: 'ok' },
-  unindexed: { label: '已存未入库', tone: 'warn' },
+  saved: { label: '待扫描', tone: 'warn' },
+  unindexed: { label: '待扫描', tone: 'warn' },
   unsynced: { label: '已入库未同步', tone: 'warn' },
   downloadFailed: { label: '下载失败', tone: 'bad' },
   failed: { label: '未完成', tone: 'bad' },
@@ -47,6 +51,10 @@ export function acquireResult(t: TaskResult, retryHere = false) {
   const meta = acquireMeta[outcome] ?? { label: t.status, tone: '' };
   let message = t.message?.trim() ?? '';
   let summary = '';
+  if (outcome === 'saved') {
+    const sync = message.includes('未同步') ? message.slice(message.lastIndexOf('，', message.indexOf('未同步')) + 1) : '';
+    message = '已存到服务器，扫描后才会入库' + (sync ? '。' + sync : '');
+  }
   if (outcome === 'unindexed' || outcome === 'unsynced') {
     const indexed = outcome === 'unsynced';
     const reason = message.split('。请先')[0].replace(/；点重试再同步$/, '');
@@ -54,9 +62,11 @@ export function acquireResult(t: TaskResult, retryHere = false) {
     const check = indexed ? '确认目标曲库有这首歌，并检查写入权限' : '确认转存目录在目标曲库的扫描范围内';
     message = (syncReason(t, reason, indexed) || meta.label) + '。请先' + check;
     if (t.status === 'failed') {
-      const where = retryHere ? '' : '在网页「设置 → 找歌 → 转存」打开原任务，';
+      const where = retryHere ? '' : '在网页「设置 → 找歌 → 转存到曲库」打开原任务，';
       message += (indexed ? '。' : '。入库后，') + where + '点「重试这首」';
     }
   }
-  return { ...meta, outcome, message, summary };
+  if (outcome === 'unsynced') message = message.replace(/^已入库，歌单未同步/, '歌已入库，歌单未同步');
+  const reason = outcome === 'downloadFailed' ? message.replace(/^(下载失败|未完成)[。，：:！!\s]*/, '') : '';
+  return { ...meta, outcome, message, summary, reason };
 }

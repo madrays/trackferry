@@ -264,11 +264,12 @@
 | `PUT /api/library/cast` `{"mp3":true}` | 投屏时曲库里的无损歌转成 MP3 再投；没有 ffmpeg 也没连上曲库服务器（飞牛音乐、Navidrome、Jellyfin、Emby）时打开会回 409 |
 | `GET /api/sources/subsonic` · `POST /api/sources/subsonic/try` · `POST /api/sources/subsonic` · `PUT·DELETE /api/sources/subsonic/{id}` | 找歌用的 Subsonic 服务器：列表与各自状态；按表单试连不保存；新加；改、删。表单 `{"name":"","url":"","user":"","password":""}`，改的时候密码留空表示不变 |
 | `GET /api/sources/subsonic/{id}/search?q=` | 在一台服务器上试搜，返回 `songs` 和耗时 `ms` |
-| `PUT /api/sources/subsonic/{id}/keep` `{"keep":true,"mp3":false,"cast_mp3":false}` | 这台服务器的音频选项，只改带上的字段：`keep` 听过的歌要不要存到本机，`mp3` 存成 MP3（否则存原文件），`cast_mp3` 投屏一律给 MP3（否则优先原文件） |
+| `PUT /api/sources/subsonic/{id}/keep` `{"keep":true,"mp3":false,"cast_mp3":false}` | 这台服务器的音频选项，只改带上的字段：`keep` 听过的歌是否使用服务器缓存，`mp3` 存成 MP3（否则存原文件），`cast_mp3` 投屏一律给 MP3（否则优先原文件） |
 | `PUT /api/sources/subsonic/{id}/badge` `{"badge":"data:image/png;base64,…"}` | 换上这台服务器的自选角标（正方形小图），空字符串恢复成服务器软件的徽标 |
 | `GET /api/acquire` · `PUT /api/acquire/settings` | 转存：能存的位置、已存多少、入库后扫描哪些曲库、任务列表；改设置（存到哪里、什么时候转存、音质、文件名排法、标签、封面、歌词等） |
 | `POST /api/acquire/tasks` `{"songs":[{"key":"","title":"","artist":"","album":""}],"favorite":false,"playlists":[]}` | 把歌加进转存队列；带 `favorite` 或 `playlists` 时入库后再点亮收藏、写进那些歌单 |
-| `POST /api/acquire/tasks/retry` `{"id":""}` · `POST /api/acquire/scan` · `POST /api/acquire/missing` `{"limit":0}` · `DELETE /api/acquire/tasks` | 重试原任务（不带 `id` 重试所有失败任务）、通知曲库扫描、把缺歌清单排进转存队列、清理已结束的任务 |
+| `POST /api/acquire/batches` · `GET /api/acquire/batches/{id}` | 整份补缺，返回 202 和批次摘要。按批次号读进度和单曲结果 |
+| `POST /api/acquire/tasks/retry` `{"id":""}` · `POST /api/acquire/scan` · `POST /api/acquire/missing` `{"limit":0}` · `DELETE /api/acquire/tasks` | 重试原任务（不带 `id` 重试所有失败任务）、通知曲库扫描、旧接口按缺歌清单前 limit 首排队（默认 50，最多 200）、清理已结束的任务 |
 | `POST /api/online/prepared` `{"songs":[{"key":"","title":"","artist":""}]}` | 一批在线歌的预载情况，最多 40 首：`state` 为 `ready`、`asking` 或 `dead`，`as` 是实际要用的那一份（`source`、`origin`、`key`） |
 | `GET /api/comments?title=&artist=\|online=&tab=&offset=` · `GET·PUT /api/comments/settings` `{"on":true,"covers":true}` | 一首歌的网易云热评，一页；热评开关，`covers` 为翻唱的歌找原唱的热评 |
 | `GET / POST / DELETE /api/sources/netease/account` | 网易云登录状态 / 用浏览器的 MUSIC_U 登录（`cookie`）/ 退出。返回里的 `prefer_vip` 是「会员优先」开关 |
@@ -276,7 +277,13 @@
 | `POST / GET / DELETE /api/sources/netease/qr` | 取二维码内容 / 查扫码进度（waiting、scanned、expired、done）/ 取消 |
 | `GET·POST·DELETE /api/feiniu` · `GET /api/feiniu/discover` | 飞牛音乐登录与查找 |
 
-转存任务的 `status` 要结合本次 `message`、`saved_path` 和 `track_id` 判断。`done` 包括关闭自动扫描后只保存文件，`failed` 也可能是文件已保存、目标曲库尚未扫到，或已入库但收藏、歌单未全部同步。重试时只有在当前转存位置找到原文件，才从入库步骤接着处理。
+全功能模式管理员用 `GET /api/acquire` 的 `batch_supported:true` 判断是否支持整批，`batches` 为近期批次摘要（新到旧，可省略）。缺能力时按每批至多 50 首、512 KiB 调用原 `tasks`，逐批核对回执。权限或网络错误应直接提示。
+
+- 整批正文最多 2 MiB，三选一。`{"playlist_id":"local:1"}` 读取完整歌单，包括同步歌单、榜单和在线专辑、歌手的列表 ID。`{"missing":true}` 读取全局缺歌清单。`{"songs":[{"key":"demo:1","title":"风","artist":"示例","album":"晴"}]}` 提交明确选择的 1–2,000 首，字段同单曲接口。来源不作写入目标，不触发无损升级。服务端按提交时的实际内容去重，每 50 首交给原队列处理。
+- 摘要直接返回 `batch_id`、`name`、`total`，后者等于 `submitted`（本次实际入队）、`existing`（库内已有）、`already_queued`（已排队）、`duplicates`（重复）、`skipped`（需核对）和 `retained`（已保存或待回写的原任务）之和。仅 `submitted` 参与进度统计。`imported`、`pending_scan`、`unsynced`、`failed` 为互斥计数，合计等于 `submitted` 时 `finished:true`。
+- GET 在摘要外返回 `tasks` 和另列的 `retained_tasks`（空时省略）。每项有 `id,title,artist,status,updated_ms` 和可选的 `key,track_id,result,message`。只对 `status:failed` 的原任务用 `tasks/retry`。清记录保留活动批次，每次提交保留最近 12 个已结束批次。记录只在内存，重启、清理或淘汰后返回 404 `batch_expired`，提示「进度已失效，请重新核对曲库」。
+
+单曲和整批任务都用 `status` 看处理步骤，终态用 `result` 区分 `imported` 已入库（`status:existed` 表示原本已有）、`pending_scan` 已保存待扫描、`unsynced` 已入库但歌单或收藏未同步、`failed` 未完成，原因见 `message`。旧服缺少结果字段时要结合本次 `message`、`saved_path` 和 `track_id` 判断。`done` 包括关闭自动扫描后只保存文件，`failed` 也可能是文件已保存、目标曲库尚未扫到，或已入库但收藏、歌单未全部同步。重试时只有在当前转存位置找到原文件，才从入库步骤接着处理。
 
 ### 文件夹里的 MV
 
@@ -518,7 +525,7 @@
 
 ## Android TV
 
-`GET /api/tv/v1/acquire` 的转存概览含 `auto_scan`，表示存好后是否通知曲库扫描，旧服务端缺此字段时视为未知。任务不含保存路径，按本次 `message`、`status` 和可选的 `track_id` 展示。电视可用 `POST /api/tv/v1/acquire/tasks` 排队，失败任务由管理员在网页原队列重试。
+`GET /api/tv/v1/acquire` 的转存概览含 `auto_scan`，表示存好后是否通知曲库扫描，旧服务端缺此字段时视为未知。任务不含保存路径，结果字段同通用接口。概览有 `batch_supported:true` 时可用 `POST /api/tv/v1/acquire/batches` 提交歌单或所选歌曲，用 `GET /api/tv/v1/acquire/batches/{id}` 读取本配对设备提交的批次，格式同上。电视不能提交全局缺歌清单。电视可用 `POST /api/tv/v1/acquire/tasks` 排队，失败任务由管理员在网页原队列重试。
 
 电视服务启用后，网页端口也挂载 `/api/tv/v1/`，供 HTTPS 反代转发。探测响应中 `web` 为真时使用代理地址，媒体和控制请求仍须携带已配对电视的 Bearer 令牌。网页端口、非局域网或带转发标记的配对请求，须由全功能管理员向 `POST /api/tv/devices` 同时提交 `code` 和 `password`。未提供密码返回 `403 tv_password_required`，验证失败返回 `403 bad_password` 并计入限流。密码不会经过电视。局域网直连原有配对流程保留。
 
