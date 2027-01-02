@@ -64,7 +64,7 @@ const item = (id: string, title: string, words = '', extra?: Partial<SettingItem
 /** 先选出能用的条目，再从同一顺序生成正文、导航和搜索。组名为空的是固定页尾。 */
 export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, order, editAddress }: Access): SettingGroup[] {
   const manage = admin && !local;
-  const account = item('password', '我的账号', '账号与成员|account-family|管理密码|修改密码|退出登录|个人资料|播放与账号|播放设置', {
+  const account = item('password', '我的账号', '账号与成员|account-family|管理密码|修改密码|退出登录|个人资料|本机头像|播放与账号|播放设置', {
     fields: [item('sessions', '登录设备', '我的设备|踢下线|移除登录设备')],
   });
   const groups: SettingGroup[] = [

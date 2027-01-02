@@ -585,3 +585,42 @@ test('放行词按保存结果重试，关预设、单独加回、输入加回�
   await preset('树叶').waitFor({ state: 'detached' });
   assert.deepEqual(writes.at(-1), { words: ['小熊'] });
 });
+
+test('本机头像可预设、裁图、还原，退出清理且不写全家形象', async (t) => {
+  const page = await phone(t, 'more');
+  const writes = [];
+  page.on('request', (r) => { if (r.url().includes('/api/brand') && r.method() !== 'GET') writes.push(r.method()); });
+  const open = page.getByRole('button', { name: '更换本机头像' });
+  await page.locator('.more-page a[href="#/account"]').tap();
+  await open.tap();
+  await page.locator('.avatar-options button').first().tap();
+  await open.locator('img').waitFor();
+  await open.tap();
+  const png = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ff8000'; g.fillRect(0, 0, 256, 128);
+    g.fillStyle = '#88ccff'; g.fillRect(128, 0, 128, 128);
+    return c.toDataURL().split(',')[1];
+  });
+  await page.getByRole('dialog', { name: '本机头像' }).locator('input[type=file]').setInputFiles({
+    name: '头像.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64'),
+  });
+  await page.locator('.brand-crop-stage canvas').waitFor();
+  await page.getByRole('button', { name: '保存并应用' }).tap();
+  await open.locator('img[src^="data:image/"]').waitFor();
+  assert.equal(await open.locator('img').evaluate(async (img) => { await img.decode(); return img.naturalWidth; }), 256);
+  await open.tap();
+  await page.getByRole('button', { name: '恢复默认' }).tap();
+  await open.locator('img').waitFor({ state: 'detached' });
+  await open.tap();
+  await page.locator('.avatar-options button').last().tap();
+  const saved = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('trackferry.avatar.')).length);
+  await open.locator('img').waitFor();
+  assert.equal(await saved(), 1);
+  await page.locator('.listen-logout').tap();
+  await open.waitFor({ state: 'detached' });
+  assert.equal(await saved(), 0);
+  assert.deepEqual(writes, []);
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { api, ApiError, type UserDevice } from '../api';
 import { finishHandoffs } from '../handoff';
 import { useSession } from '../session';
+import { Avatar } from './Avatar';
 import { Setting } from './Setting';
 import { timeAgo } from '../copy';
 
@@ -147,7 +148,7 @@ export function MyAccountCard({ onLogout, playerOptions, sessions }: { sessions?
 
   if (playerOptions) return <div className="listen-account">
     <div className="listen-identity">
-      <span aria-hidden="true">{Array.from(user?.name || user?.username || '我')[0]}</span>
+      <Avatar compact />
       <div><strong>{user?.name}</strong><small>{isAdmin ? '管理员' : '家庭成员'}{user?.username && ` · ${user.username}`}</small></div>
     </div>
     {playerOptions(loadDevices)}
@@ -173,6 +174,7 @@ export function MyAccountCard({ onLogout, playerOptions, sessions }: { sessions?
         </>
       }
     >
+      <Avatar />
       {user && (
         <dl className="kv">
           <div><dt>显示名</dt><dd>{user.name}{!isAdmin && <small className="muted">（由管理员修改）</small>}</dd></div>
