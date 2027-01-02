@@ -16,6 +16,8 @@ public sealed partial class PlaylistDetailPage : Page
     private int _loadRequest;
     private IDisposable? _loading;
     private bool _ordered;
+    private FolderListeningPolicy? _policy;
+    private bool? _excluded;
     private ListAboutModel? _about;
     private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
 
@@ -83,6 +85,13 @@ public sealed partial class PlaylistDetailPage : Page
                     _tracks = detail.Tracks;
                     _ordered = detail.Ordered;
                     _about = detail.About;
+                    _policy = detail.Listening;
+                    _excluded = detail.Excluded;
+                    _playlist = _playlist with
+                    {
+                        IsReadOnly = _playlist.IsReadOnly || detail.ReadOnly, CanManage = detail.CanManage ?? _playlist.CanManage,
+                        LastPlayedIndex = -1, LastPlayedTrackId = null, LastPlayedPosition = TimeSpan.Zero
+                    };
                     if (detail.Index >= 0)
                         _playlist = _playlist with { LastPlayedTrackId = _tracks[detail.Index].Id,
                             LastPlayedPosition = detail.Position, LastPlayedIndex = detail.Index };
@@ -131,6 +140,12 @@ public sealed partial class PlaylistDetailPage : Page
             PlayPlaylistBtn.Visibility = playable ? Visibility.Visible : Visibility.Collapsed;
             PushPlaylistBtn.Visibility = playable && _services.CanUseHomeControl ? Visibility.Visible : Visibility.Collapsed;
             PlaylistActions.Visibility = Visibility.Visible;
+            var editable = _playlist.Editable && _services.LiveApiClient != null;
+            PlaylistTrackTable.RemoveFromPlaylist = editable ? RemoveEntryAsync : null;
+            RenameItem.Visibility = _playlist.CanRename ? Visibility.Visible : Visibility.Collapsed;
+            RulesItem.Visibility = _policy != null || _excluded != null ? Visibility.Visible : Visibility.Collapsed;
+            EditButton.Visibility = editable && (_playlist.CanRename || _playlist.Deletable || RulesItem.Visibility == Visibility.Visible)
+                ? Visibility.Visible : Visibility.Collapsed;
             // 和网页、安卓一致：有管理权，且是本地歌单或曲库那边允许删的，才给删除
             DeletePlaylistBtn.Visibility = _services.ActiveRepository is CoreMusicRepository && !_playlist.IsReadOnly && _playlist.CanManage
                 && (_playlist.SourceKind == "local" || _playlist.Deletable) ? Visibility.Visible : Visibility.Collapsed;
@@ -210,6 +225,69 @@ public sealed partial class PlaylistDetailPage : Page
     {
         if (_playlist is null) return;
         await LibraryPage.ExportPlaylistWithPickerAsync(this, _playlist.Id, _playlist.Name);
+    }
+
+    private async Task EditAsync(string title, object content, string submit, Func<HttpTrackFerryApiClient, PlaylistItem, Task<ApiActionResult>> apply)
+    {
+        if (_playlist is not { Editable: true } list || _services.LiveApiClient is not { } api) return;
+        var request = _loadRequest;
+        var scope = _services.SearchScope;
+        bool Current() => request == _loadRequest && scope == _services.SearchScope && api == _services.LiveApiClient;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, RequestedTheme = DialogLook.Theme, CornerRadius = DialogLook.Corner,
+            Title = title, Content = content, PrimaryButtonText = submit, CloseButtonText = "取消"
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !Current()) return;
+        PlaylistActions.IsEnabled = false;
+        try
+        {
+            var result = await apply(api, list);
+            if (!Current()) return;
+            _services.MainWindow?.ShowToast(result.Message);
+            _services.CoreRepository.NotifyPlaylistsChanged();
+            _playlist = null;
+            await LoadPlaylistAsync();
+        }
+        catch (Exception ex) { if (Current()) _services.MainWindow?.ShowToast(ex.Message); }
+        finally { PlaylistActions.IsEnabled = true; }
+    }
+
+    private async void OnRename(object sender, RoutedEventArgs e)
+    {
+        var name = new TextBox { Text = _playlist?.Name ?? "", MaxLength = 40 };
+        await EditAsync("重命名歌单", name, "保存", (api, list) => api.RenamePlaylistAsync(list, name.Text));
+    }
+
+    private Task RemoveEntryAsync(TrackItem song) =>
+        EditAsync("从歌单移除", $"移除《{song.Title}》？曲库文件会保留。", "移除",
+            (api, list) => api.RemovePlaylistEntryAsync(list, song.EntryRef));
+
+    private async void OnRules(object sender, RoutedEventArgs e)
+    {
+        var ordered = new CheckBox { Content = "按顺序播放一次", IsChecked = _policy?.Ordered };
+        var remember = new CheckBox { Content = "跨设备记住播放进度", IsChecked = _policy?.Remember };
+        var byTitle = new CheckBox { Content = "按歌名排序", IsChecked = _policy?.ByTitle };
+        var exclude = new CheckBox { Content = "不参与音乐随机", IsChecked = _excluded };
+        var panel = new StackPanel();
+        if (_policy != null) { panel.Children.Add(ordered); panel.Children.Add(remember); panel.Children.Add(byTitle); }
+        if (_excluded != null) panel.Children.Add(exclude);
+        var scope = _services.SearchScope;
+        await EditAsync("顺序与进度", panel, "保存", async (api, list) =>
+        {
+            var policy = new FolderListeningPolicy(ordered.IsChecked == true, remember.IsChecked == true, byTitle.IsChecked == true);
+            if (_policy != null && policy != _policy)
+            {
+                var result = await api.SetListListeningAsync(list.Id, policy);
+                if (!result.Ok) return new(false, result.Error);
+            }
+            if (_excluded != null && _excluded != exclude.IsChecked && api == _services.LiveApiClient && scope == _services.SearchScope)
+            {
+                var result = await api.SetListRandomExclusionAsync(list.Id, exclude.IsChecked == true);
+                if (!result.Ok) return new(false, result.Error);
+            }
+            return new(true, "已保存");
+        });
     }
 
     private async void OnDeletePlaylistClick(object sender, RoutedEventArgs e)

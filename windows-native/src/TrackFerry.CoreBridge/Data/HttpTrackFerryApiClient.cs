@@ -92,6 +92,16 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             folderProgress: recursive == null ? progress : null);
     }
 
+    public Task<ApiActionResult> RenamePlaylistAsync(PlaylistItem list, string name, CancellationToken ct = default)
+        => list.CanRename && !string.IsNullOrWhiteSpace(name)
+            ? SendJsonAsync(HttpMethod.Patch, $"/api/lists/{Uri.EscapeDataString(list.Id)}", new { name = name.Trim() }, "已重命名", ct)
+            : Task.FromResult(new ApiActionResult(false, "不能重命名这张歌单"));
+
+    public Task<ApiActionResult> RemovePlaylistEntryAsync(PlaylistItem list, string entryRef, CancellationToken ct = default)
+        => list.Editable && !string.IsNullOrWhiteSpace(entryRef)
+            ? SendJsonAsync(HttpMethod.Delete, $"/api/lists/{Uri.EscapeDataString(list.Id)}/items", new { @ref = entryRef }, "已从歌单移除", ct)
+            : Task.FromResult(new ApiActionResult(false, "无法移除这首歌"));
+
     public async Task<(bool Ok, string Error)> SetListListeningAsync(
         string listId,
         FolderListeningPolicy policy,

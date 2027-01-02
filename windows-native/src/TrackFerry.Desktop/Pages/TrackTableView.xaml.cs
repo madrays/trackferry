@@ -430,9 +430,26 @@ public sealed partial class TrackTableView : UserControl
         }
     }
 
+    public Func<TrackItem, Task>? RemoveFromPlaylist { get; set; }
+
+    private void AddRemoveCommand(MenuFlyout menu, TrackItem track)
+    {
+        if (RemoveFromPlaylist is not { } remove || string.IsNullOrEmpty(track.EntryRef)) return;
+        var item = new MenuFlyoutItem { Text = "从歌单移除" };
+        item.Click += async (_, _) => await remove(track);
+        menu.Items.Add(item);
+    }
+
     private async void OnListRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem { CanPlay: true } clicked }) return;
+        if (e.OriginalSource is not FrameworkElement { DataContext: TrackItem clicked }) return;
+        if (!clicked.CanPlay)
+        {
+            var only = new MenuFlyout();
+            AddRemoveCommand(only, clicked);
+            if (only.Items.Count > 0) only.ShowAt(TracksListView, e.GetPosition(TracksListView));
+            return;
+        }
         var searchRevision = _searchRevision;
         if (searchRevision != 0 && !ViewModel.DisplayedTracks.Contains(clicked, ReferenceEqualityComparer.Instance)) return;
         if (!TracksListView.SelectedItems.Contains(clicked))
@@ -544,6 +561,7 @@ public sealed partial class TrackTableView : UserControl
             if (_services.MainWindow is { } window) await window.OpenCommentsDrawerAsync(clicked);
         };
         flyout.Items.Add(commentsItem);
+        if (selected.Count == 1) AddRemoveCommand(flyout, clicked);
 
         var downloadItem = new MenuFlyoutItem { Text = "离线缓存" };
         downloadItem.Click += async (_, _) =>

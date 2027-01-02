@@ -8,6 +8,27 @@ namespace TrackFerry.Desktop.Tests;
 public sealed partial class WindowsPlaybackRegressionTests
 {
     [Fact]
+    public async Task PlaylistManagementUsesEntryReferenceAndReadsRulesAndRights()
+    {
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var list = new PlaylistItem("a", "歌单", "", null, 0, []);
+        Assert.False((await api.RenamePlaylistAsync(list with { SourceKind = "server" }, "新")).Ok);
+        Assert.False((await api.RemovePlaylistEntryAsync(list with { IsReadOnly = true }, "local:7")).Ok);
+        Assert.False((await api.RemovePlaylistEntryAsync(list with { CanManage = false }, "local:7")).Ok);
+        Assert.Empty(_calls);
+        _reply = _ => (200, """{"entries":[],"can_manage":false,"random_excluded":true,"listening":{"ordered":true,"remember":true}}""");
+        Assert.True((await api.RenamePlaylistAsync(list, "新")).Ok);
+        Assert.True((await api.RemovePlaylistEntryAsync(list, "on:demo:1")).Ok);
+        Assert.Contains("DELETE /api/lists/a/items", _calls);
+        using var doc = JsonDocument.Parse(_bodies.Last());
+        Assert.Equal("on:demo:1", doc.RootElement.GetProperty("ref").GetString());
+        var detail = await _repository.GetPlaylistDetailAsync("a");
+        Assert.False(detail.CanManage);
+        Assert.True(detail.Excluded);
+        Assert.Equal(new FolderListeningPolicy(true, true, false), detail.Listening);
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

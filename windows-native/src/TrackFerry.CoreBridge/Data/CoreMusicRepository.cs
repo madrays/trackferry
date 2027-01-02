@@ -1053,13 +1053,22 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (await GetPlaylistDetailAsync(playlistId, ct).ConfigureAwait(false)).Tracks;
     }
 
-    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered, ListAboutModel? About)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
+    public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Ordered, ListAboutModel? About,
+        FolderListeningPolicy? Listening, bool? Excluded, bool? CanManage, bool ReadOnly)> GetPlaylistDetailAsync(string playlistId, CancellationToken ct = default)
     {
-        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, null);
+        if (IsSandboxMode) return (await _fallback.GetPlaylistTracksAsync(playlistId, ct).ConfigureAwait(false), -1, TimeSpan.Zero, false, null, null, null, null, false);
         using var doc = await GetRequiredObjectAsync($"/api/client/v1/playlists/{Uri.EscapeDataString(playlistId)}", ct).ConfigureAwait(false);
         var tracks = ParseCollection(doc.RootElement);
         var (index, position) = ParseResume(doc.RootElement, tracks);
-        return (tracks, index, position, ListeningRule(doc.RootElement, "ordered"), ListAboutModel.From(doc.RootElement));
+        var root = doc.RootElement;
+        bool? Flag(string key) => root.TryGetProperty(key, out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? flag.GetBoolean() : null;
+        var rules = root.TryGetProperty("listening", out var info) && info.ValueKind == JsonValueKind.Object
+            ? new FolderListeningPolicy(ListeningRule(root, "ordered"), ListeningRule(root, "remember"), ListeningRule(root, "by_title")) : null;
+        var readOnly = root.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Object &&
+            (GetBool(list, "read_only") || GetStr(list, "kind") is "mirror" or "chart");
+        return (tracks, index, position, rules?.Ordered == true, ListAboutModel.From(root),
+            rules, Flag("random_excluded"), Flag("can_manage"), readOnly);
     }
 
     public async Task<(IReadOnlyList<TrackItem> Tracks, int Index, TimeSpan Position, bool Remember, bool Ordered, ListAboutModel? About)> GetAlbumDetailAsync(string albumId, CancellationToken ct = default)
