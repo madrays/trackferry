@@ -895,6 +895,16 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        fun playlistBatch(tracks: List<Track>) = PlaylistBatch(tracks, read = { id ->
+            val detail = request("GET", "/api/library/playlists/${encodePathSegment(id)}")
+            val members = playlistMembers(detail)
+            checkCurrent()
+            invalidatePlaylistTracks(setOf(id))
+            members
+        }, send = { ids, songs ->
+            addTracksToPlaylists(ids, songs, this)
+        })
+
         fun acquireWriter(): suspend (String, JSONObject) -> JSONObject {
             val generation = syncGeneration.get()
             return { endpoint, body ->
@@ -2940,6 +2950,6 @@ internal fun playlistSongs(tracks: List<Track>): JSONArray {
         }
         if (seen.add(track.id.removePrefix("online:"))) songs.put(song)
     }
-    require(songs.length() in 1..2000) { "一次请选择 1 到 2,000 首" }
+    require(songs.length() in 1..playlistBatchSize) { "一次请选择 1 到 2,000 首" }
     return songs
 }

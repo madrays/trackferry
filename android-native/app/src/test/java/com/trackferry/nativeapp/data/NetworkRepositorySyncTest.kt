@@ -433,6 +433,29 @@ class NetworkRepositorySyncTest {
     }
 
     @Test
+    fun switchingServersDuringBatchStopsTheNextChunkAndItsRetry() = runBlocking {
+        val base = "http://127.0.0.1:${server.address.port}"
+        val config = AtomicReference(ServerConfig(lanUrl = base, deviceToken = validToken, serverId = serverId))
+        val api = ClientApiService()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = NetworkRepository(filesDir = filesDir, apiService = api, routeSelector = RouteSelector(api),
+            serverConfigProvider = config::get, routeStatusProvider = { RouteStatus(kind = RouteKind.Lan, activeUrl = base, serverId = serverId) }, scope = scope)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        server.createContext("/api/lists/playlist-writes/batch") { ex ->
+            writes.incrementAndGet()
+            config.set(config.get().copy(serverId = "another"))
+            respond(ex, 200, """{"targets":[{"id":"remote","status":"changed","added":2000}]}""")
+        }
+        try {
+            repo.awaitMirror()
+            val sample = SandboxRepository().library.value.tracks.first()
+            val writer = repo.ListSession().playlistBatch(List(2001) { sample.copy(id = (it + 1).toString(), sourceKey = "library") })
+            repeat(2) { assertTrue(writer.submit(listOf("remote")).incomplete) }
+            assertEquals(1, writes.get())
+        } finally { scope.cancel() }
+    }
+
+    @Test
     fun syncsWritesAndReloads35000TracksWithinBudget() = runBlocking {
         val baseUrl = "http://127.0.0.1:${server.address.port}"
         val cfg = ServerConfig(

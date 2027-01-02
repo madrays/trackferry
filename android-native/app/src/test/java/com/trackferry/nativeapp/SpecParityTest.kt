@@ -260,9 +260,11 @@ class SpecParityTest {
         assertTrue(attributes.getOrNull(SpecFont) == (14f to 520))
         rule.onNodeWithText("加入歌单").assertIsNotEnabled()
         rule.onNodeWithText("全选本页").assertHeightIsEqualTo(layout.chipHeightDp).performClick()
-        rule.onNodeWithText("已选 2000 首").assertIsDisplayed()
+        // 跨批写入后，全选本页必须包括第 2001 首，原来的单批上限只约束请求。
+        rule.runOnIdle { assertTrue(selection.count == 2001 && selection.ordered().last().id == "2001") }
+        rule.onNodeWithText("已选 2001 首").assertIsDisplayed()
         rule.onNodeWithText("加入歌单").assertIsEnabled().assertIsDisplayed()
-        for (label in listOf("已选 2000 首", "取消全选", "取消", "加入歌单")) {
+        for (label in listOf("已选 2001 首", "取消全选", "取消", "加入歌单")) {
             val results = mutableListOf<TextLayoutResult>()
             rule.onNodeWithText(label, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
             val result = results.single()

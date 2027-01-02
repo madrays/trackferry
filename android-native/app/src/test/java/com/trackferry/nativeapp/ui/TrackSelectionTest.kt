@@ -10,18 +10,20 @@ class TrackSelectionTest {
     private fun song(id: Int) = Track(id.toString(), "歌$id", "歌手", "", "", "", 0L,
         artwork = ArtworkPalette(Color.Transparent, Color.Transparent, Color.Transparent))
 
-    @Test fun allKeepsPriorPicksUpToLimitAndThenClears() {
+    // 单次请求仍限两千首，多选现在可以跨批，不能把最后几首留在选择之外。
+    @Test fun allIncludesEveryBatchAndThenClears() {
         val selection = TrackSelection()
         selection.enter((1..2002).map(::song))
         selection.toggle(2002)
-        assertFalse(selection.toggleAll())
+        selection.toggleAll()
         assertTrue(selection.full)
-        assertEquals(2000, selection.count)
+        assertEquals(2002, selection.count)
         assertEquals("2002", selection.ordered().last().id)
-        assertFalse(selection.toggle(2001))
-        assertTrue(selection.toggle(2))
-        assertTrue(selection.toggle(2001))
-        assertTrue(selection.toggleAll())
+        selection.toggle(2001)
+        assertFalse(selection.contains(2001))
+        selection.toggle(2001)
+        assertTrue(selection.contains(2001))
+        selection.toggleAll()
         assertEquals(0, selection.count)
         assertFalse(selection.full)
     }
@@ -35,7 +37,7 @@ class TrackSelectionTest {
         selection.toggle(9)
         selection.toggle(5)
         assertEquals(listOf(song(9), song(1)), selection.ordered())
-        assertTrue(selection.toggleAll())
+        selection.toggleAll()
         assertTrue(selection.full)
         assertEquals(listOf(song(9), song(3), song(1)), selection.ordered())
     }

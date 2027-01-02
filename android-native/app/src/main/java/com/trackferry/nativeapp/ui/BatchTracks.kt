@@ -115,7 +115,6 @@ internal class BatchRow(val modifier: Modifier, val enabled: Boolean, val checke
 internal fun batchRow(selection: TrackSelection, track: Track): BatchRow? {
     if (!selection.active) return null
     val id = track.libraryNumber() ?: return BatchRow(Modifier, false, false)
-    val context = LocalContext.current
     val checked by remember(selection, id) { derivedStateOf(structuralEqualityPolicy()) { selection.contains(id) } }
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
@@ -132,7 +131,7 @@ internal fun batchRow(selection: TrackSelection, track: Track): BatchRow? {
         drawRoundRect(fill.value, Offset(-dx, dy), Size(size.width + 2 * dx, size.height - 2 * dy), CornerRadius(L.spaceXlDp.toPx()))
     }.semantics { stateDescription = if (checked) "已选中" else "未选中" }
         .toggleable(checked, interactionSource = interactions, indication = null, role = Role.Checkbox) {
-            if (!selection.toggle(id)) Toast.makeText(context, "一次最多选 2,000 首", Toast.LENGTH_LONG).show()
+            selection.toggle(id)
         }
     return BatchRow(modifier, true, checked)
 }
@@ -180,9 +179,7 @@ internal fun BatchActionBar(selection: TrackSelection) {
     val download: (() -> Unit)? = if (app == null || owner == null || !AdminApiHelper.rememberIsLive(app)) null else ({
         downloading = selection.ordered()
     })
-    BatchBar(selection.count, selection.full, selection.paged, download, onAll = {
-        if (!selection.toggleAll()) Toast.makeText(context, "一次最多选 2,000 首，先加入这些，再选剩下的", Toast.LENGTH_LONG).show()
-    }, onCancel = selection::exit, onAdd = {
+    BatchBar(selection.count, selection.full, selection.paged, download, onAll = selection::toggleAll, onCancel = selection::exit, onAdd = {
         val songs = selection.ordered()
         if (songs.isEmpty()) selection.exit() else pending = songs
     })
@@ -290,22 +287,15 @@ internal fun FolderAddAll(folderId: String, count: Int, enabled: Boolean) {
     var pending by remember(folderId, session, active) { mutableStateOf<List<Track>?>(null) }
     var loading by remember(folderId, session, active) { mutableStateOf(false) }
     fun notify(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-    val limitMessage = "一次最多加入 2,000 首，请进入子目录操作"
     PwaButton(if (loading) "正在读取…" else "加入歌单", small = true, enabled = enabled && !loading, onClick = {
-        if (count > selectionLimit) notify(limitMessage) else {
-            loading = true
-            scope.launch {
-                try {
-                    app.networkRepository.loadFolderDetail(folderId, recursive = true).onSuccess {
-                        val songs = libraryRows(it.tracks).values.toList()
-                        when {
-                            songs.isEmpty() -> notify("没有可加入的曲库歌曲")
-                            songs.size > selectionLimit -> notify(limitMessage)
-                            else -> pending = songs
-                        }
-                    }.onFailure { notify(it.message ?: "暂时读不到这个目录") }
-                } finally { loading = false }
-            }
+        loading = true
+        scope.launch {
+            try {
+                app.networkRepository.loadFolderDetail(folderId, recursive = true).onSuccess {
+                    val songs = libraryRows(it.tracks).values.toList()
+                    if (songs.isEmpty()) notify("没有可加入的曲库歌曲") else pending = songs
+                }.onFailure { notify(it.message ?: "暂时读不到这个目录") }
+            } finally { loading = false }
         }
     })
     if (active) pending?.let { songs ->

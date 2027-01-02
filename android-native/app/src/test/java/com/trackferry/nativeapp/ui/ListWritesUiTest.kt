@@ -76,10 +76,13 @@ class ListWritesUiTest {
                 editing && failing -> { code = 500; """{"message":"歌单拒绝写入"}""" }
                 editing && path.endsWith("/items") -> """{"changed":true}"""
                 editing -> """{"name":"改过的歌单"}"""
+                path == "/api/library/playlists/local~1" -> """{"entries":[],"total":0}"""
                 held -> {
+                    // 批量成功须确认整批首数，失败后先回读原歌单再继续。
                     val id = JSONObject(sent).getJSONArray("ids").getString(0)
+                    val count = JSONObject(sent).optJSONArray("songs")?.length() ?: 1
                     if (failing) """{"targets":[{"id":"$id","name":"测试歌单","status":"failed","message":"写不进去"}]}"""
-                    else """{"targets":[{"id":"$id","name":"测试歌单","status":"changed","added":1}]}"""
+                    else """{"targets":[{"id":"$id","name":"测试歌单","status":"changed","added":$count}]}"""
                 }
                 else -> "{}"
             }.toByteArray()

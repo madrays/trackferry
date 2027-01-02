@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.errorInk
@@ -206,10 +207,12 @@ internal class PlaylistWrite(
     private val sources: Map<String, String>,
     private val autoScan: Boolean?,
 ) {
+    private val batch = if (!single && tracks.all { it.libraryNumber() != null }) session.playlistBatch(tracks) else null
+
     suspend fun submit(ids: List<String>, previous: WriteResults? = null): Boolean {
         if (!session.current()) return false
         val reply = playbackResult {
-            app.networkRepository.addTracksToPlaylists(ids, tracks, session, single, sources)
+            batch?.submit(ids) ?: app.networkRepository.addTracksToPlaylists(ids, tracks, session, single, sources)
         }.getOrElse { e ->
             WriteResults(ids.map { WriteTarget(it, "", "unconfirmed", e.message ?: "未收到有效的写入结果") })
         }
