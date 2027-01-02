@@ -54,6 +54,10 @@ class AmbientContrastTest {
                 for (ink in colors) assertTrue("$base $ink", (base.luminance() + .05f) / (ink.luminance() + .05f) >= 4.5f)
             }
             assertTrue(frost(Color.Black).luminance() > .65f)
+            val night = frosted(cover, day = false)
+            val light = frosted(cover, day = true)
+            assertTrue(Color(night.getPixel(0, 0)).luminance() < .10f)
+            assertTrue(Color(light.getPixel(0, 0)).luminance() > .65f)
         } finally { ScreenSettings.chooseLight(app, false); host.close() }
     }
 
