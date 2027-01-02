@@ -60,39 +60,52 @@ class ReplayGainTest {
         val processor = TrackFerryPcmProcessor(dsp) { settings.normalizeVolume.value }
         val output = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, _, _ -> null } as AudioSink
         val sink = SpectrumSink(output, PlaybackStore(), processor)
+        // 48 kHz 的原生限幅器保留 95 帧前视。切开关不会丢掉之前已交给它的声音。
+        val latency = if (com.trackferry.nativeapp.core.TfCoreBridge.isNativeAvailable) 95 else 0
+        var prior: Int? = null
         fun start(metadata: Metadata?) {
+            prior = null
             sink.configure(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setMetadata(metadata).build(), 0, null)
             processor.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
             processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         }
-        fun sample(): Int {
+        fun checkBlock(expected: Int) {
             val pcm = ByteBuffer.allocateDirect(1024).order(ByteOrder.nativeOrder())
             repeat(512) { pcm.putShort(1000) }
             pcm.flip()
             processor.queueInput(pcm)
-            return processor.output.short.toInt()
+            val samples = processor.output
+            val previous = prior
+            if (previous != null) repeat(latency) { assertEquals(previous, samples.short.toInt()) }
+            assertEquals(512 - latency, samples.remaining() / 2)
+            repeat(512 - latency) { assertEquals(expected, samples.short.toInt()) }
+            prior = expected
         }
         start(Metadata(album, albumPeak))
-        assertEquals(1000, sample())
+        checkBlock(1000)
         settings.saveNormalizeVolume(true)
         assertTrue(AppPreferences(app).normalizeVolume.value)
-        assertTrue(sample() in 500..502)
+        checkBlock(501)
         dsp.setBypassed(true)
-        assertEquals(1000, sample())
+        checkBlock(1000)
         dsp.setBypassed(false)
         start(null)
-        assertEquals(1000, sample())
+        checkBlock(1000)
         val old = AudioItem()
         val next = AudioItem()
         fun format(item: AudioItem) = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setCustomData(item).build()
         sink.configure(format(old), 0, null)
         old.serverGain = 0.25f
-        assertEquals(250, sample())
+        checkBlock(250)
         sink.configure(format(next), 0, null)
         old.serverGain = 2f
-        assertEquals(1000, sample())
+        checkBlock(1000)
         next.serverGain = 0.5f
-        assertEquals(500, sample())
+        checkBlock(500)
+        processor.queueEndOfStream()
+        val tail = processor.output
+        assertEquals(latency * 2, tail.remaining())
+        repeat(latency) { assertEquals(500, tail.short.toInt()) }
         processor.reset()
     }
 }
