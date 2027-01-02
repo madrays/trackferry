@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsSelected
+import com.trackferry.nativeapp.ui.SongFilter
+import com.trackferry.nativeapp.ui.SongFilters
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -157,6 +160,25 @@ class SpecParityTest {
         shared.performClick()
         rule.onNodeWithTag("appUpdate.dialog", useUnmergedTree = true).assertIsDisplayed()
         rule.runOnIdle { assertTrue(!library) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun songFiltersShareABaselineAndKeepTheActiveSelection() {
+        val filter = androidx.compose.runtime.mutableStateOf(SongFilter.All)
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                Box(Modifier.width(320.dp)) { SongFilters(filter.value, 18, "全部") { filter.value = it } }
+            }
+        }
+        val row = rule.onNodeWithTag("songs.filter.All").fetchSemanticsNode().boundsInRoot
+        for (option in SongFilter.entries) {
+            val tab = rule.onNodeWithTag("songs.filter.${option.name}")
+            tab.performScrollTo().assertIsDisplayed().performClick()
+            tab.assertIsSelected()
+            assertTrue(tab.fetchSemanticsNode().boundsInRoot.center.y == row.center.y)
+            rule.runOnIdle { assertTrue(filter.value == option) }
+        }
     }
 
     private val spec: JSONObject by lazy {

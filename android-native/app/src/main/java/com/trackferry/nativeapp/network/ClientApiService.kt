@@ -2510,8 +2510,11 @@ class ClientApiService(
                             streamUrl = null,
                             dead = why ?: "暂不可播",
                         )
-                    } else parsedTrack
-                    add(ChartItem(rank = rank, delta = 0, track = track, state = state, why = why))
+                    } else parsedTrack.copy(
+                        restricted = parsedTrack.restricted || itemObj.optBoolean("restricted"),
+                        dead = parsedTrack.dead.ifBlank { itemObj.optString("dead") },
+                    )
+                    add(ChartItem(rank = rank, delta = 0, track = track, state = state, why = why, ref = itemObj.optString("ref")))
                 }
             }
             val summaryObj = obj.optJSONObject("summary")
@@ -2531,6 +2534,8 @@ class ClientApiService(
                 items = items,
                 key = key,
                 summary = summary,
+                completeEntries = obj.has("entries") && (summary?.total ?: obj.optInt("total", items.size)) == items.size &&
+                    (0 until arr.length()).all { arr.optJSONObject(it)?.has("state") == true },
                 about = ListAbout.from(obj),
             )
         }

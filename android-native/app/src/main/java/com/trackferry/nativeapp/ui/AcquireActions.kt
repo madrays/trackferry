@@ -146,7 +146,7 @@ internal fun TrackFerryApp.singleReceipt(title: String, task: JSONObject, transf
 }
 
 @Composable
-internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, filtered: List<AcquireSong>? = null) {
+internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, filtered: List<AcquireSong>? = null, complete: Boolean = true) {
     val app = LocalContext.current.applicationContext as? TrackFerryApp ?: return
     val session = LocalListSession.current ?: return
     val transfers = LocalTransfers.current
@@ -161,7 +161,7 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
     if (open) {
         var entire by remember { mutableStateOf(false) }
         val rows = if (entire) all else filtered ?: all
-        val source = if (filtered == null || entire) id else null
+        val source = if (complete && (filtered == null || entire)) id else null
         var overview by remember { mutableStateOf<JSONObject?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
         var attempt by remember { mutableIntStateOf(0) }
@@ -176,7 +176,7 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
         }
         UpdateDialog(name, { open = false }) {
             if (filtered != null) {
-                val scope = when (id.substringBefore(':')) {
+                val scope = if (!complete) "本页" else when (id.substringBefore(':')) {
                     "chart" -> "全榜"
                     "album" -> "整张专辑"
                     "artist" -> "全部歌曲"
@@ -190,7 +190,7 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
                 if (!allowed) {
                     if (error == null) PlaybackSpinner() else ListenOption("$error · 重试") { attempt++ }
                 }
-                CollectionActions(plan, allowed, transfers.busy,
+                CollectionActions(plan, allowed, transfers.busy, complete = complete,
                     onAcquire = { open = false; transfers.submit(name, source, plan) },
                     onSettings = { open = false; transfers.settings() },
                     onDownload = { open = false; download = plan.downloads })
@@ -204,11 +204,11 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
 
 @Composable
 internal fun CollectionActions(plan: AcquirePlan, allow: Boolean, busy: Boolean,
-    onAcquire: () -> Unit, onSettings: () -> Unit, onDownload: () -> Unit) {
+    onAcquire: () -> Unit, onSettings: () -> Unit, onDownload: () -> Unit, complete: Boolean = true) {
     var confirm by remember(plan) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().spec("acquire.actions")) {
         if (allow) when {
-            plan.songs.isEmpty() -> QueueNote(plan.skipped.ifBlank { "没有可提交的歌曲" })
+            plan.songs.isEmpty() -> QueueNote(if (complete) plan.skipped.ifBlank { "没有可提交的歌曲" } else "本页没有可提交的歌曲")
             !plan.ready -> ListenOption("设置转存", forward = true, action = onSettings)
             else -> ListenOption(if (busy) "提交中…" else acquireLabel(plan), enabled = !busy, tag = "acquire.library",
                 forward = true) { confirm = true }
