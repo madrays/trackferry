@@ -129,10 +129,10 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Theory]
-    [InlineData("online:kuwo:99", "/api/library/online/favorite", false)]
-    [InlineData("42", "/api/library/tracks/42/favorite", false)]
-    [InlineData("online:kuwo:99", "/api/library/online/favorite", true)]
-    public async Task MultiLocationPartialFailureRetriesOnlyFailedTargetViaPut(string id, string endpoint, bool remains)
+    [InlineData("online:kuwo:99", false)]
+    [InlineData("42", false)]
+    [InlineData("online:kuwo:99", true)]
+    public async Task MultiLocationPartialFailureRetriesOnlyFailedTargetViaPut(string id, bool remains)
     {
         var track = await SampleTrackAsync(id, sourceKey: id == "42" ? "library" : "kuwo");
         using var audio = new SynthFallbackAudioEngine();
@@ -140,12 +140,17 @@ public sealed partial class WindowsPlaybackRegressionTests
         await store.PrepareQueueAsync([track]);
 
         var puts = 0;
-        _reply = path => ReadingFavorite ? FavoriteRead(path, track, puts == 0 ? ["local", "feiniu"] : ["feiniu"])
-            : path != endpoint ? (404, "{}") : _calls.Last().Split(' ')[0] switch
+        // 在线歌入库后，全部移除与失败重试都必须锁定同一编号。
+        var libraryTrack = track with { Id = "42" };
+        _reply = path => _calls.Last() switch
         {
-            "PUT" when ++puts == 1 =>
+            "GET /api/library/online/favorite" => FavoriteRead(path, track, "local", "feiniu"),
+            "GET /api/client/v1/favorites" when id != "42" && puts == 0 =>
+                (200, """{"total":1,"entries":[{"ref":"on:kuwo:99","track":{"id":42},"locations":[{"id":"local"},{"id":"feiniu"}]}]}"""),
+            _ when ReadingFavorite => FavoriteRead(path, libraryTrack, puts == 0 ? ["local", "feiniu"] : ["feiniu"]),
+            "PUT /api/library/tracks/42/favorite" when ++puts == 1 =>
                 (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"},{"id":"feiniu","name":"飞牛音乐","status":"failed","message":"连不上飞牛"}]}"""),
-            "PUT" =>
+            "PUT /api/library/tracks/42/favorite" =>
                 (200, JsonSerializer.Serialize(new { favorite = remains, targets = new[] { new { id = "feiniu", status = "changed" } } })),
             _ => (404, "{}")
         };
@@ -153,13 +158,13 @@ public sealed partial class WindowsPlaybackRegressionTests
         var ask = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
 
-        var partial = await store.SubmitFavoriteWriteAsync(track, desired: false, targets: null);
+        var partial = await store.SubmitFavoriteWriteAsync(track, desired: false, targets: null, previous: ask);
         Assert.Equal(FavoriteStepKind.NeedsRetry, partial.Kind);
         Assert.True(partial.IsFavorite);
         Assert.Equal(["feiniu"], partial.Outcome!.FailedIds);
         using (var firstBody = JsonDocument.Parse(_bodies.Last()))
         {
-            if (id != "42") Assert.Equal("kuwo:99", firstBody.RootElement.GetProperty("key").GetString());
+            Assert.False(firstBody.RootElement.TryGetProperty("key", out _));
             Assert.False(firstBody.RootElement.GetProperty("on").GetBoolean());
             Assert.False(firstBody.RootElement.TryGetProperty("targets", out _));
         }
@@ -173,7 +178,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.DoesNotContain(_calls, c => c.StartsWith("DELETE "));
         using (var retryBody = JsonDocument.Parse(_bodies.Last()))
         {
-            if (id != "42") Assert.Equal("kuwo:99", retryBody.RootElement.GetProperty("key").GetString());
+            Assert.False(retryBody.RootElement.TryGetProperty("key", out _));
             Assert.False(retryBody.RootElement.GetProperty("on").GetBoolean());
             Assert.Equal(["feiniu"], retryBody.RootElement.GetProperty("targets").EnumerateArray().Select(x => x.GetString()!).ToArray());
         }
@@ -462,6 +467,85 @@ public sealed partial class WindowsPlaybackRegressionTests
 
     private const string ConvertedFavorite = """{"total":1,"entries":[{"ref":"on:demo:7","track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}]}""";
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConvertedOnlineRemovalStaysOnTheVerifiedRecordingWhenTheOnlineKeyDisappears(bool rejected)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        await store.PrepareQueueAsync([track]);
+        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly : ConvertedFavorite);
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+
+        // 另一台设备撤了本地。按歌名和歌手查会选到 43，选择框里确认的是 42。
+        var emby = new HashSet<int> { 42, 43 };
+        _calls.Clear();
+        _reply = path =>
+        {
+            if (path.EndsWith("/favorites"))
+                return (200, JsonSerializer.Serialize(new { total = emby.Count, entries = emby.Select(id => new
+                {
+                    track = new { id, title = track.Title, artist = track.ArtistName, duration_ms = id == 42 ? 180000 : 240000 },
+                    locations = new[] { new { id = "emby" } }
+                }) }));
+            if (ReadingFavorite) return (200, """{"favorite":false,"locations":null}""");
+            if (path == "/api/library/tracks/42/favorite" && rejected) return (404, """{"message":"歌曲已移除"}""");
+            emby.Remove(path == "/api/library/tracks/42/favorite" ? 42 : 43);
+            return (200, """{"favorite":false,"targets":[{"id":"emby","status":"changed"}]}""");
+        };
+        var result = await store.SubmitFavoriteWriteAsync(track, false, ["emby"], "Emby", previous: ask);
+        Assert.Contains(43, emby);
+        Assert.Equal(rejected, emby.Contains(42));
+        Assert.Equal(rejected ? FavoriteStepKind.Failed : FavoriteStepKind.Completed, result.Kind);
+        Assert.Equal(rejected, store.CurrentTrack!.IsFavorite);
+        Assert.Equal("GET /api/library/tracks/42/favorite", _calls.First());
+        Assert.Equal("PUT /api/library/tracks/42/favorite", Assert.Single(_calls, call => !call.StartsWith("GET ")));
+        using var body = JsonDocument.Parse(_bodies.Last());
+        Assert.False(body.RootElement.GetProperty("on").GetBoolean());
+        Assert.False(body.RootElement.TryGetProperty("key", out _));
+        Assert.Equal("emby", Assert.Single(body.RootElement.GetProperty("targets").EnumerateArray()).GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConvertedOnlineLocalRemovalChecksUnchangedOnOlderServers(bool stillLocal)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        const string local = """{"total":1,"entries":[{"ref":"on:demo:7","track":{"id":42},"locations":[{"id":"local"}]}]}""";
+        _reply = path => !ReadingFavorite ? (200, """{"favorite":false,"targets":[{"id":"local","status":"unchanged"}]}""")
+            : path.EndsWith("/favorite") ? (200, LocalOnly)
+            : (200, stillLocal || !_calls.Any(c => c.StartsWith("PUT ")) ? local : EmptyFavorites);
+
+        var result = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(stillLocal, result.IsFavorite);
+        Assert.Equal(stillLocal ? FavoriteStepKind.NeedsRetry : FavoriteStepKind.Completed, result.Kind);
+        if (stillLocal) Assert.Equal(["local"], result.Outcome!.FailedIds);
+        Assert.Equal("PUT /api/library/tracks/42/favorite", Assert.Single(_calls, call => !call.StartsWith("GET ")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownRecordingCannotRemoveRemoteFavoritesByName(bool all)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        _reply = path => FavoriteRead(path, track, "local", "emby");
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        var result = await store.SubmitFavoriteWriteAsync(track, false, all ? null : ["emby"], previous: ask);
+        Assert.Equal(FavoriteStepKind.Failed, result.Kind);
+        Assert.True(result.IsFavorite);
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
+
     [Fact]
     public async Task ConvertedOnlineFavoriteRechecksThePickedLocationBeforeWriting()
     {
@@ -474,7 +558,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(["local", "emby"], ask.Choices!.Select(l => l.Id));
 
         // 对话框打开后，另一端已经移除了本地。旧选择不能改到仍保留的曲库。
-        _reply = path => FavoriteRead(path, track, "emby");
+        _reply = path => FavoriteRead(path, track with { Id = "42" }, "emby");
         var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], previous: ask);
         Assert.Equal(FavoriteStepKind.Failed, result.Kind);
         Assert.True(result.IsFavorite);
@@ -515,7 +599,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(remains, _repository.IsTrackFavorited(track));
         var writes = _calls.Where(c => !c.StartsWith("GET "));
         if (removedElsewhere) Assert.Empty(writes);
-        else Assert.Equal("PUT /api/library/online/favorite", Assert.Single(writes));
+        else Assert.Equal("PUT /api/library/tracks/42/favorite", Assert.Single(writes));
     }
 
     [Fact]
@@ -542,8 +626,9 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(FavoriteStepKind.Completed, retry.Kind);
         Assert.False(retry.IsFavorite);
         Assert.Equal(2, writes);
+        Assert.All(_calls.Where(call => !call.StartsWith("GET ")), call => Assert.Equal("PUT /api/library/tracks/42/favorite", call));
         using var sent = JsonDocument.Parse(_bodies.Last());
-        Assert.Equal("demo:7", sent.RootElement.GetProperty("key").GetString());
+        Assert.False(sent.RootElement.TryGetProperty("key", out _));
         Assert.Equal("emby", Assert.Single(sent.RootElement.GetProperty("targets").EnumerateArray()).GetString());
     }
 

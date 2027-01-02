@@ -1214,7 +1214,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var key = CurrentServerKey();
         var favKey = StripOnlinePrefix(trackId);
         if (link != null && link.OnlineKey != favKey) throw new InvalidOperationException("歌曲已切换，请重新操作");
-        var path = long.TryParse(trackId, out var numericId) && numericId > 0
+        var path = long.TryParse(link?.LibraryId ?? trackId, out var numericId) && numericId > 0
             ? $"/api/library/tracks/{numericId}/favorite"
             : $"/api/library/online/favorite?key={Uri.EscapeDataString(favKey)}";
         using var doc = await GetRequiredObjectAsync(path, ct).ConfigureAwait(false);
@@ -1325,7 +1325,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             (targets is { Count: 0 } || reqTargets.Except(before.Locations.Select(l => l.Id)).Any())))
             return new(false, before.IsFavorite, [], "收藏位置已变化，请重新选择");
         var key = CurrentServerKey();
-        var isLib = long.TryParse(trackId, out var numId) && numId > 0;
+        // 在线接口会按歌名和歌手重新选曲。撤销沿用本次核实的编号，原在线键仍用于同步红心。
+        var targetId = favorite ? trackId : before.TrackLink?.LibraryId ?? trackId;
+        var isLib = long.TryParse(targetId, out var numId) && numId > 0;
+        if (!favorite && !isLib && reqTargets is not ["local"])
+            return new(false, before.IsFavorite, [], "无法确认曲库中的录音，请从收藏页选择对应版本后再试");
         var favKey = StripOnlinePrefix(trackId);
         // v1.21.0～1.21.2 的 DELETE 可能漏报部分失败。有位置时全撤也走逐项回执的 PUT。
         var usePut = reqTargets.Length > 0 || (!favorite && before.Locations.Count > 0);
@@ -1350,14 +1354,21 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (!outcome.Confirmed) return outcome;
         if (usePut && outcome.Targets.Count == 0) return new(false, !favorite, [], "未收到收藏位置的更新结果");
 
-        // 添加只看回执。移除后总红心可能漏掉尚未扫入的远端，读不全时保留未撤的位置。
-        if (!favorite && !outcome.IsFavorite && before.Locations.ExceptBy(
-            outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => t.Id), l => l.Id).Any())
+        // 旧服按编号移除时可能漏掉本地的在线记录，回执却说无需改动。
+        var checkLocal = !favorite && before.TrackLink != null && before.Locations.Any(l => l.Id == "local") &&
+            outcome.Targets.Any(t => t is { Id: "local", Status: "unchanged" });
+        // 总红心也可能漏掉尚未扫入的远端。两种情况共用一次实时复核。
+        var checkRemaining = !favorite && !outcome.IsFavorite && before.Locations.ExceptBy(
+            outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => t.Id), l => l.Id).Any();
+        if (checkLocal || checkRemaining)
         {
-            bool remains;
-            try { remains = (await ReadLiveFavoriteAsync(session, favKey, ct, before.TrackLink).ConfigureAwait(false)).IsFavorite; }
-            catch (InvalidOperationException) when (session == SessionKey) { remains = true; }
-            outcome = outcome with { IsFavorite = remains };
+            FavoriteState? live;
+            try { live = await ReadLiveFavoriteAsync(session, favKey, ct, before.TrackLink).ConfigureAwait(false); }
+            catch (InvalidOperationException) when (session == SessionKey) { live = null; }
+            outcome = outcome with { IsFavorite = outcome.IsFavorite || live?.IsFavorite != false };
+            if (checkLocal && (live == null || live.Locations.Any(l => l.Id == "local")))
+                outcome = outcome with { Targets = outcome.Targets.Select(t => t.Id == "local"
+                    ? t with { Status = "unconfirmed", Message = "未能确认本地收藏已移除，请刷新后核对" } : t).ToArray() };
         }
         await RecordConfirmedFavoriteAsync(session, key, trackId, outcome.IsFavorite, ct).ConfigureAwait(false);
         return outcome;
