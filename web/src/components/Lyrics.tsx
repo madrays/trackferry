@@ -10,7 +10,7 @@ import { translationRows, lineAt, parseLRC, plainLyrics, progressOf, restAt, typ
 import { Fish } from './Fish';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
-import type { MediaRange } from '../media-clock';
+import { touchSeek, type MediaRange } from '../media-clock';
 
 export interface Words {
   lines: Line[];
@@ -657,6 +657,10 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   const [hint, setHint] = useState<string | null>(null);
   const bar = useRef<HTMLDivElement>(null);
   const grip = useRef<number | null>(null);
+  const fine = useRef<ReturnType<typeof touchSeek> | null>(null);
+  const point = (e: React.PointerEvent, released = false) => fine.current?.(
+    turned ? e.clientY : e.clientX, turned ? e.clientX : e.clientY, released,
+  ) ?? under(e);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const f = () => setAt(position(now));
@@ -677,7 +681,7 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
   const under = (e: React.PointerEvent) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, turned ? (e.clientY - r.top) / Math.max(1, r.height) : (e.clientX - r.left) / Math.max(1, r.width))) * total!; };
   const noticeReason = locked ? (unseekableReason || '当前音频暂不支持拖动进度') : loading ? (unseekableReason || '正在缓冲，稍候即可拖动') : '';
   const down = (e: React.PointerEvent) => {
-    if (e.button) return;
+    if (e.button || grip.current !== null) return;
     if (!can) {
       if (total && noticeReason) {
         e.stopPropagation();
@@ -690,10 +694,15 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
     e.stopPropagation();
     grip.current = e.pointerId;
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic or unsupported capture */ }
-    setDrag(under(e));
+    if (e.pointerType === 'touch') {
+      const rect = e.currentTarget.getBoundingClientRect();
+      fine.current = touchSeek(aim ?? here, turned ? e.clientX : e.clientY, turned ? e.clientY : e.clientX,
+        turned ? rect.height : rect.width, total);
+    }
+    setDrag(point(e));
   };
   const move = (e: React.PointerEvent) => {
-    if (grip.current === e.pointerId) setDrag(under(e));
+    if (can && grip.current === e.pointerId) setDrag(point(e));
     else if (can && e.pointerType === 'mouse') setHover(under(e));
   };
   const up = (e: React.PointerEvent) => {
@@ -701,7 +710,8 @@ export function Progress({ now, total, seek, aim, buffered = [], estimated = fal
     grip.current = null;
     setDrag(null);
     setHover(null);
-    if (e.type === 'pointerup') seek?.(under(e));
+    if (e.type === 'pointerup' && can) seek(point(e, true));
+    fine.current = null;
   };
   const key = (e: React.KeyboardEvent) => {
     if (!can) return;

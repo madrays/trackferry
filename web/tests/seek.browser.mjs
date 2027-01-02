@@ -343,6 +343,26 @@ await check('键盘和拖动：各键的步子不变，拖动时只预览，松�
   assert.ok(Math.abs(await at() - 45000) < 1500, String(await at()));
 });
 
+await check('手指离开轨道后细调，松手只提交一次，取消不提交', async ({ tab }) => {
+  const p = await tab();
+  await p.evaluate(() => remote(false, true));
+  const bar = p.locator('aside [role=slider]');
+  const r = await bar.boundingBox();
+  const touch = (name, x, dy = 0) => bar.dispatchEvent(name, { pointerType: 'touch', pointerId: 9, button: 0,
+    clientX: r.x + x * r.width, clientY: r.y + dy });
+  await touch('pointerdown', .2);
+  await touch('pointermove', .2, 96);
+  await touch('pointermove', .6, 96);
+  assert.equal(await p.evaluate(() => window.hit), undefined);
+  await touch('pointercancel', .6, 96);
+  assert.equal(await p.evaluate(() => window.hit), undefined);
+  await touch('pointerdown', .2);
+  await touch('pointermove', .2, 96);
+  await touch('pointerup', .6, 96);
+  const hit = await p.evaluate(() => window.hit);
+  assert.ok(Math.abs(hit - 10250) < 100, String(hit));
+});
+
 await browser.close();
 if (failed.length) { console.error(`${failed.length} 项没过`); process.exit(1); }
 console.log('进度条和断点：加载中拖动、暂停、离开、多页、接力、出错重试都对');

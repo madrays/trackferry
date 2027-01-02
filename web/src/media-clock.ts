@@ -31,3 +31,17 @@ export function seekPoint(ranges: readonly MediaRange[], wanted: number): number
   }
   return closest;
 }
+
+/** 手指在轨道上按 1:1 拖动，离开后只缩小本次横移量，不重算已经拖过的距离。 */
+export function touchSeek(start: number, across: number, along: number, size: number, total: number) {
+  let previous = along, value = start, moved = false;
+  return (x: number, y: number, released = false) => {
+    const distance = Math.abs(y - across);
+    moved ||= Math.abs(x - along) > 4 || distance > 4;
+    if (!moved) return released ? null : value; // 轻点仍按落点定位
+    const speed = Math.max(.05, 1 / (1 + Math.max(0, distance - 24) / 24) ** 2);
+    value = Math.max(0, Math.min(total, value + (x - previous) * speed * total / Math.max(1, size)));
+    previous = x;
+    return value;
+  };
+}
