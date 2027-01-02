@@ -1045,19 +1045,14 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                 Column(
                     Modifier.weight(1f).fillMaxHeight(),
                 ) {
-                    // 1. 顶区：歌名贴左，来源真 Logo 与音质徽标紧贴歌名右侧同行展示；下方左对齐歌手·专辑
+                    // 1. 顶区：歌名贴左，来源与音质能放下就贴在歌名右侧；下方左对齐歌手·专辑
                     Column(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        PlaybackInfo(from, quality, short, Modifier.fillMaxWidth(), home = true) {
                             FitText(
                                 playback.title,
-                                Modifier.weight(1f, fill = false),
                                 color = Ink,
                                 fontFamily = FontFamily.SansSerif,
                                 fontSize = if (short) 24.sp else 30.sp,
@@ -1065,33 +1060,6 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = (-.4).sp,
                             )
-                            from?.let {
-                                SourceTag(
-                                    it.source,
-                                    it.origin,
-                                    modifier = Modifier.widthIn(max = if (short) 130.dp else 175.dp),
-                                    size = if (short) 15.dp else 17.dp,
-                                    text = if (short) 11.5.sp else 13.sp,
-                                    color = Ink.copy(alpha = .76f),
-                                    brand = it.brand,
-                                    label = it.label,
-                                )
-                            }
-                            quality?.let { q ->
-                                val badgeShape = RoundedCornerShape(6.dp)
-                                Text(
-                                    q.shown,
-                                    Modifier
-                                        .clip(badgeShape)
-                                        .border(1.dp, Ink.copy(alpha = .24f), badgeShape)
-                                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                    color = when (q.tier) { "hires", "lossless" -> Accent; else -> Ink.copy(alpha = .74f) },
-                                    fontSize = if (short) 10.5.sp else 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
                         }
                         val meta = listOf(playback.artist, playback.album).filter { it.isNotBlank() }.joinToString("  ·  ")
                         if (meta.isNotEmpty()) {

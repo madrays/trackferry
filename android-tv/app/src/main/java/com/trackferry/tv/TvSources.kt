@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -243,10 +245,54 @@ internal fun SourceTag(
     color: Color = Muted,
     brand: String = "",
     label: String = "",
+    wrap: Boolean = false,
 ) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         SourceIcon(source, origin, size, brand = brand)
-        FitText(label.ifBlank { tvSourceName(source, origin) }, color = color, fontSize = text)
+        val name = label.ifBlank { tvSourceName(source, origin) }
+        if (wrap) Text(name, color = color, fontSize = text, lineHeight = text * 1.3f, fontWeight = FontWeight.Medium)
+        else FitText(name, color = color, fontSize = text)
+    }
+}
+
+/** 播放页、跟随和首页共用。整组来源和音质优先同行，组内放不下再分行。 */
+@Composable
+internal fun PlaybackInfo(
+    from: PlayedFrom?, quality: TvTech?, short: Boolean,
+    modifier: Modifier = Modifier, home: Boolean = false,
+    leading: @Composable () -> Unit,
+) {
+    FlowRow(
+        modifier, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        leading()
+        if (from == null && quality == null) return@FlowRow
+        val font = when { short -> 12.sp; home -> 13.sp; else -> 14.sp }
+        val icon = when { short -> 16.dp; home -> 17.dp; else -> 20.dp }
+        val shape = RoundedCornerShape(icon / 2 + 5.dp)
+        val ink = Ink
+        val tint = if (quality?.tier == "hires" || quality?.tier == "lossless") Accent else ink
+        FlowRow(
+            Modifier.clip(shape).background(tint.copy(alpha = .10f)).border(1.dp, ink.copy(alpha = .08f), shape)
+                .padding(start = if (from == null) 10.dp else 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (from != null) SourceTag(
+                from.source, from.origin, brand = from.brand, label = from.label, wrap = true,
+                size = icon, text = font, color = ink.copy(alpha = .84f),
+            )
+            if (quality != null) Text(
+                quality.shown, color = ink, fontSize = font, lineHeight = font * 1.3f, fontWeight = FontWeight.SemiBold,
+                modifier = if (from == null) Modifier else Modifier.drawBehind {
+                    // 换行后分隔线落在左边缘外。
+                    val x = -7.dp.toPx()
+                    val half = 6.dp.toPx()
+                    drawLine(ink.copy(alpha = .24f), Offset(x, center.y - half), Offset(x, center.y + half), 1.dp.toPx())
+                },
+            )
+        }
     }
 }
 

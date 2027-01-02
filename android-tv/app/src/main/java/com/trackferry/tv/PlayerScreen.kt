@@ -696,7 +696,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                                 close()
                             }
                         } else {
-                            // 歌名一行，歌手、专辑和音质一行，其余都给歌词。
+                            // 矮车机仍给歌词留位置，只保留歌名和完整的来源、音质。
                             FitText(playback.title.ifBlank { "等待播放" }, Modifier.padding(top = if (short) 2.dp else 8.dp), color = Ink, fontFamily = FontFamily.SansSerif,
                                 fontSize = when { short -> 24.sp; compact -> 30.sp; else -> 44.sp }, lineHeight = when { short -> 29.sp; compact -> 36.sp; else -> 52.sp },
                                 fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
@@ -705,27 +705,10 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                             val quality = playback.playedQuality(stored)
                             // 在线歌显示原始平台（Subsonic 叠右下角角标）；曲库歌按 /api/tech 标出真实存放来源（飞牛/文件夹/媒体服务器/曲库）
                             val from = playedFrom(onlineKey, playback.source, playback.origin, stored)
-                            if (!low && (credit.isNotBlank() || quality != null || from != null)) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (credit.isNotBlank()) FitText(credit, Modifier.weight(1f, fill = false), color = Ink.copy(alpha = .70f),
-                                    fontSize = if (short) 14.sp else 18.sp)
-                                from?.let {
-                                    SourceTag(
-                                        it.source,
-                                        it.origin,
-                                        modifier = Modifier.widthIn(max = if (short) 150.dp else 210.dp),
-                                        size = if (short) 16.dp else 20.dp,
-                                        text = if (short) 12.sp else 14.sp,
-                                        color = Ink.copy(alpha = .72f),
-                                        brand = it.brand,
-                                        label = it.label,
-                                    )
-                                }
-                                // 音质贴在歌手后面，歌手再长也只截歌手，音质整段留着
-                                quality?.let { q ->
-                                    Text(q.shown, Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, Ink.copy(alpha = .22f), RoundedCornerShape(6.dp))
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                        color = if (q.tier == "hires" || q.tier == "lossless") Accent else Ink.copy(alpha = .72f),
-                                        fontSize = if (short) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            if ((!low && credit.isNotBlank()) || quality != null || from != null) {
+                                PlaybackInfo(from, quality, short, Modifier.padding(top = 4.dp)) {
+                                    if (!low && credit.isNotBlank()) FitText(credit, color = Ink.copy(alpha = .70f),
+                                        fontSize = if (short) 14.sp else 18.sp)
                                 }
                             }
                             LyricFlow(lyrics, index, position, offset, loadingLyrics, tone, Modifier.weight(1f).fillMaxWidth().padding(top = if (short) 6.dp else 14.dp),
