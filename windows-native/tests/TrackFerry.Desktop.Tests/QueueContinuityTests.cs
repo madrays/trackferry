@@ -77,6 +77,30 @@ public sealed class QueueContinuityTests
     }
 
     [Fact]
+    public async Task QueueChangesInvalidateConfirmationAndLaterSplitWrites()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        var rows = Enumerable.Range(1, 2001).Select(Song).ToArray();
+        await store.RestoreAfterUpdateAsync(new(rows, 0, null, false, "1", false, 20, PlaybackMode.RepeatAll, 0));
+        var current = store.CaptureQueue();
+        var plan = new QueuePlaylists(await store.PlaylistQueueAsync(default));
+        var calls = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.SaveAsync("早班", name =>
+        {
+            calls++;
+            store.EnqueueEnd(Song(9001));
+            return Task.FromResult(new PlaylistItem("a", name, "", null, 0, []));
+        }, (_, _) => throw new Exception(), _ => throw new Exception(), current));
+        Assert.Equal(1, calls);
+        Assert.Equal(0, plan.Saved);
+        Assert.False(current());
+        var next = store.CaptureQueue();
+        await store.PlayQueueIndexAsync(1);
+        Assert.False(next());
+    }
+
+    [Fact]
     public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
     {
         var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();
