@@ -6833,7 +6833,7 @@ FolderSettingCard(
                 title = "连接",
                 says = when {
                     serverConfig.isSandboxMode -> "当前为演示模式，可配置地址连接这台 TrackFerry"
-                    routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline -> "连不上服务端，恢复后会自动重连"
+                    routeStatus.kind == com.trackferry.nativeapp.model.RouteKind.Offline -> routeStatus.bannerMessage ?: "连不上服务端，恢复后会自动重连"
                     else -> connSays
                 },
                 icon = {

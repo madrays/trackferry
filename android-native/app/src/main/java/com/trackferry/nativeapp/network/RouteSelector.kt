@@ -15,6 +15,7 @@ data class PingResult(
     val protocolVersion: String = "1",
     val latencyMs: Int = 0,
     val minClientProtocol: Int = 1,
+    val error: String? = null,
 )
 
 fun interface PingProbe {
@@ -66,6 +67,12 @@ class RouteSelector(
         } as? JSONObject
         val tryLan = plan?.optBoolean("lan") ?: (!TfCoreBridge.isNativeAvailable && (isOnWifi || lanIsOnlyRoute) && config.lanUrl.isNotBlank())
         val tryWan = plan?.optBoolean("wan") ?: (!TfCoreBridge.isNativeAvailable && config.wanUrl.isNotBlank())
+        fun failure(ping: PingResult?) = when {
+            ping == null -> "连接超时，请检查网络后重试"
+            ping.reachable -> "这个地址指向另一台服务端，请确认地址"
+            else -> ping.error ?: "请检查地址和反代是否指向 TrackFerry"
+        }
+        var reason: String? = null
         if (tryLan) {
             val useWanTimeout = plan?.getBoolean("lan_uses_wan_timeout") ?: lanIsOnlyRoute
             val timeoutMs = if (useWanTimeout) wanProbeTimeoutMs else lanProbeTimeoutMs
@@ -85,6 +92,7 @@ class RouteSelector(
                     minClientProtocol = lan.minClientProtocol,
                 ) to routeQuality(config, effectiveQualityRoute, fallbackQuality)
             }
+            reason = failure(lan)
         }
 
         if (tryWan) {
@@ -101,6 +109,7 @@ class RouteSelector(
                     minClientProtocol = wan.minClientProtocol,
                 ) to routeQuality(config, "wan", config.wanQuality)
             }
+            reason = failure(wan)
         }
 
         return RouteStatus(
@@ -108,7 +117,7 @@ class RouteSelector(
             activeUrl = "",
             latencyMs = 0,
             serverId = config.serverId,
-            bannerMessage = "当前离线，仅可播放本地缓存曲目",
+            bannerMessage = reason ?: "请检查服务端地址和网络",
         ) to routeQuality(config, "offline", QualityTier.Standard192)
     }
 

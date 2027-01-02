@@ -238,6 +238,35 @@ class IdentityRouteTest {
         assertEquals(listOf("music:0"), pages.toList())
     }
 
+    @Test fun failedRefreshKeepsTheSessionQueueAndDownloadsUntilRecovery() {
+        val config = saved.copy(deviceId = "phone")
+        app.updateServerConfig(config)
+        awaitLibrary()
+        val file = app.audioCacheManager.putLocalFile("1", "song".toByteArray(), "192", isPinned = true)
+        app.networkRepository.refreshDownloads()
+        val tracks = app.networkRepository.library.value.tracks
+        app.playbackStore.setQueue(tracks, 1, autoPlay = false)
+        meStatus = 503
+        app.refreshCurrentMe()
+        await { app.identityError.value }
+        assertFalse(app.networkRepository.canUseHomeControl)
+        assertEquals(0L, app.currentMe.value.userId)
+        assertEquals("mine:7", app.playbackController.listening.partition)
+        assertEquals(config, app.serverConfig.value)
+        assertEquals(config, com.trackferry.nativeapp.data.AppPreferences(app).loadServerConfig())
+        assertNull(app.signInNotice.value)
+        assertEquals(tracks, app.playbackStore.state.value.queue)
+        assertEquals(1, app.playbackStore.state.value.currentIndex)
+        assertTrue("1" in app.networkRepository.library.value.downloadedTrackIds)
+        assertEquals("song", file.readText())
+        meStatus = 200
+        app.refreshCurrentMe()
+        await { !app.identityError.value && app.networkRepository.canUseHomeControl }
+        assertEquals(7L, app.currentMe.value.userId)
+        assertEquals(config.deviceToken, app.serverConfig.value.deviceToken)
+        assertEquals(1, app.playbackStore.state.value.currentIndex)
+    }
+
     @Test fun recoveryKeepsTheMirrorAndRequestsOnlyChanges() {
         app.updateServerConfig(saved)
         awaitLibrary()

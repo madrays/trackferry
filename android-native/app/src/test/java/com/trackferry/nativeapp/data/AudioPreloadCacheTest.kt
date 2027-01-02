@@ -323,6 +323,32 @@ class AudioPreloadCacheTest {
         assertFalse(folder.root.walk().any { it.extension == "part" })
     }
 
+    @Test fun automaticPauseKeepsTheResumePointAndTheOtherQuality() = runBlocking {
+        val pinned = cache.putLocalFile("7", "kept".toByteArray(), "192", isPinned = true)
+        val partial = folder.newFile("7_320.part").apply { writeText("resume") }
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        response = {
+            started.countDown()
+            check(finish.await(5, TimeUnit.SECONDS))
+            throw java.net.ConnectException()
+        }
+        val worker = launch(Dispatchers.IO) {
+            cache.downloadTrack("7", request.url.toString(), "320", paused = { true })
+        }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            worker.cancel()
+        } finally {
+            finish.countDown()
+            worker.join()
+        }
+        assertEquals("resume", partial.readText())
+        assertEquals(partial.path, index.get("7", "320")?.filePath)
+        assertEquals("kept", pinned.readText())
+        assertEquals(listOf("192"), cache.pinnedQualities("7"))
+    }
+
     @Test fun startupOnlySweepsThePreloadDirectory() {
         val orphan = File(folder.newFolder("next"), "interrupted.part").apply { writeText("x") }
         val download = folder.newFile("7_320.part").apply { writeText("resume") }

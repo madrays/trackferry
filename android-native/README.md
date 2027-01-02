@@ -6,6 +6,8 @@
 
 <img src="../docs/images/poster-android.webp" alt="安卓手机的「此刻」播放《葡萄成熟时》，后面是曲库专辑墙" width="100%">
 
+连接页可填写完整的 HTTP 或 HTTPS 地址，例如 `http://nas.example.org:18561`。HTTP 不加密，建议使用 HTTPS。临时连不上时，登录、下载和队列仍会保留，检查网络和地址后直接重试即可。
+
 手机播放或连接出错时，到「更多 → 本机诊断」导出本机记录。检查并去掉个人信息后，再到 [Issues](https://github.com/madrays/trackferry/issues) 反馈。
 
 安卓原生客户端使用 Jetpack Compose。包名沿用旧的手机应用 `com.trackferry.app`，覆盖安装后保留原来填的服务器地址，重新登录一次即可。

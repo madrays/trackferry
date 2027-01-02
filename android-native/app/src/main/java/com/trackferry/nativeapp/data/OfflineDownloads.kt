@@ -1,6 +1,7 @@
 package com.trackferry.nativeapp.data
 
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.connectionHint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -15,6 +16,7 @@ import kotlinx.coroutines.launch
 internal val Track.downloadable get() = libraryNumber() != null && !restricted && dead.isBlank()
 internal data class DownloadRequest(val track: Track, val original: Boolean, val automatic: (() -> Boolean)? = null) {
     val id get() = track.id
+    @Volatile var paused = false
 }
 internal data class OfflineFailure(val track: Track, val reason: String, val original: Boolean = false)
 internal data class OfflineState(
@@ -76,7 +78,7 @@ internal class OfflineDownloads(
                 currentCoroutineContext().ensureActive()
                 if (request.automatic?.invoke() != false) download(request)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { issue = OfflineFailure(track, e.message ?: "下载失败", request.original) }
+            catch (e: Exception) { issue = OfflineFailure(track, e.connectionHint() ?: e.message ?: "下载失败", request.original) }
             finally {
                 synchronized(this@OfflineDownloads) {
                     if (version == generation) {
@@ -100,7 +102,11 @@ internal class OfflineDownloads(
 
     @Synchronized fun cancelAutomatic() {
         waiting.values.removeAll { it.automatic != null }
-        if (current?.automatic != null) cancel(current?.id) else publish()
+        val request = current
+        if (request?.automatic != null) {
+            request.paused = true
+            cancel(request.id)
+        } else publish()
     }
 
     @Synchronized fun cancel(id: String? = null, reset: Boolean = false) {

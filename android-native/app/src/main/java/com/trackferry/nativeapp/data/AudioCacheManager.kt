@@ -552,6 +552,7 @@ class AudioCacheManager(
         authToken: String = "",
         wifiOnlyLossless: Boolean = false,
         originalFormat: String? = null,
+        paused: () -> Boolean = { false },
         stillCurrent: () -> Boolean = { true },
     ): Result<File> = withContext(Dispatchers.IO) {
         val job = coroutineContext.job
@@ -568,8 +569,8 @@ class AudioCacheManager(
             synchronized(lock) {
                 downloads.remove(trackId)
                 clearProgress(trackId)
-                // 网络中断保留断点。主动取消只清理这次下载，不碰同曲的其他音质。
-                if (job.isCancelled && indexStore.get(trackId, normalizedQuality)?.status == STATUS_DOWNLOADING) {
+                // 网络中断或自动补存暂停时保留断点。主动取消只清理这次下载，不碰同曲的其他音质。
+                if (job.isCancelled && !paused() && indexStore.get(trackId, normalizedQuality)?.status == STATUS_DOWNLOADING) {
                     partFileFor(trackId, normalizedQuality).delete()
                     indexStore.delete(trackId, normalizedQuality)
                 }

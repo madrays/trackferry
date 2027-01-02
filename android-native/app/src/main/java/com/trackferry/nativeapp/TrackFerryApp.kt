@@ -31,6 +31,7 @@ import com.trackferry.nativeapp.network.ServerDiscovery
 import com.trackferry.nativeapp.network.ServerGate
 import com.trackferry.nativeapp.network.baseUrlFor
 import com.trackferry.nativeapp.network.mergeServerUrls
+import com.trackferry.nativeapp.network.connectionHint
 import com.trackferry.nativeapp.player.AudioDspController
 import com.trackferry.nativeapp.player.AppMvHost
 import com.trackferry.nativeapp.player.MvController
@@ -136,6 +137,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
     private val identityMutex = Mutex()
     private val _identityError = MutableStateFlow(false)
     val identityError = _identityError.asStateFlow()
+    private val _identityHint = MutableStateFlow("")
+    val identityHint = _identityHint.asStateFlow()
     private val _writingMode = MutableStateFlow(false)
     val writingMode = _writingMode.asStateFlow()
 
@@ -179,17 +182,27 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         return withContext(Dispatchers.Main.immediate) {
             if (!sameAccount()) return@withContext false
             val previous = _currentMe.value
-            val me = response.getOrNull() ?: ClientMeInfo.Unconfirmed
-            if (me.userId > 0 && previous.userId > 0 && previous.userId != me.userId) {
+            val me = response.getOrElse { error ->
+                // 未收到账号信息时保留本机播放记录和队列，家庭控制等重新确认后才开放。
+                networkRepository.setHomeControlAllowed(false)
+                val hint = error.connectionHint()
+                    ?: "暂时无法确认播放权限，请检查网络后重试"
+                _identityHint.value = hint
+                // 管理权限待核实期间暂停设置和扫描。纯听模式断网仍能用本机播放。
+                if (!previous.isLocalPlayer || error !is java.io.IOException || restart) {
+                    _currentMe.value = ClientMeInfo.Unconfirmed
+                } else if (!_identityError.value) playbackStore.setErrorMessage(hint)
+                _identityError.value = true
+                return@withContext false
+            }
+            // 暂时待确认也不能让同一令牌换到另一名成员的本机数据。
+            val owner = playbackController.listening.partition
+            if (previous.userId > 0 && previous.userId != me.userId || owner.isNotBlank() && owner != me.localOwner()) {
                 onTokenRejected(config.deviceToken, base.toHttpUrl())
                 return@withContext false
             }
             if (me.isLocalPlayer || me.experienceMode == "home_control") preferences.rememberExperience(me.serverId)
-            if (me.userId == 0L && response.exceptionOrNull() is java.io.IOException && previous.isLocalPlayer) {
-                networkRepository.setHomeControlAllowed(false)
-                return@withContext false
-            }
-            if (me.userId > 0 && me.serverId.isNotBlank() && previous.userId == 0L) {
+            if (me.serverId.isNotBlank() && previous.userId == 0L) {
                 withContext(Dispatchers.IO) {
                     audioCacheManager.bindDownloads(this@TrackFerryApp, me.serverId, me.userId, ::sameAccount)
                     if (sameAccount()) networkRepository.refreshDownloads()
@@ -198,16 +211,15 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             }
             networkRepository.setHomeControlAllowed(me.canUseHomeControl)
             if (!me.canUseHomeControl) playbackController.forceLocalExperience()
-            else if (previous.isLocalPlayer || restart) networkRepository.resumeHomeControl()
+            else if (previous.isLocalPlayer || restart || _identityError.value && owner.isNotBlank()) networkRepository.resumeHomeControl()
             playbackController.listening.bind(me, base, ::sameAccount)
             if (!sameAccount()) return@withContext false
             me.localOwner()?.let { avatars.bind(it) }
             _currentMe.value = me
-            _identityError.value = me.userId == 0L
-            if (me.userId > 0) {
-                syncServerNetworkUrls(me.networkHomeUrl, me.networkAwayUrl, me.networkAwayRemoved)
-            }
-            me.userId > 0
+            _identityError.value = false
+            _identityHint.value = ""
+            syncServerNetworkUrls(me.networkHomeUrl, me.networkAwayUrl, me.networkAwayRemoved)
+            true
         }
     }
 
@@ -566,7 +578,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                     }
                     return@launch
                 }
-                if (_currentMe.value.userId == 0L) _identityError.value = true
+                if (_currentMe.value.userId == 0L) {
+                    _identityHint.value = _routeStatus.value.bannerMessage.orEmpty()
+                    _identityError.value = true
+                }
                 if (!foreground) return@launch
                 delay(RETRY_MS)
             }
@@ -675,6 +690,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             playbackController.listening.detach()
             _currentMe.value = if (config.isSandboxMode) ClientMeInfo() else ClientMeInfo.Unconfirmed
             _identityError.value = false
+            _identityHint.value = ""
             if (prev.deviceToken.isNotBlank()) consumeExperience()
         }
         val initial = loginRoute?.takeIf { it.baseUrlFor(config) != null }

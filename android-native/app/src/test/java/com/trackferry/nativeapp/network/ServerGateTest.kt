@@ -2,6 +2,7 @@ package com.trackferry.nativeapp.network
 
 import com.sun.net.httpserver.HttpServer
 import com.trackferry.nativeapp.model.ServerConfig
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -80,6 +81,61 @@ class ServerGateTest {
             "http://music.example.com", "http://8.8.8.8", "http://172.32.0.1", "http://100.128.0.1",
             "http://192.168.1.10.example.com", "http://[2001:db8::1]",
         ).forEach { assertTrue(it, ServerGate.isPublicCleartext(it.toHttpUrl())) }
+    }
+
+    @Test
+    fun ddnsOverHttpReachesTheConfiguredServer() = runTest {
+        val server = fake { path ->
+            if (path == "/api/session") Triple(200, emptyMap(), """{"setup_required":false}""")
+            else Triple(200, emptyMap(), """{"server_id":"mine"}""")
+        }
+        val address = server.base.replace("127.0.0.1", "nas.example.org")
+        val cfg = ServerConfig(wanUrl = address, serverId = "mine", deviceToken = "test")
+        val api = ClientApiService(client(cfg).newBuilder().dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                assertEquals("nas.example.org", hostname)
+                return listOf(InetAddress.getByName("127.0.0.1"))
+            }
+        }).build())
+        assertEquals(address, (api.checkSavedServer(cfg) as ServerCheck.Ready).baseUrl)
+        assertEquals(listOf("/api/session", "/api/client/v1/ping"), server.seen.map { it.path })
+        assertTrue(rejected.isEmpty())
+    }
+
+    @Test
+    fun cleartextBlockKeepsCredentialsAndExplainsEveryConnectionStep() = runBlocking {
+        val address = "http://nas.example.org:18561"
+        val cfg = ServerConfig(wanUrl = address, serverId = "mine", deviceToken = "test")
+        val api = ClientApiService(client(cfg).newBuilder().addInterceptor {
+            throw java.net.UnknownServiceException("CLEARTEXT communication to nas.example.org not permitted")
+        }.build())
+        val messages = listOf(
+            (api.checkServer(address) as ServerCheck.Failed).message,
+            api.loginWithPassword(address, "test", "phone").error,
+            api.startPairing(address, "phone").error,
+            api.pollPairing(address, "pair").error,
+            RouteSelector(api).selectRoute(cfg, false).first.bannerMessage,
+        )
+        messages.forEach { assertTrue(it, it.orEmpty().contains("HTTPS")) }
+        assertTrue(api.fetchMe(address, "test").isFailure)
+        assertTrue(api.syncLibrary(address, "test", since = 0).isFailure)
+        assertTrue(rejected.isEmpty())
+        assertTrue(connectErrorText(java.net.UnknownHostException()).contains("DNS"))
+        assertTrue(connectErrorText(javax.net.ssl.SSLHandshakeException("test")).contains("证书"))
+        assertTrue(connectErrorText(java.net.SocketTimeoutException()).contains("超时"))
+    }
+
+    @Test
+    fun proxyChallengesAndRedirectsCannotRevokeTheToken() {
+        val gateway = fake { Triple(401, mapOf("WWW-Authenticate" to "Bearer realm=\"trackferry-client\""), "{}") }
+        val own = fake { path ->
+            if (path == "/moved") Triple(302, mapOf("Location" to "${gateway.base}/login"), "{}")
+            else Triple(401, mapOf("WWW-Authenticate" to "Bearer realm=\"trackferry-gateway\""), "{}")
+        }
+        val c = client(ServerConfig(wanUrl = own.base, deviceToken = "test"))
+        assertEquals(401, get(c, "${own.base}/moved", "test"))
+        assertEquals(401, get(c, "${own.base}/login", "test"))
+        assertTrue(rejected.isEmpty())
     }
 
     @Test

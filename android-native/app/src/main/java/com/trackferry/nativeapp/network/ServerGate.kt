@@ -40,7 +40,8 @@ class ServerGate(
             throw java.io.IOException("服务端地址已切换")
         val response = chain.proceed(request)
         if (!carriesOwnToken || base == null || (response.code != 401 && response.code != 403)) return response
-        if (!isCurrentBase(base, config(), activeBaseUrl())) return response
+        // 重定向后的登录页无权撤销原地址的令牌。
+        if (response.request.url != request.url || !isCurrentBase(base, config(), activeBaseUrl())) return response
         if (isTokenRejection(response.code, response.header("WWW-Authenticate"))) {
             onTokenRejected(ownToken, base)
         } else if (response.code == 403 && allowHome() &&
@@ -86,7 +87,8 @@ class ServerGate(
 
         /** 密码填错、小米登录失败也是 401，但只有令牌被拒时服务端才带这个响应头。 */
         fun isTokenRejection(code: Int, authenticate: String?): Boolean =
-            code == 401 && authenticate.orEmpty().startsWith("Bearer realm=\"trackferry", ignoreCase = true)
+            code == 401 && (authenticate.equals("Bearer realm=\"trackferry\"", ignoreCase = true) ||
+                authenticate.equals("Bearer realm=\"trackferry-client\"", ignoreCase = true))
 
         /** 公网地址走明文 HTTP：能连，但密码和令牌在路上没加密，界面要提醒。 */
         fun isPublicCleartext(url: HttpUrl): Boolean = !url.isHttps && !isLocalHost(url.host)
