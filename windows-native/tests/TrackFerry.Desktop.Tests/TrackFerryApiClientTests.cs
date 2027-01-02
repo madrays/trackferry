@@ -747,6 +747,12 @@ public sealed class TrackFerryApiClientTests
     [Fact]
     public async Task CoreMusicRepository_ShouldAlignClientV1SyncOutputsHandoffCommentsSearchAndFavorites()
     {
+        static string FavoritePage(int offset) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            total = 5000,
+            tracks = Enumerable.Range(offset + 1, Math.Min(2000, 5000 - offset)).Select(id => new { id })
+        });
+
         var recorded = new List<(string Method, string Path, string Body)>();
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
@@ -797,8 +803,9 @@ public sealed class TrackFerryApiClientTests
                         ("POST", "/api/client/v1/handoff") when body.Contains("\"target_id\":\"unconfirmed\"") => "{\"command\":{\"state\":\"pending\"}}",
                         ("POST", "/api/client/v1/handoff") => "{\"confirmed\":true}",
                         ("GET", "/api/library/tracks/1/favorite") => """{"favorite":true}""",
-                        ("GET", "/api/client/v1/favorites?from=0&limit=200") when !recorded.Any(r => r.Method == "DELETE") =>
-                            """{"total":1,"tracks":[{"id":1}]}""",
+                        ("GET", "/api/client/v1/favorites?from=0&limit=2000") => FavoritePage(0),
+                        ("GET", "/api/client/v1/favorites?from=2000&limit=2000") => FavoritePage(2000),
+                        ("GET", "/api/client/v1/favorites?from=4000&limit=2000") => FavoritePage(4000),
                         ("DELETE", "/api/client/v1/favorites") => "{\"favorite\":false}",
                         ("GET", "/api/client/v1/favorites?from=0&limit=200") => """{"total":3,"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"}]}""",
                         ("GET", "/api/client/v1/favorites?from=2&limit=200") => """{"total":3,"entries":[{"track":{"id":4}}]}""",
@@ -868,6 +875,10 @@ public sealed class TrackFerryApiClientTests
         Assert.Single(onlineCmt.Items);
         // P5: 旧服没有位置，单纯翻转不能代替确认。明确要求全部移除后仍走 DELETE。
         Assert.True(await repo.ToggleFavoriteAsync("1"));
+        // 第一页已命中仍要核实剩余来源。5000 首只需三页，浏览仍使用原来的分页。
+        Assert.Equal(["/api/client/v1/favorites?from=0&limit=2000", "/api/client/v1/favorites?from=2000&limit=2000",
+            "/api/client/v1/favorites?from=4000&limit=2000"],
+            recorded.Where(r => r.Path.StartsWith("/api/client/v1/favorites?")).Select(r => r.Path));
         Assert.DoesNotContain(recorded, r => r.Method is "PUT" or "DELETE");
         var first = tracks.Single(t => t.Id == "1");
         Assert.Null(await repo.SetFavoriteAsync(first, false));

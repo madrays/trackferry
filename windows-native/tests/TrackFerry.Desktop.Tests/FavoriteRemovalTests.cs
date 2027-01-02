@@ -165,7 +165,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         }
 
         var retried = await store.SubmitFavoriteWriteAsync(
-            track, desired: false, targets: partial.Outcome.FailedIds, previous: partial.Outcome);
+            track, desired: false, targets: partial.Outcome.FailedIds, previous: partial);
         Assert.Equal(remains ? FavoriteStepKind.Failed : FavoriteStepKind.Completed, retried.Kind);
         Assert.Equal(remains, retried.IsFavorite);
         Assert.Equal(remains, store.CurrentTrack!.IsFavorite);
@@ -207,7 +207,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal("飞牛离线", first.Outcome!.Targets[0].FailureDetail);
 
         var retried = await store.SubmitFavoriteWriteAsync(
-            track, desired: false, targets: first.Outcome.FailedIds, pickedName: first.PickedName, previous: first.Outcome);
+            track, desired: false, targets: first.Outcome.FailedIds, pickedName: first.PickedName, previous: first);
         Assert.Equal(FavoriteStepKind.Completed, retried.Kind);
         Assert.True(retried.IsFavorite);
         Assert.Contains("飞牛音乐", retried.Message);
@@ -460,24 +460,91 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.All(_calls, call => Assert.StartsWith("GET ", call));
     }
 
+    private const string ConvertedFavorite = """{"total":1,"entries":[{"ref":"on:demo:7","track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}]}""";
+
     [Fact]
     public async Task ConvertedOnlineFavoriteRechecksThePickedLocationBeforeWriting()
     {
         using var audio = new SynthFallbackAudioEngine();
         using var store = new PlaybackStore(audio, _repository, _route);
         var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
-        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly :
-            """{"total":1,"entries":[{"ref":"on:demo:7","track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}]}""");
+        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly : ConvertedFavorite);
         var ask = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
         Assert.Equal(["local", "emby"], ask.Choices!.Select(l => l.Id));
 
         // 对话框打开后，另一端已经移除了本地。旧选择不能改到仍保留的曲库。
         _reply = path => FavoriteRead(path, track, "emby");
-        var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], expectedSession: ask.SessionKey);
+        var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], previous: ask);
         Assert.Equal(FavoriteStepKind.Failed, result.Kind);
         Assert.True(result.IsFavorite);
         Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
+
+    [Theory]
+    [InlineData(false, 42, true)]
+    [InlineData(true, 42, true)]
+    [InlineData(false, 43, false)]
+    public async Task ConvertedOnlineFavoriteKeepsTheMatchingRemoteAfterLocalRemoval(
+        bool removedElsewhere, int remoteId, bool remains)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        await store.PrepareQueueAsync([track]);
+        var local = true;
+        _reply = path =>
+        {
+            if (!ReadingFavorite)
+            {
+                local = false;
+                return (200, """{"favorite":false,"targets":[{"id":"local","status":"changed"}]}""");
+            }
+            if (path.EndsWith("/favorite")) return (200, local ? LocalOnly : """{"favorite":false,"locations":null}""");
+            return (200, local ? ConvertedFavorite
+                : $$"""{"total":1,"entries":[{"track":{"id":{{remoteId}},"title":"夜航船"},"locations":[{"id":"emby"}]}]}""");
+        };
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        local = !removedElsewhere;
+        var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], "本地", previous: ask);
+        Assert.Equal(removedElsewhere ? FavoriteStepKind.Failed : FavoriteStepKind.Completed, result.Kind);
+        Assert.Equal(remains, result.IsFavorite);
+        Assert.Equal(remains, store.CurrentTrack!.IsFavorite);
+        Assert.Equal(remains, store.Queue.Single().IsFavorite);
+        Assert.Equal(remains, _repository.IsTrackFavorited(track));
+        var writes = _calls.Where(c => !c.StartsWith("GET "));
+        if (removedElsewhere) Assert.Empty(writes);
+        else Assert.Equal("PUT /api/library/online/favorite", Assert.Single(writes));
+    }
+
+    [Fact]
+    public async Task ConvertedOnlineFavoriteRetryFindsTheRemoteByLibraryId()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        var writes = 0;
+        _reply = path =>
+        {
+            if (!ReadingFavorite) return ++writes == 1
+                ? (200, """{"favorite":false,"targets":[{"id":"local","status":"changed"},{"id":"emby","status":"failed"}]}""")
+                : (200, """{"favorite":false,"targets":[{"id":"emby","status":"changed"}]}""");
+            if (path.EndsWith("/favorite")) return (200, writes == 0 ? LocalOnly : """{"favorite":false,"locations":null}""");
+            return (200, writes == 0 ? ConvertedFavorite :
+                """{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"emby"}]}]}""");
+        };
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        var partial = await store.SubmitFavoriteWriteAsync(track, false, previous: ask);
+        Assert.Equal(FavoriteStepKind.NeedsRetry, partial.Kind);
+        Assert.True(partial.IsFavorite);
+        var retry = await store.SubmitFavoriteWriteAsync(track, false, partial.Outcome!.FailedIds, previous: partial);
+        Assert.Equal(FavoriteStepKind.Completed, retry.Kind);
+        Assert.False(retry.IsFavorite);
+        Assert.Equal(2, writes);
+        using var sent = JsonDocument.Parse(_bodies.Last());
+        Assert.Equal("demo:7", sent.RootElement.GetProperty("key").GetString());
+        Assert.Equal("emby", Assert.Single(sent.RootElement.GetProperty("targets").EnumerateArray()).GetString());
     }
 
     [Fact]
@@ -630,7 +697,7 @@ public sealed partial class WindowsPlaybackRegressionTests
 
         // 1. 同一仓储实例切换服务器：旧会话的提交必须被挡住，绝不向乙服发请求。
         _repository.ConfigureServer(new ServerEndpointConfig("srv-b", "乙服", "http://127.0.0.1:18561", "", "tok-b"));
-        var blockedServer = await store.SubmitFavoriteWriteAsync(track, false, ["local"], expectedSession: ask.SessionKey);
+        var blockedServer = await store.SubmitFavoriteWriteAsync(track, false, ["local"], previous: ask);
         Assert.Equal(FavoriteStepKind.Failed, blockedServer.Kind);
         Assert.Empty(_calls);
 
@@ -728,7 +795,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.True(store.CurrentTrack!.IsFavorite);
         Assert.Equal(["feiniu"], first.Outcome!.FailedIds);
 
-        var second = await store.SubmitFavoriteWriteAsync(track, desired: true, targets: first.Outcome.FailedIds, previous: first.Outcome);
+        var second = await store.SubmitFavoriteWriteAsync(track, desired: true, targets: first.Outcome.FailedIds, previous: first);
         Assert.Equal(FavoriteStepKind.Completed, second.Kind);
         Assert.True(second.IsFavorite);
         Assert.Contains(_calls, c => c == "PUT /api/library/tracks/42/favorite");

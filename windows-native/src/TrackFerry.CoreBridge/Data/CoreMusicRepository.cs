@@ -1208,10 +1208,12 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     public Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default) =>
         IsSandboxMode ? _fallback.GetFavoriteStateAsync(track, ct) : ReadFavoriteStateAsync(track.Id, SessionKey, ct);
 
-    private async Task<FavoriteState> ReadFavoriteStateAsync(string trackId, string session, CancellationToken ct)
+    internal async Task<FavoriteState> ReadFavoriteStateAsync(
+        string trackId, string session, CancellationToken ct, FavoriteTrackLink? link = null)
     {
         var key = CurrentServerKey();
         var favKey = StripOnlinePrefix(trackId);
+        if (link != null && link.OnlineKey != favKey) throw new InvalidOperationException("歌曲已切换，请重新操作");
         var path = long.TryParse(trackId, out var numericId) && numericId > 0
             ? $"/api/library/tracks/{numericId}/favorite"
             : $"/api/library/online/favorite?key={Uri.EscapeDataString(favKey)}";
@@ -1220,15 +1222,17 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var state = FavoriteWriteOutcome.ParseState(doc.RootElement);
         // 单曲能识别同一录音的其他版本，只有从首页读收藏才能看到尚未扫入的远端变更。
         var legacy = !doc.RootElement.TryGetProperty("locations", out _);
-        var live = await ReadLiveFavoriteAsync(session, favKey, ct, legacy).ConfigureAwait(false);
-        if (live.IsFavorite) state = new(true, state.Locations.UnionBy(live.Locations, l => l.Id).ToArray());
+        var live = await ReadLiveFavoriteAsync(session, favKey, ct, link, legacy).ConfigureAwait(false);
+        state = new(state.IsFavorite || live.IsFavorite, state.Locations.UnionBy(live.Locations, l => l.Id).ToArray())
+            { TrackLink = live.TrackLink };
         if (!legacy && state.IsFavorite && state.Locations.Count == 0) throw new InvalidOperationException("无法确认收藏位置");
         await RecordConfirmedFavoriteAsync(session, key, trackId, state.IsFavorite, ct).ConfigureAwait(false);
         return state;
     }
 
     // 写入前要读完所有分页。只核对编号、在线键和位置，不为整份收藏构造播放对象。
-    private async Task<FavoriteState> ReadLiveFavoriteAsync(string session, string favKey, CancellationToken ct, bool legacy = false)
+    private async Task<FavoriteState> ReadLiveFavoriteAsync(
+        string session, string favKey, CancellationToken ct, FavoriteTrackLink? link, bool legacy = false)
     {
         bool Matches(string? id) => id != null && string.Equals(StripOnlinePrefix(id), favKey, StringComparison.OrdinalIgnoreCase);
         var locations = new List<FavoriteLocation>();
@@ -1237,7 +1241,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         int? expected = null;
         do
         {
-            using var doc = await FetchFavoritePageAsync(offset, 200, session, ct).ConfigureAwait(false);
+            using var doc = await FetchFavoritePageAsync(offset, 2000, session, ct).ConfigureAwait(false);
             var root = doc.RootElement;
             var total = GetInt(root, "total", -1);
             expected ??= total;
@@ -1255,7 +1259,14 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                 var online = ListEntryKey(row, GetStr(row, "ref") ?? "");
                 if (string.IsNullOrWhiteSpace(id) && online.Length == 0 && GetStr(row, "state") != "missing")
                     throw new InvalidOperationException("收藏列表不完整，请刷新");
-                if (!Matches(id) && !Matches(online)) continue;
+                // 本地收藏移除后，远端保留同一个曲库编号，但不再带原来的 on: 引用。
+                var sameOnline = Matches(online);
+                if (!sameOnline && !Matches(id) && (link == null || link.LibraryId != id)) continue;
+                if (sameOnline && long.TryParse(id, out var number) && number > 0)
+                {
+                    if (link != null && link.LibraryId != id) throw new InvalidOperationException("曲库歌曲已变化，请重新操作");
+                    link ??= new(favKey, id);
+                }
                 var rowLocations = FavoriteWriteOutcome.ParseLocations(row);
                 if (!legacy && rowLocations.Count == 0) throw new InvalidOperationException("无法确认收藏位置");
                 found = true;
@@ -1263,7 +1274,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             }
             offset += count;
         } while (offset < expected);
-        return new(found, locations);
+        return new(found, locations) { TrackLink = link };
     }
 
     public async Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default)
@@ -1344,7 +1355,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => t.Id), l => l.Id).Any())
         {
             bool remains;
-            try { remains = (await ReadLiveFavoriteAsync(session, favKey, ct).ConfigureAwait(false)).IsFavorite; }
+            try { remains = (await ReadLiveFavoriteAsync(session, favKey, ct, before.TrackLink).ConfigureAwait(false)).IsFavorite; }
             catch (InvalidOperationException) when (session == SessionKey) { remains = true; }
             outcome = outcome with { IsFavorite = remains };
         }

@@ -5,8 +5,12 @@ namespace TrackFerry.CoreBridge.Data;
 
 public sealed record FavoriteLocation(string Id, string Name);
 
+// 只跟随这次选择、提交和重试，不跨操作保存收藏位置。
+internal sealed record FavoriteTrackLink(string OnlineKey, string LibraryId);
+
 public sealed record FavoriteState(bool IsFavorite, IReadOnlyList<FavoriteLocation> Locations)
 {
+    internal FavoriteTrackLink? TrackLink { get; init; }
     public bool NeedsConfirm => IsFavorite && Locations.Count != 1;
 }
 
@@ -105,7 +109,10 @@ public enum FavoriteStepKind { Completed, Queued, NeedsChoice, NeedsRetry, Faile
 
 public sealed record FavoriteStepResult(
     FavoriteStepKind Kind, bool IsFavorite, string Message, IReadOnlyList<FavoriteLocation>? Choices = null,
-    FavoriteWriteOutcome? Outcome = null, bool Desired = false, string? PickedName = null, string? SessionKey = null);
+    FavoriteWriteOutcome? Outcome = null, bool Desired = false, string? PickedName = null, string? SessionKey = null)
+{
+    internal FavoriteTrackLink? TrackLink { get; init; }
+}
 
 public static class FavoriteRules
 {

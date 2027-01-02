@@ -97,7 +97,7 @@ public sealed partial class MainWindow
                 {
                     if (IsCurrentSession(session))
                         followUp = await _services.PlaybackStore.SubmitFavoriteWriteAsync(
-                            track, false, location == null ? null : [location.Id], location?.Name, expectedSession: session.Key);
+                            track, false, location == null ? null : [location.Id], location?.Name, previous: initial);
                     if (!IsCurrentSession(session)) followUp = null;
                     if (followUp == null || followUp.Kind == FavoriteStepKind.Failed)
                     {
@@ -152,7 +152,7 @@ public sealed partial class MainWindow
             try
             {
                 var next = await _services.PlaybackStore.SubmitFavoriteWriteAsync(
-                    track, step.Desired, failedIds, step.PickedName, outcome, session.Key);
+                    track, step.Desired, failedIds, step.PickedName, previous: step);
                 if (IsCurrentSession(session)) await PresentFavoriteStepAsync(track, session, next, fromMiniPlayer: false);
             }
             catch (Exception) { if (IsCurrentSession(session)) ShowToast("收藏没改成，再试一次", ToastKind.Error); }
