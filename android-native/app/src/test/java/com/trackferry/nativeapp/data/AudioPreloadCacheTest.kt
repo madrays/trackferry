@@ -14,6 +14,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
@@ -75,6 +76,22 @@ class AudioPreloadCacheTest {
         assertFalse(saved.exists())
         assertTrue(previous.isFile)
         assertEquals(setOf("7"), cache.getPinnedTrackIds())
+    }
+
+    @Test fun originalMp3DownloadKeepsLargeId3TagsWithAndWithoutFooter() = runBlocking {
+        val url = request.url.newBuilder().setQueryParameter("quality", "original").build().toString()
+        for (hasFooter in listOf(false, true)) {
+            // ID3v2.4 的长度 00 01 00 00 表示 16 KiB，不含头尾各 10 字节。
+            val fields = byteArrayOf(4, 0, if (hasFooter) 0x10 else 0, 0, 1, 0, 0)
+            val footer = if (hasFooter) "3DI".toByteArray() + fields else byteArrayOf()
+            val data = "ID3".toByteArray() + fields + ByteArray(16 * 1024) + footer + mp3Frame()
+            response = { data.toResponseBody("audio/mpeg".toMediaType()) }
+
+            val saved = cache.downloadTrack("7", url, originalFormat = "mp3").getOrThrow()
+            assertTrue(saved.readBytes().contentEquals(data))
+            assertEquals(true, cache.pinnedVersions("7", "mp3")["original"])
+            cache.removePinned("7", "original")
+        }
     }
 
     @Test fun fullFilesAreReusedAndPlayingBytesCountTowardsTheLimit() = runBlocking {

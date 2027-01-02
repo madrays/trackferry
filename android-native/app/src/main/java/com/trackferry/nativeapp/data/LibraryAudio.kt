@@ -90,15 +90,21 @@ internal fun Response.dtsFallback(): Boolean {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun java.io.File.verifyOriginal(format: String) {
     val header = ByteArray(65536)
-    val count = inputStream().buffered().use { input ->
-        input.mark(10)
+    val count = java.io.RandomAccessFile(this, "r").use { input ->
+        val length = input.length()
         val tag = ByteArray(10)
-        if (input.read(tag) == 10 && String(tag, 0, 3) == "ID3") {
+        if (length >= tag.size) input.readFully(tag)
+        val offset = if (String(tag, 0, 3) == "ID3") {
             var size = 0L
             for (i in 6..9) size = size * 128 + (tag[i].toInt() and 127)
-            if (input.skip(size) != size) throw java.io.IOException("原文件标签不完整")
-        } else input.reset()
-        input.read(header)
+            if (tag[3].toInt() == 4 && tag[5].toInt() and 0x10 != 0) size += 10
+            tag.size + size
+        } else 0L
+        if (offset > length) throw java.io.IOException("原文件标签不完整")
+        input.seek(offset)
+        val bytes = minOf(length - offset, header.size.toLong()).toInt()
+        input.readFully(header, 0, bytes)
+        bytes
     }
     val magic = String(header, 0, 4, Charsets.ISO_8859_1)
     val bits = java.nio.ByteBuffer.wrap(header).int
