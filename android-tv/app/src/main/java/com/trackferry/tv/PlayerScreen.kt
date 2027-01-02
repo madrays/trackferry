@@ -684,9 +684,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     val words: @Composable (Modifier) -> Unit = { room ->
                     Column(room, verticalArrangement = Arrangement.Top) {
                         if (panel == PlayerPanel.Queue) {
-                            Text("播放队列", color = Ink, fontFamily = FontFamily.SansSerif, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${playback.items.size} 首", Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
                             QueuePanel(playback, player.modeName(), nas, nowFocus) { i ->
+                                if (!player.matches(playback)) return@QueuePanel
                                 player.seekToDefaultPosition(i)
                                 if (car != null && player.playbackState == Player.STATE_IDLE) player.prepare()
                                 player.play()
@@ -867,13 +866,55 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
     }
 }
 
+internal fun queueMatches(items: List<MediaItem>, query: String): List<Int> {
+    val term = query.trim()
+    if (term.isEmpty()) return items.indices.toList()
+    return items.indices.filter { i ->
+        val m = items[i].mediaMetadata
+        m.title?.contains(term, true) == true || m.artist?.contains(term, true) == true ||
+            m.albumTitle?.contains(term, true) == true
+    }
+}
+
 @Composable
 private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, first: FocusRequester, choose: (Int) -> Unit) {
     val list = rememberLazyListState()
     // 和各端一样：在放的这首，再按 ListRules 列「接下来」，一次 ListRules.PAGE 首
     var shown by remember { mutableIntStateOf(ListRules.PAGE) }
     val coming = remember(playback.items.size, playback.itemIndex, mode) { ListRules.upcoming(playback.items.size, playback.itemIndex, mode) }
-    val rows = listOfNotNull(playback.itemIndex.takeIf { it in playback.items.indices }) + coming.take(shown)
+    var finding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val field = remember { FocusRequester() }
+    val search = remember { FocusRequester() }
+    var returning by remember { mutableStateOf(false) }
+    val matches = remember(playback.items, finding, query) {
+        if (finding) queueMatches(playback.items, query) else null
+    }
+    val rows = matches ?: (listOfNotNull(playback.itemIndex.takeIf { it in playback.items.indices }) + coming.take(shown))
+    fun endSearch() {
+        returning = true
+        query = ""
+        finding = false
+    }
+    BackHandler(finding) { endSearch() }
+    LaunchedEffect(finding, query) {
+        list.scrollToItem(0)
+        if (finding && query.isEmpty()) { withFrameNanos {}; field.take() }
+        if (!finding && returning) { withFrameNanos {}; search.take(); returning = false }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (finding) {
+            TvInput(query, { query = it.take(100) }, "查本次装入的 ${playback.items.size} 首", Modifier.weight(1f).focusRequester(field),
+                glyph = TvGlyph.Search, editFirst = true) { if (rows.isNotEmpty()) first.take() }
+            Text("${rows.size} 首", color = Muted, fontSize = 14.sp)
+            TvButton("返回", glyph = TvGlyph.Back, onClick = ::endSearch)
+        } else {
+            FitText("播放队列 · ${playback.items.size} 首", Modifier.weight(1f), color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
+            TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
+        }
+    }
+    if (matches?.isEmpty() == true) FitText("没找到匹配的歌", color = Muted, fontSize = 16.sp)
     // 在放的和后面几首在线歌：开着时隔几秒问一次备好了没有、实际用哪一份
     var prep by remember { mutableStateOf<Map<String, TvPrep>>(emptyMap()) }
     val ask = playback.items.drop(playback.itemIndex.coerceAtLeast(0)).take(12).mapNotNull { item ->
@@ -893,7 +934,7 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
     val freshFocus = remember { FocusRequester() }
     LaunchedEffect(fresh) { if (fresh >= 0) { withFrameNanos {}; freshFocus.take() } }
     LazyColumn(state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        keyedItemsIndexed(rows, key = { _, i -> i }) { at, i ->
+        keyedItemsIndexed(rows, key = { _, i -> playback.items[i].mediaId }) { at, i ->
             val item = playback.items[i]
             val current = i == playback.itemIndex
             val p = item.identity?.let { prep[it] }
@@ -915,7 +956,7 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
                 }
             }
         }
-        if (coming.size > shown) item(key = "more") {
+        if (!finding && coming.size > shown) item(key = "more") {
             FerryTile(Modifier.fillMaxWidth(), { fresh = rows.size; shown += ListRules.PAGE }) {
                 Text("还有 ${coming.size - shown} 首，再显示 ${minOf(ListRules.PAGE, coming.size - shown)} 首", Modifier.padding(horizontal = 13.dp, vertical = 11.dp), color = Muted, fontSize = 15.sp)
             }

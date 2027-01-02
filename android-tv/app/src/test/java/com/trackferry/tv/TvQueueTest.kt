@@ -20,6 +20,18 @@ class TvQueueTest {
         } finally { player.release() }
     }
 
+    @Test fun searchUsesSlotsBeforeAndBeyondTheUpcomingPage() = withQueue { player ->
+        val items = MutableList(MAX_QUEUE) { player.getMediaItemAt(1) }
+        items[0] = player.getMediaItemAt(0)
+        items[items.lastIndex] = player.getMediaItemAt(2)
+        assertEquals(listOf(0, items.lastIndex), queueMatches(items, " 歌 1 "))
+        assertEquals(MAX_QUEUE, queueMatches(items, "专辑").size)
+        assertEquals(MAX_QUEUE, queueMatches(items, "歌手").size)
+        assertTrue(queueMatches(items, "不存在").isEmpty())
+        player.seekToDefaultPosition(queueMatches(player.snapshot().items, "歌 1").last())
+        assertEquals(2, player.currentMediaItemIndex)
+    }
+
     @Test fun relatedGroupsAndAppend() = withQueue { player ->
         val now = player.snapshot()
         val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },
