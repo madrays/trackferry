@@ -916,3 +916,38 @@ test('借用页能从离线插播的搜索结果开播，接手原列表后只�
   assert.deepEqual([b.played, b.line.id, nas.playing(), nas.all.size], [[1001], id, 1001, 1]);
   assert.deepEqual(nas.ids(), [order[0], 1001, ...order.slice(1)]);
 });
+
+test('整份队列从本轮第一首取，保留重复位置，不接下一轮，窗口和出声不动', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 1001;
+  nas.dead.add(2);
+  await p.start({ start: 753 });
+  await settle();
+  const before = p.line.songs;
+  const { songs } = await p.line.whole();
+  assert.equal(songs.length, 1001);
+  assert.equal(songs[1].why, '没有了');
+  assert.equal(songs[1000].track_id, 1001);
+  assert.equal(p.line.songs, before);
+  assert.equal(p.on, 754);
+  assert.deepEqual(p.played, []);
+});
+
+test('整份队列拒绝换轮、异版、重复槽位、缺页和途中切歌', async () => {
+  for (const breakPage of [
+    (v) => v.round++, (v) => v.rev++, (v) => v.id += 'x',
+    (v) => v.window[0].slot = 0, (v) => v.window = [],
+    (v) => v.window[0].index++, (v, p) => p.line.to(1),
+  ]) {
+    const nas = new NAS(), p = page(nas);
+    nas.library = 501;
+    await p.start({});
+    await settle();
+    p.host.ask = async (...args) => {
+      const v = await nas.ask(...args);
+      if (args[1].includes('from=500')) breakPage(v, p);
+      return v;
+    };
+    await assert.rejects(p.line.whole());
+  }
+});

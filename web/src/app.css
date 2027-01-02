@@ -2376,3 +2376,8 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
     contain-intrinsic-size: none auto 46px;
   }
 }
+
+.queue-parts { list-style: none; padding: 0; margin: 0; }
+.queue-parts li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; }
+.queue-parts li span:first-child { overflow-wrap: anywhere; }
+.queue-parts .num { flex: none; color: var(--ink2); }

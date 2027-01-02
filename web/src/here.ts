@@ -1399,6 +1399,7 @@ export const here = {
     start(s.i, at, s.on);
   },
   jump: (key: string) => { const i = s.songs.findIndex((x) => x.key === key); if (i >= 0) { newIntent(); start(i); } },
+  whole: (signal?: AbortSignal) => line?.whole(signal) ?? Promise.reject<never>(new Error('没有播放列表')),
   get findVersion() { return line?.findVersion; },
   find: (q: string, signal: AbortSignal) => line?.find(q, signal),
   async jumpFound(hit: HereSong, version: string | undefined, signal: AbortSignal) {

@@ -294,6 +294,38 @@ export class PlaySession implements Hand<HereSong> {
     throw new Error('列表刚刚变了，请重新选择');
   }
 
+  /** 只读当前轮。翻页不能换掉播放器手中的窗口，也不能借机接管别的标签。 */
+  async whole(signal?: AbortSignal) {
+    const version = this.findVersion, on = this.on;
+    const stale = () => { throw new Error('播放列表已变化，请重新选择'); };
+    this.checkFind(version, signal);
+    if (!on || on.stray || this.borrowed.size) return stale();
+    if (this.off) {
+      const songs = this.songs.filter((x) => !x.stray && x.round === on.round);
+      if (this.part || songs.length !== this.count) return stale();
+      return { version, songs };
+    }
+    if (!this.id || this.ops.length || this.round !== on.round || this.told !== this.moved) await this.sent();
+    this.checkFind(version, signal);
+    const songs: HereSong[] = [], slots = new Set<number>();
+    const known = new Map(this.songs.filter((s) => s.round === this.round).map((s) => [s.index, s.slot]));
+    while (songs.length < this.count) {
+      const limit = Math.min(500, this.count - songs.length);
+      const v = await this.host.ask<View>('GET', `${BASE}/${this.id}/window?from=${songs.length}&limit=${limit}`, undefined, false, signal);
+      this.checkFind(version, signal);
+      if (v.id !== this.id || v.rev !== this.rev || v.round !== this.round || v.total !== this.count ||
+          v.at !== on.slot || v.index !== on.index || (v.check ?? '') !== this.check ||
+          !v.window?.length || v.window.length > limit) return stale();
+      for (const x of v.window) {
+        if (x.index !== songs.length || x.round !== this.round || !Number.isSafeInteger(x.slot) || x.slot < 0 ||
+            slots.has(x.slot) || known.has(x.index) && known.get(x.index) !== x.slot) return stale();
+        slots.add(x.slot);
+        songs.push(songOf(x));
+      }
+    }
+    return { version, songs };
+  }
+
   /** 搜索只读，不占着发送操作和续取窗口的队列。旧服务端仍能在手里这一轮找。 */
   async find(text: string, signal?: AbortSignal): Promise<Matches> {
     const q = text.trim(), version = this.findVersion;
