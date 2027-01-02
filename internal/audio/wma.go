@@ -139,9 +139,10 @@ func readWMA(f io.ReadSeeker, size int64) (Meta, error) {
 	}
 	file := w.file
 	length, packets := le.Uint64(data[16:]), le.Uint64(data[40:])
-	declared := le.Uint64(file[16:])
+	// 编辑歌词或封面后，File Properties 的 File Size 可能仍是旧值。
+	// 用实际文件大小核对 Data 对象，再按包数和包长检查音频是否完整。
 	if string(data[:16]) != asfData || string(data[24:40]) != string(file[:16]) ||
-		length <= 50 || length > uint64(size)-n || declared > uint64(size) || declared < n+length ||
+		length <= 50 || length > uint64(size)-n ||
 		packets == 0 || packets != le.Uint64(file[32:]) {
 		return Meta{}, errFormat
 	}

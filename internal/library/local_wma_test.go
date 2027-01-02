@@ -91,6 +91,10 @@ func wmaFile(objects ...[]byte) []byte {
 }
 
 func taggedWMA() []byte {
+	return taggedWMAWithPicture(nil)
+}
+
+func taggedWMAWithPicture(picture []byte) []byte {
 	le := binary.LittleEndian
 	text := func(s string) []byte {
 		var b []byte
@@ -103,14 +107,18 @@ func taggedWMA() []byte {
 	desc := make([]byte, 10)
 	le.PutUint16(desc, uint16(len(title)))
 	le.PutUint16(desc[2:], uint16(len(author)))
-	tags := le.AppendUint16(nil, 3)
+	tags := make([]byte, 2)
 	add := func(key string, kind uint16, value []byte) {
+		le.PutUint16(tags, le.Uint16(tags)+1)
 		name := text(key)
 		tags = le.AppendUint16(tags, uint16(len(name)))
 		tags = append(tags, name...)
 		tags = le.AppendUint16(tags, kind)
 		tags = le.AppendUint16(tags, uint16(len(value)))
 		tags = append(tags, value...)
+	}
+	if picture != nil {
+		add("WM/Picture", 1, picture)
 	}
 	add("WM/AlbumTitle", 0, text("山间"))
 	add("WM/PartOfSet", 0, text("2/3"))
@@ -123,6 +131,33 @@ func taggedWMA() []byte {
 	return wmaFile(wmaExtension(wmaObject("941c23449894d149a1411d134e457054", meta, name, value)),
 		wmaObject("3326b2758e66cf11a6d900aa0062ce6c", desc, title, author),
 		wmaObject("40a4d0d207e3d21197f000a0c95ea850", tags), wmaStream(0x161, 1))
+}
+
+func TestLocalWMAAfterTagEdit(t *testing.T) {
+	// 有些标签工具增删封面后，File Properties 仍记着编辑前的文件大小。
+	// 这份封面用文件名开头，误作图片类型和 MIME 时会读到 87 和乱码。
+	added := taggedWMAWithPicture([]byte("WM/Picture.jpg\x00\x00\x00\x00\x00\xff\xd8\xff\xd9"))
+	removed := taggedWMA()
+	const fileSizeAt = 30 + 24 + 16
+	binary.LittleEndian.PutUint64(added[fileSizeAt:], uint64(len(removed)))
+	binary.LittleEndian.PutUint64(removed[fileSizeAt:], uint64(len(added)))
+	l, _ := newLib(t, map[string][]byte{
+		"added.wma":   added,
+		"removed.wma": removed,
+		"cut.wma":     added[:len(removed)], // 实际截断到旧大小，音频包已不完整。
+	})
+	scan(t, l, 2)
+	for name, size := range map[string]int{"added.wma": len(added), "removed.wma": len(removed)} {
+		row, ok := l.ByPath(name)
+		if !ok || row.Size != int64(size) || row.Format != "wma" || row.DurationMS != 1280 ||
+			row.Title != "清泉" || row.Album != "山间" || row.TrackNo != 7 || row.Cover != "" {
+			t.Errorf("%s: %+v", name, row)
+		}
+	}
+	if root := l.Status().Last.Roots[0]; root.Damaged != 1 || root.Unreadable != 0 || root.EncryptedWMA != 0 ||
+		len(root.Samples) != 1 || root.Samples[0] != "cut.wma" {
+		t.Fatalf("scan report: %+v", root)
+	}
 }
 
 func TestLocalWMAFolders(t *testing.T) {
