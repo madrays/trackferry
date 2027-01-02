@@ -6,7 +6,7 @@ import { stopLabel } from '../route';
 import { SourceIcon } from './SourceIcon';
 import { length } from '../copy';
 import { position, type Sounding } from '../live';
-import { lineAt, parseLRC, plainLyrics, progressOf, restAt, type Line } from '../lyrics';
+import { translationRows, lineAt, parseLRC, plainLyrics, progressOf, restAt, type Line } from '../lyrics';
 import { Fish } from './Fish';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
@@ -152,6 +152,7 @@ export function FindLyricsButton({ trackID, onlineKey, title }: { trackID?: numb
   );
 }
 
+const TRANSLATION = 'trackferry.lyrics.translation';
 const SIZE = 'trackferry.lyrics.size';
 const sizes = [{ v: 'small', label: '小' }, { v: '', label: '中' }, { v: 'large', label: '大' }];
 
@@ -175,6 +176,10 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       ? (stopLabel[words.from as LayerName] ?? words.from)
       : '网络歌词';
   const { lines, timed, offset } = words;
+  const translations = useMemo(() => translationRows(lines), [lines]);
+  const [translated, setTranslated] = useState(() => {
+    try { return localStorage.getItem(TRANSLATION) !== 'off'; } catch { return true; }
+  });
   const follow = !!now && timed;
   useEffect(() => {
     if (!now || !timed) { line.current = -1; setI(-1); resting.current = -1; setRest(-1); return; }
@@ -231,7 +236,7 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       const lag = Math.max(0, Math.min(9, k - at + 2)) * 42;
       flights.current.push(li.animate([{ translate: `0 ${delta}px` }, { translate: '0 0' }], { duration: 680, delay: lag, easing: 'cubic-bezier(.2, 1.1, .32, 1)', fill: 'backwards' }));
     }
-  }, [focus, big, size, follow, free]);
+  }, [focus, big, size, translated, follow, free]);
   useEffect(() => { clearTimeout(returnTimer.current); setFree(false); }, [lines]);
   const mine = () => {
     if (!follow) return;
@@ -247,13 +252,14 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       <ol ref={box} className={`sheet-words ${follow ? 'follow' : ''} ${free ? 'free' : ''} ${jump ? 'jump' : ''}`} aria-label="歌词" tabIndex={0} onWheel={mine} onTouchMove={mine} onKeyDown={mine}>
         {lines.map((l, k) => {
           const sung = k === i && rest < 0;
-          const words = l.text.split('\n').map((part, j) => (
+          const text = !translated && translations.has(k) ? l.text.split('\n')[0] : l.text;
+          const words = text.split('\n').map((part, j) => (
             <Fragment key={j}>{j > 0 && <br />}<span className="w" dir="auto">{part}</span></Fragment>
           ));
           return (
             <li key={k} className={sung ? 'now' : k === rest ? 'next' : ''} aria-current={k === i || undefined} style={{ '--d': follow ? Math.min(5, Math.abs(k - Math.max(focus, 0))) : 0 } as React.CSSProperties}>
               {k === rest && <span className="rest" aria-hidden="true"><i /><i /><i /></span>}
-              {jump ? <button type="button" onClick={() => go(l)} aria-label={`跳到 ${length(l.at) || '0:00'}：${l.text}`}>{words}</button> : words}
+              {jump ? <button type="button" onClick={() => go(l)} aria-label={`跳到 ${length(l.at) || '0:00'}：${text}`}>{words}</button> : words}
             </li>
           );
         })}
@@ -273,6 +279,10 @@ export function LyricSheet({ words, now, big, seek, own, songTitle }: { words: W
       {tools ? (
         <div className="lyric-tools" role="group" aria-label="调整歌词">
           {timed && <div><button type="button" onClick={() => words.setOffset(offset - 100)} aria-label="歌词延后 0.1 秒">−0.1 秒</button><button type="button" className="num" onClick={() => words.setOffset(words.saveError ? offset : 0)} disabled={!offset && !words.saveError} aria-label={words.saveError ? '重试保存歌词校准' : '歌词时间还原'}>{words.saveError ? '重试保存' : offset ? `${offset > 0 ? '提前' : '延后'} ${Math.abs(offset / 1000).toFixed(1)} 秒` : '还原'}</button><button type="button" onClick={() => words.setOffset(offset + 100)} aria-label="歌词提前 0.1 秒">+0.1 秒</button></div>}
+          {translations.size > 0 && <div><button type="button" aria-pressed={translated} onClick={() => {
+            setTranslated(!translated);
+            try { localStorage.setItem(TRANSLATION, translated ? 'off' : 'on'); } catch { /* 仅本页 */ }
+          }}>译文</button></div>}
           <div>{sizes.map((x) => <button key={x.v} type="button" aria-pressed={size === x.v} onClick={() => sized(x.v)} aria-label={`${x.label}号字`}>{x.label}</button>)}</div>
           {canPick && (
             <div>
