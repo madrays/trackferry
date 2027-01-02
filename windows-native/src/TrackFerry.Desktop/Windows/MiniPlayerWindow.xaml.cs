@@ -254,7 +254,7 @@ public sealed partial class MiniPlayerWindow : Window
     private async void OnNextClick(object sender, RoutedEventArgs e) => await _services.NextTrackAsync();
     private async void OnFavClick(object sender, RoutedEventArgs e)
     {
-        if (_services.MainWindow is { } main) await main.ToggleFavoriteWithToastAsync();
+        if (_services.MainWindow is { } main) await main.ToggleFavoriteWithToastAsync(fromMiniPlayer: true);
         else await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
     }
     private void OnToggleLyricsClick(object sender, RoutedEventArgs e) => _services.ToggleDesktopLyrics();

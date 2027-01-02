@@ -20,7 +20,6 @@ public sealed partial class DiscoverHomePage : Page
     private IReadOnlyList<TrackItem> _allTracks = Array.Empty<TrackItem>();
     private List<TrackItem> _quickPicks = new();
     private readonly Dictionary<string, Action<bool>> _pickHearts = new();
-    private readonly HashSet<string> _pendingFavorites = new();
     private string? _highlightedTrackId;
     private const int PicksShown = 6;
     private const int PicksQueueSize = 12;
@@ -63,6 +62,7 @@ public sealed partial class DiscoverHomePage : Page
             _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
             _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
+            _services.PlaybackStore.FavoriteChanged -= OnFavoriteChanged;
         };
     }
 
@@ -112,8 +112,8 @@ public sealed partial class DiscoverHomePage : Page
                 for (var index = 0; index < _quickPicks.Count; index++)
                 {
                     var id = _quickPicks[index].Id;
-                    if (!_pendingFavorites.Contains(id) && latest.TryGetValue(id, out var track))
-                        _quickPicks[index] = track;
+                    if (latest.TryGetValue(id, out var track))
+                        _quickPicks[index] = track with { IsFavorite = _services.PlaybackStore.IsTrackFavorited(track) };
                 }
                 UpdateLibraryPulse();
                 SyncHeroCard();
@@ -159,6 +159,8 @@ public sealed partial class DiscoverHomePage : Page
         _services.ThemeManager.ThemeChanged += OnThemeChanged;
         _services.CoreRepository.LibraryChanged -= OnLibraryChanged;
         _services.CoreRepository.LibraryChanged += OnLibraryChanged;
+        _services.PlaybackStore.FavoriteChanged -= OnFavoriteChanged;
+        _services.PlaybackStore.FavoriteChanged += OnFavoriteChanged;
 
         ApplyPaletteBrushes();
         SyncHeroCard();
@@ -602,42 +604,15 @@ public sealed partial class DiscoverHomePage : Page
     private bool _picksPending;
     private bool _picksDrawn;
 
+    private void OnFavoriteChanged(object? sender, (string TrackId, bool IsFavorite) e)
+        => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) UpdatePickFavorite(e.TrackId, e.IsFavorite); });
+
     private void UpdatePickFavorite(string trackId, bool favorite)
     {
         var index = _quickPicks.FindIndex(track => track.Id == trackId);
         if (index < 0) return;
         _quickPicks[index] = _quickPicks[index] with { IsFavorite = favorite };
         if (_pickHearts.TryGetValue(trackId, out var update)) update(favorite);
-    }
-
-    private async Task SetPickFavoriteAsync(TrackItem track, bool favorite)
-    {
-        if (!_pendingFavorites.Add(track.Id)) return;
-        var batch = _quickPicks;
-        var repository = _services.ActiveRepository;
-        try
-        {
-            var store = _services.PlaybackStore;
-            var current = store.CurrentTrack;
-            if (current?.Id == track.Id && current.IsFavorite == favorite)
-            {
-                UpdatePickFavorite(track.Id, favorite);
-                return;
-            }
-            var error = current?.Id == track.Id ? await store.ToggleCurrentFavoriteAsync()
-                : await repository.SetFavoriteAsync(track, favorite);
-            if (!IsLoaded || !ReferenceEquals(repository, _services.ActiveRepository)) return;
-            if (error != null) _services.MainWindow?.ShowToast(error, MainWindow.ToastKind.Error);
-            else if (ReferenceEquals(batch, _quickPicks)) UpdatePickFavorite(track.Id, favorite);
-        }
-        catch (Exception)
-        {
-            if (IsLoaded) _services.MainWindow?.ShowToast("收藏没改成，再试一次", MainWindow.ToastKind.Error);
-        }
-        finally
-        {
-            _pendingFavorites.Remove(track.Id);
-        }
     }
 
     /// <summary>
@@ -761,7 +736,8 @@ public sealed partial class DiscoverHomePage : Page
             Grid.SetColumn(dur, 3);
             grid.Children.Add(dur);
 
-            var favoriteIcon = new MorphIcon { Kind = IconKind.Favorite, Active = t.IsFavorite, ActionSubject = $"《{t.Title}》", Size = 13 };
+            var isFav = _services.PlaybackStore.IsTrackFavorited(t);
+            var favoriteIcon = new MorphIcon { Kind = IconKind.Favorite, Active = isFav, ActionSubject = $"《{t.Title}》", Size = 13 };
             var hovered = false;
             var favBtn = new Button
             {
@@ -779,10 +755,10 @@ public sealed partial class DiscoverHomePage : Page
                 ShowHeart();
             }
             _pickHearts[t.Id] = UpdateHeart;
-            UpdateHeart(t.IsFavorite);
+            UpdateHeart(isFav);
             favBtn.GotFocus += (_, _) => ShowHeart();
             favBtn.LostFocus += (_, _) => ShowHeart();
-            favBtn.Click += async (_, _) => await SetPickFavoriteAsync(t, !favoriteIcon.Active);
+            favBtn.Click += async (_, _) => await _services.ToggleFavoriteAsync(t with { IsFavorite = favoriteIcon.Active });
             Grid.SetColumn(favBtn, 4);
             grid.Children.Add(favBtn);
 

@@ -1309,13 +1309,11 @@ public sealed partial class MainWindow : Window
     private async void OnToggleFavoriteClick(object sender, RoutedEventArgs e) => await ToggleFavoriteWithToastAsync();
 
     /// <summary>收藏 / 取消收藏当前这首，并提示结果；播放条、全屏页、迷你播放器共用。</summary>
-    public async Task ToggleFavoriteWithToastAsync()
+    public async Task ToggleFavoriteWithToastAsync(bool fromMiniPlayer = false)
     {
         var track = _services.PlaybackStore.CurrentTrack;
         if (track is null) return;
-        var want = !track.IsFavorite;
-        var error = await _services.PlaybackStore.ToggleCurrentFavoriteAsync();
-        ShowToast(error ?? (want ? $"已收藏《{track.Title}》" : $"已取消收藏《{track.Title}》"), error is null ? ToastKind.Success : ToastKind.Error);
+        await HandleFavoriteAsync(track, fromMiniPlayer);
     }
     private void OnPlayerCapsuleSizeChanged(object sender, SizeChangedEventArgs e)
     {

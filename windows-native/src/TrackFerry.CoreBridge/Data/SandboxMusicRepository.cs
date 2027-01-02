@@ -391,6 +391,37 @@ public sealed class SandboxMusicRepository : IMusicRepository
         return Task.CompletedTask;
     }
 
+    public string SessionKey => "sandbox";
+
+    public bool IsTrackFavorited(TrackItem track)
+    {
+        lock (_sync)
+        {
+            var idx = _tracks.FindIndex(t => t.Id == track.Id);
+            return idx >= 0 ? _tracks[idx].IsFavorite : track.IsFavorite;
+        }
+    }
+
+    public Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default)
+    {
+        var on = IsTrackFavorited(track);
+        return Task.FromResult(new FavoriteState(on, on ? [new FavoriteLocation("local", "TrackFerry 本地")] : []));
+    }
+
+    public Task<FavoriteWriteOutcome> WriteFavoriteAsync(
+        TrackItem track, bool favorite, IReadOnlyList<string>? targets = null, string? expectedSession = null, CancellationToken ct = default)
+    {
+        if (!string.IsNullOrEmpty(expectedSession) && expectedSession != SessionKey)
+            return Task.FromResult(new FavoriteWriteOutcome(false, IsTrackFavorited(track), [], Error: "服务器已切换，请重新操作"));
+        lock (_sync)
+        {
+            var idx = _tracks.FindIndex(t => t.Id == track.Id);
+            if (idx < 0) return Task.FromResult(new FavoriteWriteOutcome(false, track.IsFavorite, [], Error: "收藏没改成，再试一次"));
+            _tracks[idx] = _tracks[idx] with { IsFavorite = favorite };
+            return Task.FromResult(new FavoriteWriteOutcome(true, favorite, [new FavoriteWriteTarget("local", "TrackFerry 本地", "changed")]));
+        }
+    }
+
     public Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default)
     {
         lock (_sync)

@@ -692,12 +692,18 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             cover = it.optString("coverId").takeUnless { value -> value == "null" }.orEmpty(), count = it.optInt("trackCount"),
             local = it.optBoolean("local"), readOnly = it.optBoolean("read_only"))
     }
-    /** 在线歌在不在收藏里。 */
-    fun onlineFavorite(key: String) = get("online/favorite", "key" to key).optBoolean("favorite")
-    /** 收藏或取消收藏一首在线歌，回收藏后的状态和各个位置的结果。 */
-    fun setOnlineFavorite(key: String, on: Boolean): Pair<Boolean, List<WriteTarget>> {
-        val r = write("PUT", "online/favorite", JSONObject().put("key", key).put("on", on))
-        return r.optBoolean("favorite") to r.optJSONArray("targets").objects().map(::writeTarget)
+    /** 曲库或在线歌的收藏状态和所在位置。 */
+    fun favoriteState(song: SongRef): FavoriteState = parseFavoriteState(
+        if (song.online) get("online/favorite", "key" to song.key)
+        else get("tracks/${song.track}/favorite")
+    )
+    /** 收藏或取消收藏一首歌。targets 为空表示全部适用位置，非空表示指定位置或重试失败项。 */
+    fun writeFavorite(song: SongRef, on: Boolean, targets: List<String> = emptyList()): FavoriteWrite {
+        val body = JSONObject().put("on", on)
+        if (song.online) body.put("key", song.key)
+        if (targets.isNotEmpty()) body.put("targets", JSONArray(targets))
+        val path = if (song.online) "online/favorite" else "tracks/${song.track}/favorite"
+        return parseFavoriteWrite(write("PUT", path, body), on, targets)
     }
     /**
      * 把一首歌加进一张或几张歌单，和网页同一份：曲库的歌给 id，在线歌给 key；
@@ -765,8 +771,6 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         }
         return AcquireBatchResult(added, overview ?: acquire())
     }
-    fun favorite(id: Long) = get("tracks/$id/favorite").getBoolean("favorite")
-    fun setFavorite(id: Long, on: Boolean) = write("PUT", "tracks/$id/favorite", JSONObject().put("on", on)).getBoolean("favorite")
     fun addToPlaylist(guid: String, id: Long): Boolean {
         val path = link.server.address.newBuilder().addPathSegments("$API/playlists").addPathSegment(guid).addPathSegment("tracks").build()
         return write("POST", path, JSONObject().put("track_id", id)).getBoolean("changed")
@@ -1224,6 +1228,75 @@ internal data class WriteTarget(
     val added: Int = 0, val unchanged: Int = 0, val queued: Int = 0,
 ) {
     val ok get() = status == "changed" || status == "unchanged" || status == "queued"
+    val retryable get() = status == "failed" || status == "unconfirmed"
+    val failureDetail get() = when {
+        ok -> ""
+        message.isNotBlank() -> message
+        status == "skipped" -> "已跳过"
+        status == "unconfirmed" -> "未确认结果"
+        else -> "没能更新"
+    }
+}
+/** 收藏所在的一个位置：id 用于定点移除，name 展示给用户。 */
+internal data class FavoriteLocation(val id: String, val name: String)
+internal data class FavoriteState(val favorite: Boolean, val locations: List<FavoriteLocation> = emptyList()) {
+    val needsConfirm get() = favorite && locations.size != 1
+
+    fun missingFrom(current: FavoriteState) = (favorite && !current.favorite) ||
+        locations.any { old -> current.locations.none { it.id == old.id } }
+}
+
+/** 一次收藏写入回执。只移除其中一处时，favorite 仍可为 true。 */
+internal data class FavoriteWrite(val favorite: Boolean, val targets: List<WriteTarget>) {
+    val incomplete get() = targets.any { !it.ok }
+    val failedIds get() = targets.filter { it.retryable }.map { it.id }
+    val queued get() = targets.any { it.status == "queued" }
+    val changed get() = targets.isEmpty() || targets.any { it.status == "changed" || it.status == "queued" }
+}
+
+internal fun parseFavoriteState(root: JSONObject): FavoriteState {
+    val favorite = root.opt("favorite") as? Boolean ?: throw IOException("无法确认收藏状态")
+    if (root.isNull("locations")) return FavoriteState(favorite)
+    val raw = root.optJSONArray("locations") ?: throw IOException("无法确认收藏位置")
+    val locations = List(raw.length()) { i ->
+        val item = raw.optJSONObject(i) ?: throw IOException("无法确认收藏位置")
+        val id = (item.opt("id") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: throw IOException("无法确认收藏位置")
+        FavoriteLocation(id, item.optString("name").ifBlank { id })
+    }.distinctBy { it.id }
+    return FavoriteState(favorite || locations.isNotEmpty(), locations)
+}
+internal fun parseFavoriteWrite(root: JSONObject, desired: Boolean, requestedTargets: List<String>): FavoriteWrite {
+    val favorite = root.opt("favorite") as? Boolean ?: throw IOException("服务器未确认收藏状态")
+    if (!root.has("targets") || root.isNull("targets")) {
+        if (requestedTargets.isNotEmpty() || favorite != desired) throw IOException("服务器未确认收藏状态")
+        return FavoriteWrite(favorite, emptyList())
+    }
+    val raw = root.optJSONArray("targets") ?: throw IOException("未收到有效的收藏结果")
+    val parsed = buildList {
+        for (i in 0 until raw.length()) {
+            val obj = raw.optJSONObject(i) ?: throw IOException("未收到有效的收藏结果")
+            val target = writeTarget(obj)
+            if (target.id.isBlank() || target.status !in setOf("changed", "unchanged", "queued", "failed", "skipped")) {
+                throw IOException("未收到有效的收藏结果")
+            }
+            add(target.copy(name = target.name.ifBlank { target.id }))
+        }
+    }
+    val received = parsed.map { it.id }.toSet()
+    if (parsed.isEmpty() || received.size != parsed.size ||
+        (requestedTargets.isNotEmpty() && received != requestedTargets.toSet())
+    ) {
+        throw IOException("未收到全部收藏结果，请刷新后核对")
+    }
+    val queuedOnly = desired && parsed.all { it.status == "queued" }
+    val checkTotal = desired || requestedTargets.isEmpty()
+    if (checkTotal && favorite != desired && !queuedOnly && parsed.all { it.ok }) throw IOException("服务器未确认收藏状态")
+    return FavoriteWrite(favorite, parsed)
+}
+internal fun mergeFavoriteTargets(previous: List<WriteTarget>, retry: List<WriteTarget>): List<WriteTarget> {
+    // parseFavoriteWrite 已确认重试回执与所选位置完全一致。
+    val byId = retry.associateBy { it.id }
+    return previous.map { byId[it.id] ?: it }
 }
 private fun writeTarget(o: JSONObject) = WriteTarget(
     o.optString("id"), o.optString("name"), o.optString("status"), o.opt("message") as? String ?: "",

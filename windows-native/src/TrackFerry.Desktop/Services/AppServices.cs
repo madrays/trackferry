@@ -99,6 +99,9 @@ public sealed partial class AppServices : IDisposable
     public DetachedQueueWindow? DetachedQueueWindow { get; private set; }
     public DesktopLyricsWindow? DesktopLyricsWindow { get; private set; }
 
+    public Task ToggleFavoriteAsync(TrackItem track, bool fromMiniPlayer = false) =>
+        MainWindow is { } main ? main.HandleFavoriteAsync(track, fromMiniPlayer) : PlaybackStore.ToggleTrackFavoriteAsync(track);
+
     public bool IsSandboxMode => ReferenceEquals(ActiveRepository, SandboxRepository) || ActiveRepository.IsSandboxMode;
     public ClientMeInfo CurrentMe { get; private set; } = ClientMeInfo.Unconfirmed;
     public bool CanUseHomeControl => IsSandboxMode || CurrentMe.CanUseHomeControl && CoreRepository.HomeControlAllowed;

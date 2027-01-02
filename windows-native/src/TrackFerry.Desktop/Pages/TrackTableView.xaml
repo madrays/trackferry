@@ -24,7 +24,7 @@
                     <ColumnDefinition Width="1.2*" />
                     <ColumnDefinition x:Name="AlbumHeaderCol" Width="1.3*" />
                     <ColumnDefinition Width="1.05*" />
-                    <ColumnDefinition Width="116" />
+                    <ColumnDefinition Width="144" />
                 </Grid.ColumnDefinitions>
 
                 <TextBlock Text="#" Foreground="{ThemeResource TfInk3Brush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -87,7 +87,7 @@
                             <ColumnDefinition Width="1.2*" />
                             <ColumnDefinition Width="1.3*" />
                             <ColumnDefinition Width="1.05*" />
-                            <ColumnDefinition Width="116" />
+                            <ColumnDefinition Width="144" />
                         </Grid.ColumnDefinitions>
 
                         <!-- 大曲库的长序号也要完整显示，短序号保持原字号。 -->
@@ -130,6 +130,9 @@
 
                         <!-- 右侧快捷操作 + 时长 -->
                         <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button x:Name="RowFavoriteButton" Style="{StaticResource TfIconButtonStyle}" Click="OnRowFavoriteClick" Padding="5" ToolTipService.ToolTip="收藏">
+                                <controls:MorphIcon x:Name="RowFavoriteIcon" Kind="Favorite" Active="False" Size="12" Foreground="{ThemeResource TfHeartBrush}" />
+                            </Button>
                             <Button Style="{StaticResource TfIconButtonStyle}" Click="OnRowAddToPlaylistClick" Padding="5" ToolTipService.ToolTip="加入歌单">
                                 <controls:MorphIcon Kind="Add" Size="12" />
                             </Button>

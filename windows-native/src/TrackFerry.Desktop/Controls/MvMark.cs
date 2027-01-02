@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.CoreBridge.Mv;
 using TrackFerry.Desktop.Design;
@@ -104,14 +105,26 @@ internal static class MvMark
         }
     }
 
+    public static void AddFavoriteMenuItem(MenuFlyout menu, TrackItem track, AppServices services)
+    {
+        if (!FavoriteRules.CanFavorite(track)) return;
+        var isFav = services.PlaybackStore.IsTrackFavorited(track);
+        var item = new MenuFlyoutItem { Text = isFav ? "取消收藏" : "收藏" };
+        item.Click += async (_, _) => await services.ToggleFavoriteAsync(track with { IsFavorite = isFav });
+        menu.Items.Add(item);
+    }
+
     public static void AttachContextMenu(FrameworkElement row, TrackItem track, AppServices services)
     {
         row.RightTapped += (_, args) =>
         {
-            if (!MvAdmin.WantsMenu(track, services)) return;
+            var canFavorite = FavoriteRules.CanFavorite(track);
+            var wantsMv = MvAdmin.WantsMenu(track, services);
+            if (!canFavorite && !wantsMv) return;
             args.Handled = true;
             var menu = new MenuFlyout();
-            MvAdmin.AddMenuItems(menu, track, services, row.XamlRoot);
+            if (canFavorite) AddFavoriteMenuItem(menu, track, services);
+            if (wantsMv) MvAdmin.AddMenuItems(menu, track, services, row.XamlRoot);
             menu.ShowAt(row, args.GetPosition(row));
         };
     }

@@ -220,7 +220,7 @@ internal fun TrackFerryScreen(backdrop: Boolean = true, content: @Composable () 
     }
 }
 
-private enum class PlayerPanel { Main, Lyrics, LyricsSource, Queue, Playlists, Sound, Versions, Comments }
+private enum class PlayerPanel { Main, Lyrics, LyricsSource, Queue, Playlists, Favorite, Sound, Versions, Comments }
 
 @Composable
 internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChanged: () -> Unit) {
@@ -232,6 +232,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val playFocus = remember { FocusRequester() }
     val queueFocus = remember { FocusRequester() }
     val nowFocus = remember { FocusRequester() } // 队列里正在放的那首
+    val favoriteFocus = remember { FocusRequester() }
     val playlistFocus = remember { FocusRequester() }
     val lyricsFocus = remember { FocusRequester() }
     val lyricsSourceFocus = remember { FocusRequester() }
@@ -262,16 +263,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         position.longValue = player.currentPosition.coerceAtLeast(0)
         onDispose { player.removeListener(listener) }
     }
-    fun close() {
-        if (panel == PlayerPanel.LyricsSource) {
-            from = PlayerPanel.LyricsSource
-            panel = PlayerPanel.Lyrics
-        } else {
-            from = panel
-            panel = PlayerPanel.Main
-        }
-    }
-    BackHandler(panel != PlayerPanel.Main, onBack = ::close)
     val local = Tracks.firstOrNull { it.id == playback.mediaId }
     val nas = NasPlayback.connection
     // 曲库的歌是曲目编号，在线歌是它的 key（按歌名记下的 key 里可能带斜杠）
@@ -289,26 +280,47 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         if (mv.fromPlayer) { mv.fromPlayer = false; focusFirst(mvFocus, playFocus) }
         else if (lost && panel == PlayerPanel.Main) playFocus.take()
     }
+    var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
+    var notice by remember { mutableStateOf("") }
+    fun currentSongRef(key: String, trackId: Long?): SongRef =
+        if (trackId != null) SongRef(trackId) else SongRef(0, key, playback.title, playback.artist, playback.album)
+    val fav = rememberTvFavoriteFlow(
+        nas = nas,
+        key = nasKey,
+        ref = nasKey?.let { currentSongRef(it, nasTrack) },
+        onChanged = libraryChanged,
+        onNotice = { notice = it },
+        onPanel = { open ->
+            if (open) panel = PlayerPanel.Favorite
+            else if (panel == PlayerPanel.Favorite) { from = PlayerPanel.Favorite; panel = PlayerPanel.Main }
+        },
+        autoScan = { acquire?.autoScan },
+    )
+    fun close() {
+        if (panel == PlayerPanel.Favorite && fav.busy) return
+        if (panel == PlayerPanel.LyricsSource) {
+            from = PlayerPanel.LyricsSource
+            panel = PlayerPanel.Lyrics
+        } else {
+            if (panel == PlayerPanel.Favorite) { fav.close(); return }
+            from = panel
+            panel = PlayerPanel.Main
+        }
+    }
+    BackHandler(panel != PlayerPanel.Main, onBack = ::close)
     LaunchedEffect(panel, nas, nasKey) {
         if (panel == PlayerPanel.LyricsSource && (nas == null || nasKey == null)) {
             from = PlayerPanel.LyricsSource
             panel = PlayerPanel.Lyrics
+        } else if (panel == PlayerPanel.Favorite && (nas == null || nasKey == null || fav.view == null)) {
+            from = PlayerPanel.Favorite
+            panel = PlayerPanel.Main
         }
     }
-    var favorite by remember(nas, nasKey) { mutableStateOf<Boolean?>(null) }
-    var acquire by remember(nas) { mutableStateOf<TvAcquire?>(null) }
-    var writing by remember(nas, nasKey) { mutableStateOf(false) }
-    var notice by remember { mutableStateOf("") }
     LaunchedEffect(player) { PlaybackService.refusals.collect { notice = it } }
     var playlistSong by remember { mutableStateOf<PlaylistSong?>(null) }
     var playlistResult by remember(nas) { mutableStateOf<PlaylistResult?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(nas, nasKey) {
-        if (nas == null || nasKey == null) return@LaunchedEffect
-        try { favorite = withContext(Dispatchers.IO) { if (nasTrack != null) nas.favorite(nasTrack) else nas.onlineFavorite(nasKey) } }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* a press can retry once the library is back */ }
-    }
     LaunchedEffect(notice) { if (notice.isNotEmpty()) { delay(3800); notice = "" } }
     // 车机没网时说一次，不反复弹
     val offline = carOffline()
@@ -317,35 +329,6 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     LaunchedEffect(offline, stuck) {
         val hint = "现在没网，先放存在车机里的歌"
         if (offline && !stuck) notice = hint else if (notice == hint) notice = ""
-    }
-    // 收藏：曲库的歌和在线歌都行，在线歌和网页的红心同一份
-    fun saveFavorite() {
-        if (nas == null || nasKey == null || writing) return
-        writing = true
-        scope.launch {
-            try {
-                if (nasTrack != null) {
-                    val current = favorite
-                    val saved = withContext(Dispatchers.IO) { nas.setFavorite(nasTrack, !(current ?: nas.favorite(nasTrack))) }
-                    favorite = saved
-                    notice = if (saved) "已收藏" else "已取消收藏"
-                } else {
-                    val want = !(favorite ?: withContext(Dispatchers.IO) { nas.onlineFavorite(nasKey) })
-                    val (saved, targets) = withContext(Dispatchers.IO) { nas.setOnlineFavorite(nasKey, want) }
-                    favorite = saved
-                    val bad = targets.firstOrNull { !it.ok }
-                    notice = when {
-                        bad != null -> bad.message.ifBlank { "「${bad.name}」那边没存上" }
-                        targets.any { it.status == "queued" } -> queuedFavoriteMessage(acquire?.autoScan)
-                        saved -> "已收藏"
-                        else -> "已取消收藏"
-                    }
-                }
-                libraryChanged()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { notice = e.tvMessage("暂时无法更新收藏") }
-            finally { writing = false }
-        }
     }
     // 转存到曲库：在线歌经 Subsonic 服务器下载落盘、扫描入库，和网页同一个队列；进行中时隔几秒看一眼到了哪一步
     var acquireTask by remember(nas, onlineKey) { mutableStateOf<TvAcquireTask?>(null) }
@@ -499,9 +482,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
     val talkOnline = nasKey?.takeIf { it.toLongOrNull() == null }
     val talk = rememberComments(nas, playback.title, playback.artist, talkOnline)
     val afloat by CommentSettings.afloat.collectAsState()
-    // 版本、音效、热评和全屏歌词打开后直接停在内容上：正在用的那个、第一条、换歌词的按钮
+    // 版本、音效、热评、收藏选择和全屏歌词打开后直接停在内容上：正在用的那个、第一条、换歌词的按钮
     fun content(): Boolean = when (panel) {
-        PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments -> insideFocus.take()
+        PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments, PlayerPanel.Favorite -> insideFocus.take()
         PlayerPanel.Lyrics -> !loadingLyrics && lyricsSourceFocus.take()
         else -> false
     }
@@ -517,6 +500,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     PlayerPanel.Comments -> focusFirst(talkFocus, playFocus)
                     PlayerPanel.Versions -> focusFirst(versionFocus, playFocus)
                     PlayerPanel.Playlists -> focusFirst(playlistFocus, playFocus)
+                    PlayerPanel.Favorite -> focusFirst(favoriteFocus, playFocus)
                     else -> playFocus.take()
                 }
             }
@@ -525,11 +509,11 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 from = PlayerPanel.Main
                 focusFirst(lyricsSourceFocus, dismiss)
             } else landing.open(::content) { dismiss.take() }
-            PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments -> landing.open(::content) { dismiss.take() }
+            PlayerPanel.Versions, PlayerPanel.Sound, PlayerPanel.Comments, PlayerPanel.Favorite -> landing.open(::content) { dismiss.take() }
             else -> dismiss.take()
         }
     }
-    LaunchedEffect(panel, loadingLyrics, talk.items.isNotEmpty()) { withFrameNanos {}; landing.land(::content) }
+    LaunchedEffect(panel, loadingLyrics, talk.items.isNotEmpty(), fav.view) { withFrameNanos {}; landing.land(::content) }
     // 开着的时候换了歌，内容整个重来，拿着焦点的那一行没了：当作重新打开。内容还在（音效、歌词已备好）就不动
     val wasInside = remember(nasKey) { inside[0] }
     LaunchedEffect(nasKey) {
@@ -601,9 +585,13 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                 }
                 Row(Modifier.weight(1f).then(if (panel == PlayerPanel.Lyrics) Modifier.onFocusChanged { inside[0] = it.hasFocus } else Modifier).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     if (panel == PlayerPanel.Main) {
-                        GlyphButton(if (favorite == true) "取消收藏" else "收藏", TvGlyph.Favorite,
+                        val starred = fav.favorite == true
+                        GlyphButton(if (starred) "取消收藏" else "收藏", TvGlyph.Favorite,
+                            Modifier.focusRequester(favoriteFocus),
                             size = 34.dp,
-                            selected = favorite == true, enabled = nas != null && nasKey != null && !writing, onClick = ::saveFavorite)
+                            selected = starred, enabled = nas != null && nasKey != null && !fav.busy) {
+                            nasKey?.let { fav.toggle(PlaylistSong(currentSongRef(it, nasTrack), playback.title), starred) }
+                        }
                         if (nas != null && nasKey != null) TopTool("歌单", TvGlyph.Add, Modifier.focusRequester(playlistFocus)) {
                             playlistSong = PlaylistSong(if (nasTrack != null) SongRef(nasTrack) else SongRef(0, nasKey, playback.title, playback.artist, playback.album), playback.title)
                             panel = PlayerPanel.Playlists
@@ -643,6 +631,9 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         playlistResult = it
                         close()
                     }
+                }
+                PlayerPanel.Favorite -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
+                    TvFavoritePanel(fav, insideFocus, Modifier.widthIn(max = 680.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus })
                 }
                 PlayerPanel.Versions -> Box(Modifier.weight(1f).fillMaxWidth().padding(top = 18.dp), contentAlignment = Alignment.TopCenter) {
                     if (nas != null) VersionsPanel(nas, playback.title, playback.artist, nasKey.orEmpty(), Modifier.widthIn(max = 860.dp).fillMaxWidth().onFocusChanged { inside[0] = it.hasFocus }, insideFocus, { landing.land(::content) }, ::swap)

@@ -237,7 +237,7 @@ public sealed partial class PlaybackStore
         _libraryCount = page.Count;
         _libraryOffset = page.Offset;
         _queue.Clear();
-        foreach (var track in page.Rows) _queue.Add(track ?? UnavailableTrack);
+        foreach (var track in page.Rows) _queue.Add(track is null ? UnavailableTrack : SyncFavorite(track));
         UpdateVisibleQueuePosition();
         NotifyQueueChanged(keepPrediction);
     }
@@ -251,9 +251,10 @@ public sealed partial class PlaybackStore
     private void ApplyExplicitQueue(IReadOnlyList<TrackItem> tracks, int current)
     {
         _remotePicks = null; // 换了列表，旧的音箱格子对不上了；读远端状态时再按新列表配
-        var selected = _clientQueue?.Reset(tracks, current, _shuffleSeed) ?? current;
+        var normalized = tracks.Select(SyncFavorite).ToArray();
+        var selected = _clientQueue?.Reset(normalized, current, _shuffleSeed) ?? current;
         _queue.Clear();
-        foreach (var track in tracks) _queue.Add(track);
+        foreach (var track in normalized) _queue.Add(track);
         CurrentQueueIndex = selected;
     }
 

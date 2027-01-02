@@ -105,8 +105,11 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     private double _savedPosition;
     private bool _savedEngineStopped;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _pendingFavorites = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task ResetAccountAsync()
     {
+        _pendingFavorites.Clear();
         ForgetSpeakerSleepView();
         _speakerSleepSupportedBy = null;
         CancelSleep();
@@ -200,6 +203,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         PositionSeconds;
 
     public event EventHandler<TrackItem?>? CurrentTrackChanged;
+    public event EventHandler<(string TrackId, bool IsFavorite)>? FavoriteChanged;
     public event Action<TrackItem>? LocalPlaybackStarted;
     public event Action<string>? OfflinePlaybackUnavailable;
     public bool ShowingOfflineHint => StatusBanner == OfflinePlaybackException.Hint;
@@ -296,6 +300,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 _savedLibraryQueue = null;
             });
         }
+        _pendingFavorites.Clear();
         _repository = repository;
         if (repository is CoreMusicRepository core) core.WmaEngine = _audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
@@ -411,7 +416,8 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             foreach (var track in more.Take(ListRules.Follow))
             {
                 if (!track.CanPlay || !seen.Add(track.Id)) continue;
-                _queue.Insert(_clientQueue?.Insert(track, next: false) ?? _queue.Count, track);
+                var synced = SyncFavorite(track);
+                _queue.Insert(_clientQueue?.Insert(synced, next: false) ?? _queue.Count, synced);
             }
             NotifyQueueChanged();
         }).ConfigureAwait(false);
@@ -433,7 +439,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         var requested = QueueRules.Start(tracks.Count, startIndex);
         var safeIndex = tracks.Take(requested).Count(track => track.CanPlay);
         if (safeIndex == copy.Count) safeIndex = 0;
-        var track = copy[safeIndex];
+        var track = SyncFavorite(copy[safeIndex]);
         DiscardPrediction();
         var myGen = Interlocked.Increment(ref _playRequestGeneration);
         var lyricsGen = Interlocked.Increment(ref _lyricsLoadGeneration);
@@ -449,6 +455,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ApplyExplicitQueue(copy, safeIndex);
             ActivePlaylistId = sourcePlaylistId;
             _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
+            track = SyncFavorite(track);
             CurrentTrack = track;
             DurationSeconds = Math.Max(1.0, track.Duration.TotalSeconds);
             PositionSeconds = 0.0;
@@ -533,6 +540,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         YieldPreload();
         if (!track.CanPlay) return;
+        track = SyncFavorite(track);
         if (_libraryQueue is not null)
         {
             var index = QueueRules.InsertAfter(_libraryCount, _libraryIndex);
@@ -551,6 +559,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
     {
         YieldPreload();
         if (!track.CanPlay) return;
+        track = SyncFavorite(track);
         if (_libraryQueue is not null)
         {
             EditLibraryQueue(queue => queue.Insert(_libraryCount, track), _libraryIndex);
@@ -727,6 +736,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             view = _view;
             track = select();
             if (track == null) return;
+            track = SyncFavorite(track);
             if (local)
             {
                 myGen = Interlocked.Increment(ref _playRequestGeneration);
@@ -760,6 +770,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             CancelSeek();
             if (ShowingOfflineHint) StatusBanner = "";
             // 乐观更新界面状态（全部在 UI 线程安全执行）
+            track = SyncFavorite(track);
             CurrentTrack = track;
             DurationSeconds = Math.Max(1.0, track.Duration.TotalSeconds);
             PositionSeconds = startPosition?.TotalSeconds ?? 0.0;
@@ -1431,7 +1442,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 if (!_homeAllowed && _savedLocalQueue.Count == 0) _savedLocalQueueIndex = -1;
                 if (_libraryQueue is null) ApplyExplicitQueue(_savedLocalQueue, _savedLocalQueueIndex);
                 else ApplyLibraryPage(new(_libraryCount, _libraryOffset, _savedLocalQueue));
-                CurrentTrack = _savedLocalTrack;
+                CurrentTrack = _savedLocalTrack is { } saved ? SyncFavorite(saved) : null;
                 IsPlaying = _savedLocalPlaying && !_engineStopped;
                 DurationSeconds = _savedLocalDuration;
                 CurrentLyrics = _savedLocalLyrics?.TrackId == CurrentTrack?.Id ? _savedLocalLyrics : null;
@@ -1631,7 +1642,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 {
                     var selected = Math.Max(0, matchIdx);
                     // 进度轮询不重建相同的队列，保留列表位置和当前行。跳转凭据仍逐次更新。
-                    var changed = _libraryQueue is not null || selected != CurrentQueueIndex || !_queue.SequenceEqual(snap.Queue);
+                    var changed = _libraryQueue is not null || selected != CurrentQueueIndex || !_queue.SequenceEqual(snap.Queue.Select(SyncFavorite));
                     if (changed)
                     {
                         CloseLibraryQueue();
@@ -2054,6 +2065,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
             ResetOutputView();
             ActiveOutputTarget = local;
             if (SleepOnLocal || _sleepTarget?.Id == previous.Id && _sleepTarget.Kind == previous.Kind) CancelSleep();
+            track = SyncFavorite(track);
             CurrentTrack = track;
             CurrentTrackChanged?.Invoke(this, track);
             CloseLibraryQueue();
@@ -2129,45 +2141,111 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         _ => "order"
     };
 
-    /// <summary>
-    /// 收藏 / 取消收藏当前这首：按界面上看到的状态翻转，心形立刻变，失败了再变回来。
-    /// 成功返回 null，失败返回原因。
-    /// </summary>
+    /// <summary>返回这首歌当前的有效收藏态（优先反映尚未落盘的乐观翻转与当前曲目状态）。</summary>
+    public bool IsTrackFavorited(TrackItem track)
+    {
+        if (_pendingFavorites.TryGetValue(track.Id, out var pending)) return pending;
+        if (CurrentTrack is { } cur && cur.Id == track.Id) return cur.IsFavorite;
+        return RepositoryFavorited(track);
+    }
+
+    private bool RepositoryFavorited(TrackItem track) =>
+        _repository is System.Reflection.DispatchProxy ? track.IsFavorite : _repository.IsTrackFavorited(track);
+
+    private TrackItem SyncFavorite(TrackItem track)
+    {
+        if (string.IsNullOrEmpty(track.Id) || track.IsMissing) return track;
+        var fav = _pendingFavorites.TryGetValue(track.Id, out var pending) ? pending : RepositoryFavorited(track);
+        return track.IsFavorite == fav ? track : track with { IsFavorite = fav };
+    }
+
     public async Task<string?> ToggleCurrentFavoriteAsync(CancellationToken ct = default)
     {
         var track = CurrentTrack;
         if (track is null) return "现在没有在放的歌";
-        if (!track.CanPlay) return "这首歌暂不可播";
-        if (track.Id.StartsWith("remote:", StringComparison.Ordinal)) return "这首是音箱自己在放的，不在曲库里，收藏不了";
-        var want = !track.IsFavorite;
-        RunOnUi(() => ApplyFavorite(track.Id, want));
-        string? error;
+        var step = await ToggleTrackFavoriteAsync(track, ct).ConfigureAwait(false);
+        return step.Kind switch
+        {
+            FavoriteStepKind.Completed => null,
+            FavoriteStepKind.NeedsRetry => step.Outcome?.Problems is { Length: > 0 } p ? $"收藏未完全同步。{p}" : step.Message,
+            _ => step.Message
+        };
+    }
+
+    public Task<FavoriteStepResult> ToggleTrackFavoriteAsync(TrackItem track, CancellationToken ct = default)
+        => SubmitFavoriteWriteAsync(track, desired: null, ct: ct);
+
+    // 直接点心时按按钮当时的样子翻转。选择位置和重试已有明确意图，不再翻转。
+    public async Task<FavoriteStepResult> SubmitFavoriteWriteAsync(
+        TrackItem track, bool? desired, IReadOnlyList<string>? targets = null, string? pickedName = null,
+        FavoriteStepResult? previous = null, string? expectedSession = null, CancellationToken ct = default)
+    {
+        var toggle = desired == null;
+        var on = desired ?? !track.IsFavorite;
+        if (FavoriteRules.BlockReason(track) is { } blocked) return new(FavoriteStepKind.Failed, track.IsFavorite, blocked);
+        var repo = _repository;
+        var session = previous?.SessionKey ?? repo.SessionKey;
+        bool StillCurrent() => ReferenceEquals(repo, _repository) && session == repo.SessionKey;
+        var actual = toggle ? track.IsFavorite : IsTrackFavorited(track);
+        FavoriteStepResult Fail(string message) => new(FavoriteStepKind.Failed, actual, message, SessionKey: session);
+        if (!StillCurrent() || (expectedSession != null && expectedSession != session))
+            return Fail("服务器已切换，请重新操作");
+        if (toggle)
+        {
+            _pendingFavorites[track.Id] = on;
+            SyncFavoriteState(track.Id, on);
+        }
         try
         {
-            error = await _repository.SetFavoriteAsync(track, want, ct).ConfigureAwait(false);
+            // 确认框和重试都可能隔了很久。每次提交只用本次读全的位置。
+            var core = repo as CoreMusicRepository;
+            var state = await (core != null
+                ? core.ReadFavoriteStateAsync(track.Id, session, ct, previous?.TrackLink)
+                : repo.GetFavoriteStateAsync(track, ct)).ConfigureAwait(false);
+            if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+            actual = state.IsFavorite;
+            if (!on && !actual) return new(FavoriteStepKind.Completed, false, $"《{track.Title}》已不在收藏中");
+            if (toggle && !on)
+            {
+                if (state.NeedsConfirm)
+                    return new(FavoriteStepKind.NeedsChoice, true,
+                        state.Locations.Count > 0 ? $"《{track.Title}》收藏在多个位置，请选择要移除的位置" : "服务端未提供收藏位置，请确认是否全部移除",
+                        state.Locations, SessionKey: session) { TrackLink = state.TrackLink };
+                var single = state.Locations.Single();
+                targets = [single.Id];
+                pickedName = single.Name;
+            }
+            // 连服时沿用这一轮的核对结果，避免在决定位置后再读一次。
+            var outcome = await (core != null
+                ? core.ApplyFavoriteAsync(track, on, targets, session, state, ct)
+                : repo.WriteFavoriteAsync(track, on, targets, session, ct)).ConfigureAwait(false);
+            if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+            if (!outcome.Confirmed) return Fail(outcome.Error ?? "收藏没改成，再试一次");
+            if (previous?.Outcome is { } prior) outcome = prior.WithRetry(outcome);
+            actual = outcome.IsFavorite;
+            return FavoriteRules.Result(track, on, outcome, pickedName, session) with { TrackLink = state.TrackLink };
         }
-        catch (OperationCanceledException)
+        catch (InvalidOperationException e) { return Fail(e.Message); }
+        catch (Exception) { return Fail("收藏没改成，再试一次"); }
+        finally
         {
-            error = "收藏没改成，再试一次";
+            if (toggle) _pendingFavorites.TryRemove(track.Id, out _);
+            if (StillCurrent()) SyncFavoriteState(track.Id, actual);
         }
-        catch
-        {
-            error = "连不上服务器，收藏没改成";
-        }
-        if (error is not null) RunOnUi(() => ApplyFavorite(track.Id, !want));
-        return error;
     }
+
+    public void SyncFavoriteState(string trackId, bool favorite) => RunOnUi(() => ApplyFavorite(trackId, favorite));
 
     private void ApplyFavorite(string trackId, bool favorite)
     {
         if (CurrentTrack is { } cur && cur.Id == trackId && cur.IsFavorite != favorite)
-        {
             CurrentTrack = cur with { IsFavorite = favorite };
-        }
         for (var i = 0; i < _queue.Count; i++)
         {
-            if (_queue[i].Id == trackId) _queue[i] = _queue[i] with { IsFavorite = favorite };
+            if (_queue[i].Id == trackId && _queue[i].IsFavorite != favorite)
+                _queue[i] = _queue[i] with { IsFavorite = favorite };
         }
+        FavoriteChanged?.Invoke(this, (trackId, favorite));
     }
 
     public async Task<ApiActionResult> AdjustLyricOffsetAsync(int deltaMs, CancellationToken ct = default)

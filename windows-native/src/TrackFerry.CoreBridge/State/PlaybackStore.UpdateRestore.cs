@@ -131,7 +131,7 @@ public sealed partial class PlaybackStore
                 _shuffleSeed = state.ShuffleSeed;
                 ActivePlaylistId = state.PlaylistId;
                 _playlistSessionMs = Math.Max(_lastProgressMs + 1, _utcNowProvider().ToUnixTimeMilliseconds());
-                CurrentTrack = selected.Track;
+                CurrentTrack = SyncFavorite(selected.Track);
                 DurationSeconds = Math.Max(1, selected.Track.Duration.TotalSeconds);
                 PositionSeconds = Math.Min(position.TotalSeconds, DurationSeconds);
                 BufferedSeconds = 0;
