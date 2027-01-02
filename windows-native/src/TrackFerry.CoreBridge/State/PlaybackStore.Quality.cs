@@ -18,23 +18,30 @@ public sealed partial class PlaybackStore
     private byte PlayedCodec => _played.Generation == Volatile.Read(ref _playRequestGeneration) ? _played.Codec : (byte)0;
 
     /// <summary>先看当前音轨，曲库规格与实际编码相符时保留原有的详细标签。</summary>
-    public string? CurrentQuality
+    public string? CurrentQuality => PlayedQuality(_sourceQuality);
+
+    // 播放信息有独立的排版空间，保留单位。迷你窗和队列继续使用紧凑格式。
+    public string PlaybackSpecFor(TrackItem track)
     {
-        get
+        if (CurrentTrack?.Id != track.Id) return track.AudioSpecLabel;
+        var label = CurrentTech?.Label;
+        return PlayedQuality(string.IsNullOrWhiteSpace(label) ? _sourceQuality : label) ?? track.AudioSpecLabel;
+    }
+
+    private string? PlayedQuality(string? source)
+    {
+        if (!ViewingLocal) return source;
+        var actual = PlayedCodec switch
         {
-            if (!ViewingLocal) return _sourceQuality;
-            var actual = PlayedCodec switch
-            {
-                1 => "MP3",
-                2 => "AAC",
-                3 => "DTS",
-                _ when UsingCompatibility || LocalCache?.Mp3TrackId is { } id && CurrentTrack?.Id == id => "MP3",
-                _ => null
-            };
-            if (actual == null) return _sourceQuality;
-            var label = _sourceQuality ?? CurrentTrack?.QualityBadge;
-            return label?.StartsWith(actual, StringComparison.OrdinalIgnoreCase) == true ? label : actual;
-        }
+            1 => "MP3",
+            2 => "AAC",
+            3 => "DTS",
+            _ when UsingCompatibility || LocalCache?.Mp3TrackId is { } id && CurrentTrack?.Id == id => "MP3",
+            _ => null
+        };
+        if (actual == null) return source;
+        var label = source ?? CurrentTrack?.QualityBadge;
+        return label?.StartsWith(actual, StringComparison.OrdinalIgnoreCase) == true ? label : actual;
     }
 
     private void ObserveCodec(byte codec)

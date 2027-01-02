@@ -48,6 +48,8 @@ public sealed partial class DiscoverHomePage : Page
             _services.MvTracks.Changed -= MarkMvs;
             _services.MvTracks.Changed += MarkMvs;
             _ui.AnimationsEnabledChanged += OnMotionPreferenceChanged;
+            _services.PlaybackStore.CurrentTechChanged += OnHeroSpecChanged;
+            _services.PlaybackStore.CurrentQualityChanged += OnHeroSpecChanged;
             await LoadAsync();
         };
         Unloaded += (_, _) =>
@@ -58,6 +60,8 @@ public sealed partial class DiscoverHomePage : Page
             _picksPending = false;
             _pickHearts.Clear();
             _ui.AnimationsEnabledChanged -= OnMotionPreferenceChanged;
+            _services.PlaybackStore.CurrentTechChanged -= OnHeroSpecChanged;
+            _services.PlaybackStore.CurrentQualityChanged -= OnHeroSpecChanged;
             _heroBars?.Stop();
             _services.PlaybackStore.PropertyChanged -= OnPlaybackChanged;
             _services.ThemeManager.ThemeChanged -= OnThemeChanged;
@@ -76,6 +80,32 @@ public sealed partial class DiscoverHomePage : Page
     private void OnMotionPreferenceChanged(global::Windows.UI.ViewManagement.UISettings sender, object args)
         => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) SyncHeroCard(); });
 
+    private void OnHeroSpecChanged(object? sender, object? value) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded && _services.PlaybackStore.CurrentTrack is { } track)
+            HeroSpecChip.Show(_services.PlaybackStore, track);
+    });
+
+    private void OnHeroLayoutChanged(object sender, SizeChangedEventArgs args)
+    {
+        var width = args.NewSize.Width;
+        // 先让曲目信息用整行，再让封面移到文字上方，避免固定封面吃掉右侧全部空间。
+        var stacked = width < 960;
+        Grid.SetColumnSpan(HeroStage, stacked ? 2 : 1);
+        Grid.SetColumn(DevicesPanel, stacked ? 0 : 1);
+        Grid.SetColumnSpan(DevicesPanel, stacked ? 2 : 1);
+        Grid.SetRow(DevicesPanel, stacked ? 1 : 0);
+        DevicesPanel.Margin = new Thickness(0, stacked ? 20 : 0, 0, 0);
+
+        var portrait = width < 400;
+        Grid.SetColumnSpan(HeroCoverFrame, portrait ? 2 : 1);
+        Grid.SetColumn(HeroDetails, portrait ? 0 : 1);
+        Grid.SetColumnSpan(HeroDetails, portrait ? 2 : 1);
+        Grid.SetRow(HeroDetails, portrait ? 1 : 0);
+        HeroCoverFrame.Width = HeroCoverFrame.Height = portrait
+            ? Math.Clamp(width - 56, 76, 160) : Math.Clamp(width - 308, 76, 232);
+    }
+
     private void OnViewportChanged(object sender, SizeChangedEventArgs args)
     {
         if (sender is not ScrollViewer viewport) return;
@@ -93,7 +123,6 @@ public sealed partial class DiscoverHomePage : Page
     {
         var p = _services.ThemeManager.CurrentPalette;
         HeroStageButton.Background = HeroCommentsButton.Background = B(A(p.Ink, p.IsDark ? (byte)24 : (byte)14));
-        HeroSpecChip.Background = B(A(p.Ink, 0x12));
         PlayPicksButton.Background = B(A(p.Stone, 0x12));
         DevicesSummaryChip.Background = B(A(p.Ok, 0x22));
     }
@@ -266,9 +295,7 @@ public sealed partial class DiscoverHomePage : Page
         var byline = Byline(track.ArtistName, track.AlbumTitle);
         HeroTrackMeta.Text = byline;
         HeroTrackMeta.Visibility = byline.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        var spec = track.AudioSpecLabel;
-        HeroSpecText.Text = spec;
-        HeroSpecChip.Visibility = string.IsNullOrWhiteSpace(spec) ? Visibility.Collapsed : Visibility.Visible;
+        HeroSpecChip.Show(store, track);
         var output = store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop ? "本机" : store.ActiveOutputTarget.Name;
         var state = store.IsPlaying ? "正在播放" : store.DisplayedPositionSeconds > 0 ? "已暂停" : "待播放";
         HeroStateLabel.Text = _services.IsLocalPlayer ? state : $"{state} · {output}";

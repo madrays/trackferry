@@ -43,7 +43,7 @@ public sealed partial class MainWindow : Window
     private readonly GridLength _sidebarWidth;
     private string? _lastTrackId;
     private string _currentSection = "home";
-    internal double PlayerBarInset => FloatingPlayerCapsule.Height + FloatingPlayerCapsule.Margin.Bottom;
+    internal double PlayerBarInset => FloatingPlayerCapsule.MinHeight + FloatingPlayerCapsule.Margin.Bottom;
 
     public MainWindow()
     {
@@ -730,22 +730,12 @@ public sealed partial class MainWindow : Window
         _services.DesktopLyricsWindow?.RenderFrame();
 
         var track = store.CurrentTrack;
-        if (track is not null)
-        {
-            // 在线歌的真实音质与曲库真实存放来源开播后才读到，所以每帧轻量化对一下（内部去重零开销）
-            var quality = store.QualityFor(track);
-            if (BarQualityBadge.Text != quality) BarQualityBadge.Text = quality;
-            var src = store.ResolveTrackSource(track);
-            BarSourceIcon.SetSource(src.Source, src.Origin, src.Brand, 13, src.Tooltip);
-            var tip = string.IsNullOrWhiteSpace(src.Tooltip) ? quality : $"{src.Tooltip} · {quality}";
-            if (!Equals(ToolTipService.GetToolTip(BarQualityBox), tip)) ToolTipService.SetToolTip(BarQualityBox, tip);
-        }
+        if (track is not null) BarQualityBox.Show(store, track);
         if (track is not null && track.Id != _lastTrackId)
         {
             _lastTrackId = track.Id;
             BarTrackTitle.Text = track.Title;
             BarTrackSubtitle.Text = track.ArtistName;
-            BarQualityBox.Visibility = Visibility.Visible;
             _artwork.Image.Source = BrandAssets.CoverFor(track.CoverUri, track.AlbumTitle ?? track.Title);
             _services.TrayIcon?.UpdateTooltip($"TrackFerry · {track.Title} — {track.ArtistName}");
         }
@@ -1364,8 +1354,17 @@ public sealed partial class MainWindow : Window
         BarAddToPlaylistBtn.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
         VolumeSlider.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
         VolumeSlider.Width = compact ? 62 : 84;
-        // 窄窗先保住歌名：音质标签让位，再窄时时间和热评也让位，它们在播放页都有。
-        BarQualityBox.MaxWidth = compact ? 0 : 136;
+        // 窄窗保住整行歌名和规格，把播控移到下面。新增高度在所有页面统一预留。
+        ContentFrame.Margin = new Thickness(0, 0, 0, Math.Max(0, e.NewSize.Height - FloatingPlayerCapsule.MinHeight));
+        Grid.SetColumnSpan(BarSong, tight ? 3 : 1);
+        Grid.SetRow(BarTransport, tight ? 1 : 0);
+        Grid.SetColumn(BarTransport, tight ? 0 : 1);
+        Grid.SetColumnSpan(BarTransport, tight ? 3 : 1);
+        Grid.SetRow(BarOutput, tight ? (w < 480 ? 2 : 1) : 0);
+        Grid.SetColumn(BarOutput, tight ? 0 : 2);
+        Grid.SetColumnSpan(BarOutput, tight ? 3 : 1);
+        BarTransport.HorizontalAlignment = tight && w >= 480 ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        BarOutput.HorizontalAlignment = w < 480 ? HorizontalAlignment.Center : HorizontalAlignment.Right;
         BarTimeText.Visibility = BarCommentsBtn.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
     }
 

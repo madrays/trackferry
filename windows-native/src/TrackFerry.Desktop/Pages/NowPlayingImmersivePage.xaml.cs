@@ -469,24 +469,9 @@ public sealed partial class NowPlayingImmersivePage : Page
         }
         var track = store.CurrentTrack;
         if (track is not null)
-        {
-            var spec = store.CurrentQuality ?? track.AudioSpecLabel;
-            if (AudioSpecBadge.Text != spec) AudioSpecBadge.Text = spec;
-            var src = store.ResolveTrackSource(track);
-            StageSourceIcon.SetSource(src.Source, src.Origin, src.Brand, 15, src.Tooltip);
-            var hasSourceLabel = !string.IsNullOrWhiteSpace(src.Label);
-            if (StageSourceText.Text != src.Label) StageSourceText.Text = src.Label;
-            StageSourceText.Visibility = hasSourceLabel ? Visibility.Visible : Visibility.Collapsed;
-            StageSpecSep.Visibility = hasSourceLabel && !string.IsNullOrWhiteSpace(spec) ? Visibility.Visible : Visibility.Collapsed;
-            if (!string.IsNullOrWhiteSpace(src.Tooltip) && !Equals(ToolTipService.GetToolTip(StageSpecRow), src.Tooltip))
-                ToolTipService.SetToolTip(StageSpecRow, src.Tooltip);
-        }
+            StageSpecRow.Show(store, track);
         else
-        {
-            StageSourceIcon.SetSource(null);
-            StageSourceText.Visibility = Visibility.Collapsed;
-            StageSpecSep.Visibility = Visibility.Collapsed;
-        }
+            StageSpecRow.Visibility = Visibility.Collapsed;
 
         if (track is null && _lastTrackId is not null)
         {
@@ -498,7 +483,6 @@ public sealed partial class NowPlayingImmersivePage : Page
             CommentsBadgeText.Visibility = Visibility.Collapsed;
             TitleText.Text = PureTitleText.Text = "";
             ArtistLabel.Text = AlbumLabel.Text = PureSubtitleText.Text = "";
-            AudioSpecBadge.Text = "";
             ReleaseSungLine();
             _lastLyricIdx = -1;
         }
