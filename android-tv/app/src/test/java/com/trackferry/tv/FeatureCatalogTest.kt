@@ -52,7 +52,7 @@ class FeatureCatalogTest {
     private fun activate(label: String, car: Boolean) {
         if (car) return CarPageKit.tap(host, label)
         input.requestInputMode(InputMode.Keyboard)
-        val button = buttons().single { it.text == label }
+        val button = buttons().filter { it.text == label }.distinctBy { it.clickable }.single()
         fun focus(node: SemanticsNode): Boolean {
             if (node.boundsInRoot == button.clickable &&
                 node.config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true) return true
@@ -98,6 +98,81 @@ class FeatureCatalogTest {
                 assertFalse(NasPlayback.dragging.value)
             }
         } finally { host.close() }
+    }
+
+    @Test fun searchOnTelevision() = checkSettings(false)
+    @Test @Config(qualifiers = "w800dp-h480dp-land-mdpi") fun searchInCar() = checkSettings(true)
+
+    private fun checkSettings(car: Boolean) {
+        val app = host.activity
+        val player = ExoPlayer.Builder(app).build()
+        val nas = NasConnection(CarPageKit.link(), OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body("{}".toResponseBody()).build()
+        }.build())
+        val state = TvBrowseState().apply {
+            shelf = Shelf(emptyList(), emptyList())
+            shelfBatch = batch
+            section = TvSection.Mine
+        }
+        val face = testFace()
+        val platform = if (car) "car" else "tv"
+        try {
+            CarMode.choose(app, car)
+            CarMode.takeReturn()
+            val content: @Composable () -> Unit = {
+                input = LocalInputModeManager.current
+                TvLibraryScreen(nas, state, { _, _, _, _, _, _ -> true }, player, {}, {}, {})
+            }
+            host.show {
+                CompositionLocalProvider(LocalGlassEffects provides false, androidx.tv.material3.LocalTextStyle provides
+                    androidx.tv.material3.LocalTextStyle.current.copy(fontFamily = face)) {
+                    if (car) CarScreen(content) else content()
+                }
+            }
+            host.advance()
+            fun find(text: String, item: String) {
+                activate("搜索设置", car)
+                await("输入") { "名称或关键词" in CarPageKit.texts(host) }
+                fun type(node: SemanticsNode): Boolean = node.config.getOrNull(SemanticsActions.SetText)?.action
+                    ?.invoke(androidx.compose.ui.text.AnnotatedString(text)) == true || node.children.any(::type)
+                await("设置输入") {
+                    val view = buttons().firstOrNull()?.view as? ViewRootForTest
+                    view != null && type(view.semanticsOwner.unmergedRootSemanticsNode)
+                }
+                host.advance()
+                assertEquals(1, buttons().count { it.text == item })
+                if (text == "淡化") CarPageKit.shoot(CarPageKit.window(host), "$platform-search")
+                activate(item, car)
+                await("进入$item") { CarPageKit.texts(host).count { it == item } >= 2 }
+            }
+            find("浅色", "屏保")
+            if (car) activate("浅色", true) else {
+                val view = buttons().first().view
+                for (key in listOf(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_DOWN,
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER)) {
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                    view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                    host.advance()
+                }
+                app.onBackPressedDispatcher.onBackPressed()
+                host.advance()
+            }
+            assertTrue(ScreenSettings.day)
+            CarPageKit.shoot(host.activity.window, "$platform-day")
+            find("淡化", "均衡器")
+            host.advance()
+            CarPageKit.shoot(host.activity.window, "$platform-sound")
+        } finally {
+            host.close()
+            ScreenSettings.chooseLight(app, false)
+            CarMode.choose(app, false)
+            player.release()
+        }
+    }
+
+    private fun testFace() = java.io.File("/System/Library/Fonts/STHeiti Medium.ttc").takeIf { it.exists() }?.let {
+        androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(it))
     }
 
     private fun checkPaired(car: Boolean) {

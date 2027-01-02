@@ -100,6 +100,55 @@ internal fun settingItems(both: Boolean, car: Boolean): List<SettingItem> = buil
     add(SettingItem.About)
 }
 
+internal fun SettingItem.title(both: Boolean): String = when (this) {
+    SettingItem.Server -> "连接"
+    SettingItem.Sound -> "均衡器"
+    SettingItem.HomeQuality -> if (both) "在家音质" else "音质"
+    SettingItem.AwayQuality -> "在外音质"
+    SettingItem.Preload -> "预加载与缓存"
+    SettingItem.Screen -> "屏保"
+    SettingItem.Car -> "车机模式"
+    SettingItem.Update -> "版本与更新"
+    SettingItem.About -> "关于"
+}
+
+internal fun searchSettings(items: List<SettingItem>, both: Boolean, activeCar: Boolean, query: String): List<SettingItem> {
+    val words = query.trim().split(Regex("""\s+"""))
+    return items.filter { item ->
+        val aliases = when (item) {
+            SettingItem.HomeQuality, SettingItem.AwayQuality -> "码率 原文件 320k 192k 128k"
+            SettingItem.Server -> "地址 配对 服务器 换线 断开"
+            SettingItem.Sound -> "音效 EQ 低音 人声 响度均衡 ReplayGain 切歌淡化 淡入淡出"
+            SettingItem.Preload -> "预取 弱网 流量 临时缓存 清理"
+            SettingItem.Screen -> "常亮 息屏 屏幕 外观 主题 深色 浅色 明暗 动效 背景光影"
+            SettingItem.Car -> if (activeCar) "存歌上车 下载到本机 离线 空间 大小 热点" else ""
+            SettingItem.Update -> "升级 安装"
+            SettingItem.About -> "版本"
+        }
+        val text = item.title(both) + " " + aliases
+        words.all { text.contains(it, ignoreCase = true) }
+    }
+}
+
+@Composable
+private fun SettingFinder(items: List<SettingItem>, both: Boolean, carOn: Boolean, select: (SettingItem?) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val results = searchSettings(items, both, carOn, query)
+    CarSheet("搜索设置", { select(null) }, scroll = false) { first ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvInput(query, { query = it.take(64) }, "名称或关键词", Modifier.weight(1f).focusRequester(first).focusProperties { canFocus = true },
+                glyph = TvGlyph.Search, editFirst = true) { results.firstOrNull()?.let(select) }
+            TvButton("取消") { select(null) }
+        }
+        if (results.isEmpty()) FitText("没有匹配的设置", color = Muted, fontSize = 16.sp)
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false)) {
+            keyedItems(results, key = { it.name }) { item ->
+                TvButton(item.title(both), Modifier.fillMaxWidth()) { select(item) }
+            }
+        }
+    }
+}
+
 private val OnlineGreen get() = if (ScreenSettings.day) DayColors.ok else Color(0xFF6FE0B8)
 
 /**
@@ -170,18 +219,22 @@ internal fun TvMineScreen(
 
     val both = link.hasBothRoutes
     val items = remember(both, offered) { settingItems(both, offered) }
-
-    fun titleOf(item: SettingItem): String = when (item) {
-        SettingItem.Server -> "连接"
-        SettingItem.Sound -> "均衡器"
-        SettingItem.HomeQuality -> if (both) "在家音质" else "音质"
-        SettingItem.AwayQuality -> "在外音质"
-        SettingItem.Preload -> "预加载与缓存"
-        SettingItem.Screen -> "屏保"
-        SettingItem.Car -> "车机模式"
-        SettingItem.Update -> "版本与更新"
-        SettingItem.About -> "关于"
+    var finding by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<SettingItem?>(null) }
+    if (finding) SettingFinder(items, both, carOn) { result ->
+        finding = false
+        if (result != null && result in items) {
+            shown = result
+            found = result
+        }
     }
+    LaunchedEffect(found) {
+        val target = found ?: return@LaunchedEffect
+        withFrameNanos {}
+        railRequesters.getValue(target).take()
+        found = null
+    }
+
 
     fun valueOf(item: SettingItem): String = when (item) {
         SettingItem.Server -> if (link.server.web) "在外连接" else "在家直连"
@@ -231,6 +284,8 @@ internal fun TvMineScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(if (short) 2.dp else 4.dp),
         ) {
+            SettingNavRow("搜索设置", "", TvGlyph.Search, false, false, short,
+                onFocused = { inRightPane = false }, onClick = { finding = true })
             for (item in items) key(item) {
                 val enterRight = {
                     if (item != SettingItem.About) {
@@ -238,7 +293,7 @@ internal fun TvMineScreen(
                     }
                 }
                 SettingNavRow(
-                    title = titleOf(item),
+                    title = item.title(both),
                     value = if (car?.slim == true) "" else valueOf(item),
                     glyph = glyphOf(item),
                     selected = shown == item,
@@ -318,7 +373,7 @@ internal fun TvMineScreen(
                         SettingItem.HomeQuality, SettingItem.AwayQuality -> {
                             val away = active == SettingItem.AwayQuality || (!both && link.server.web)
                             val chosen = if (away) link.awayKbps else link.homeKbps
-                            QualityPane(titleOf(active), away, chosen, short, rightTarget) { kbps ->
+                            QualityPane(active.title(both), away, chosen, short, rightTarget) { kbps ->
                                 chooseQuality(context, nas, away, kbps)
                             }
                         }
