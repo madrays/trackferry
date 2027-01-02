@@ -205,7 +205,9 @@ internal fun TrackFerryScreen(backdrop: Boolean = true, content: @Composable () 
     val car by CarMode.on.collectAsState()
     MotionHost {
         SmoothScrolling {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)) {
+            MaterialTheme(colorScheme = if (ScreenSettings.day)
+                androidx.tv.material3.lightColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)
+            else darkColorScheme(primary = Accent, onPrimary = Backdrop, surface = Backdrop, onSurface = Ink)) {
                 Box(Modifier.fillMaxSize().background(StageVoid), contentAlignment = Alignment.Center) {
                     if (car) CarScreen {
                         if (backdrop) TideBackdrop(Teal)
@@ -533,6 +535,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
         playback.state == Player.STATE_IDLE -> "等待播放"
         else -> "已暂停"
     }
+    var related by remember(playback.mediaId, nas?.pairing) { mutableStateOf(false) }
+    if (related && nas != null) RelatedSongs(nas, playback) { related = false }
     val preset by SoundSettings.preset.collectAsState()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 580.dp
@@ -607,9 +611,12 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         tech?.let { t -> if (t.label.isNotBlank()) TopTool("版本", TvGlyph.Queue, Modifier.focusRequester(versionFocus)) { panel = PlayerPanel.Versions } }
                         TopTool(if (preset == "off") "均衡器" else eqPreset(preset).label, TvGlyph.Equalizer, Modifier.focusRequester(soundFocus)) { panel = PlayerPanel.Sound }
                         if (talk.items.isNotEmpty()) TopTool("热评", TvGlyph.Talk, Modifier.focusRequester(talkFocus)) { panel = PlayerPanel.Comments }
+                        if (nas != null && nasKey != null && !offline) TopTool("顺着听", TvGlyph.Play) { related = true }
+                        PlaybackService.sleep?.let { SleepButton(it) }
                         TopTool("舞台", TvGlyph.Screen, Modifier.focusRequester(stageFocus)) { stageOpen = true }
                         TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
                     } else if (panel == PlayerPanel.Lyrics) {
+                        TranslationButton()
                         if (lyrics.isNotEmpty()) {
                             Text(when {
                                 offset == 0L -> "这首歌未调整"
@@ -681,9 +688,8 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                     val words: @Composable (Modifier) -> Unit = { room ->
                     Column(room, verticalArrangement = Arrangement.Top) {
                         if (panel == PlayerPanel.Queue) {
-                            Text("播放队列", color = Ink, fontFamily = FontFamily.SansSerif, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${playback.items.size} 首", Modifier.padding(top = 4.dp, bottom = 8.dp), color = Muted, fontSize = 14.sp)
                             QueuePanel(playback, player.modeName(), nas, nowFocus) { i ->
+                                if (!player.matches(playback)) return@QueuePanel
                                 player.seekToDefaultPosition(i)
                                 if (car != null && player.playbackState == Player.STATE_IDLE) player.prepare()
                                 player.play()
@@ -755,7 +761,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         .graphicsLayer { alpha = heard.value }, style.wave, playback.playing, visible, tone, motion, lerp(Accent, tone, .3f))
                     val buffering = !waiting && playback.state == Player.STATE_BUFFERING
                     FishSeekBar(position, playback.duration, playback.seekable,
-                        Modifier.fillMaxWidth().then(if (low) Modifier.height(TouchMin) else Modifier).focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, playing = playback.playing, buffering = buffering)
+                        Modifier.fillMaxWidth().then(if (low) Modifier.height(TouchMin) else Modifier).focusRequester(seekFocus).focusProperties { down = playFocus }, { player.currentPosition }, seek, playing = playback.playing, buffering = buffering, entry = playback.mediaId)
                 }
                 Box(Modifier.fillMaxWidth().padding(top = if (short) 2.dp else 6.dp, bottom = if (short) 1.dp else 9.dp)) {
                     val mode = playback.mode
@@ -864,13 +870,95 @@ private fun VersionsPanel(nas: NasConnection, title: String, artist: String, cur
     }
 }
 
+internal fun queueMatches(items: List<MediaItem>, query: String): List<Int> {
+    val term = query.trim()
+    if (term.isEmpty()) return items.indices.toList()
+    return items.indices.filter { i ->
+        val m = items[i].mediaMetadata
+        m.title?.contains(term, true) == true || m.artist?.contains(term, true) == true ||
+            m.albumTitle?.contains(term, true) == true
+    }
+}
+
 @Composable
 private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, first: FocusRequester, choose: (Int) -> Unit) {
     val list = rememberLazyListState()
     // 和各端一样：在放的这首，再按 ListRules 列「接下来」，一次 ListRules.PAGE 首
     var shown by remember { mutableIntStateOf(ListRules.PAGE) }
     val coming = remember(playback.items.size, playback.itemIndex, mode) { ListRules.upcoming(playback.items.size, playback.itemIndex, mode) }
-    val rows = listOfNotNull(playback.itemIndex.takeIf { it in playback.items.indices }) + coming.take(shown)
+    var finding by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var past by remember { mutableStateOf(false) }
+    if (past && nas != null) PastLists(nas, playback) { past = false }
+    var selecting by remember(playback.items, playback.mediaId) { mutableStateOf(false) }
+    val picked = remember(playback.items, playback.mediaId) { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
+    var asking by remember(selecting) { mutableStateOf(false) }
+    val field = remember { FocusRequester() }
+    val search = remember { FocusRequester() }
+    var returning by remember { mutableStateOf(false) }
+    val matches = remember(playback.items, finding, query) {
+        if (finding) queueMatches(playback.items, query) else null
+    }
+    val rows = matches ?: (listOfNotNull(playback.itemIndex.takeIf { it in playback.items.indices }) + coming.take(shown))
+    fun endSearch() {
+        returning = true
+        query = ""
+        finding = false
+    }
+    BackHandler(finding) { endSearch() }
+    BackHandler(selecting) { selecting = false; picked.clear() }
+    LaunchedEffect(finding, query) {
+        list.scrollToItem(0)
+        if (finding && query.isEmpty()) { withFrameNanos {}; field.take() }
+        if (!finding && returning) { withFrameNanos {}; search.take(); returning = false }
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (finding) {
+            TvInput(query, { query = it.take(100) }, "查本次装入的 ${playback.items.size} 首", Modifier.weight(1f).focusRequester(field),
+                glyph = TvGlyph.Search, editFirst = true) { if (rows.isNotEmpty()) first.take() }
+            Text("${rows.size} 首", color = Muted, fontSize = 14.sp)
+            TvButton("返回", glyph = TvGlyph.Back, onClick = ::endSearch)
+        } else {
+            FitText("${playback.items.size} 首", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.weight(1f).focusBleed().horizontalScroll(rememberScrollState()).padding(horizontal = FocusBleed),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
+                if (!selecting && nas != null && playback.items.size > 1) TvButton("多选") { selecting = true; finding = true }
+                if (nas != null) {
+                    TvButton("先前列表") { past = true }
+                    RecentButton(nas)
+                }
+            }
+        }
+    }
+    if (selecting && nas != null) {
+        val options = remember(rows, playback.itemIndex) { rows.filterNot { it == playback.itemIndex } }
+        val all = options.isNotEmpty() && options.all(picked::containsKey)
+        Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvButton("取消") { selecting = false; picked.clear() }
+            TvButton(if (all) "取消全选" else "全选所示", enabled = options.isNotEmpty()) {
+                for (i in options) if (all) picked.remove(i) else picked[i] = true
+            }
+            TvButton("移出 ${picked.size} 首", enabled = picked.isNotEmpty()) { asking = true }
+        }
+        if (asking) {
+            val hidden = picked.size - options.count(picked::containsKey)
+            CarSheet("移出 ${picked.size} 首？", { asking = false }) { focus ->
+                if (hidden > 0) FitText("其中 $hidden 首不在当前结果中", color = Accent, fontSize = 16.sp)
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton("取消", Modifier.focusRequester(focus)) { asking = false }
+                    TvButton(if (hidden > 0) "连同隐藏项移出" else "确认移出", primary = true) {
+                        nas.queuePlayer(playback)?.let { TvOrder.remove(it, playback, picked.keys.toSet()) }
+                        asking = false
+                        selecting = false
+                        picked.clear()
+                    }
+                }
+            }
+        }
+    }
+    if (matches?.isEmpty() == true) FitText("没找到匹配的歌", color = Muted, fontSize = 16.sp)
     // 在放的和后面几首在线歌：开着时隔几秒问一次备好了没有、实际用哪一份
     var prep by remember { mutableStateOf<Map<String, TvPrep>>(emptyMap()) }
     val ask = playback.items.drop(playback.itemIndex.coerceAtLeast(0)).take(12).mapNotNull { item ->
@@ -885,21 +973,42 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             delay(4_000)
         }
     }
+    var editing by remember(playback.items, playback.mediaId, mode) { mutableIntStateOf(-1) }
+    val slot = editing
+    if (nas != null && slot in playback.items.indices && slot != playback.itemIndex) {
+        val at = coming.indexOf(slot)
+        fun edit(action: Player.() -> Unit) {
+            nas.queuePlayer(playback)?.takeIf { it.modeName() == mode }?.action()
+            editing = -1
+        }
+        CarSheet(playback.items[slot].mediaMetadata.title.toString(), { editing = -1 }) { focus ->
+            TvButton("返回", Modifier.focusRequester(focus), glyph = TvGlyph.Back) { editing = -1 }
+            if (at > 0) TvButton("上移", Modifier.fillMaxWidth()) { edit { movePending(slot, -1) } }
+            if (at >= 0 && at < coming.lastIndex) TvButton("下移", Modifier.fillMaxWidth()) { edit { movePending(slot, 1) } }
+            TvButton("移出队列", Modifier.fillMaxWidth(), glyph = TvGlyph.Close) { edit { removeMediaItem(slot) } }
+        }
+    }
     // 再显示一批以后，焦点落到新出来的第一首
     var fresh by remember { mutableIntStateOf(-1) }
     val freshFocus = remember { FocusRequester() }
     LaunchedEffect(fresh) { if (fresh >= 0) { withFrameNanos {}; freshFocus.take() } }
     LazyColumn(state = list, contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        keyedItemsIndexed(rows, key = { _, i -> i }) { at, i ->
+        keyedItemsIndexed(rows, key = { _, i -> playback.items[i].mediaId }) { at, i ->
             val item = playback.items[i]
             val current = i == playback.itemIndex
             val p = item.identity?.let { prep[it] }
             val extras = item.mediaMetadata.extras
             val source = p?.source?.ifBlank { null } ?: extras?.getString("source").orEmpty()
             val origin = if (p?.source.isNullOrBlank()) extras?.getString("origin").orEmpty() else p!!.origin
-            FerryTile(Modifier.fillMaxWidth().then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }), { choose(i) }, selected = current) {
+            val more: (() -> Unit)? = if (nas != null && !current && !selecting) ({ editing = i }) else null
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FerryTile(Modifier.weight(1f).then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }),
+                {
+                    if (!selecting) choose(i)
+                    else if (!current && picked.remove(i) == null) picked[i] = true
+                }, selected = if (selecting) i in picked else current, onLongClick = more) {
                 Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (current) "▶" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
+                    Text(if (current) "▶" else if (selecting && i in picked) "✓" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
                     Column(Modifier.weight(1f)) {
                         TrackTitle(item.mediaMetadata.title?.toString().orEmpty(), current, current && playback.playing, 18.sp)
                         item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }?.let { FitText(it, color = Muted, fontSize = 13.sp) }
@@ -911,8 +1020,10 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
                     }
                 }
             }
+            if (more != null) RowActionIcon("调整队列", TvGlyph.More, onClick = more)
+            }
         }
-        if (coming.size > shown) item(key = "more") {
+        if (!finding && coming.size > shown) item(key = "more") {
             FerryTile(Modifier.fillMaxWidth(), { fresh = rows.size; shown += ListRules.PAGE }) {
                 Text("还有 ${coming.size - shown} 首，再显示 ${minOf(ListRules.PAGE, coming.size - shown)} 首", Modifier.padding(horizontal = 13.dp, vertical = 11.dp), color = Muted, fontSize = 15.sp)
             }
@@ -922,9 +1033,9 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
 
 /** 预载情况的字和颜色。 */
 private fun prepLabel(state: String): Pair<String, Color>? = when (state) {
-    "ready" -> "已备好" to Color(0xFF96EBC8)
+    "ready" -> "已备好" to (if (ScreenSettings.day) DayColors.ok else Color(0xFF96EBC8))
     "asking" -> "在准备" to Muted
-    "dead" -> "放不了" to Color(0xFFFFAA96)
+    "dead" -> "放不了" to (if (ScreenSettings.day) DayColors.bad else Color(0xFFFFAA96))
     else -> null
 }
 
@@ -970,6 +1081,8 @@ internal enum class StageLyrics(override val id: String, override val label: Str
 internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, offset: Long, loading: Boolean, tone: Color, modifier: Modifier,
                       size: androidx.compose.ui.unit.TextUnit, gap: androidx.compose.ui.unit.Dp, lead: Float,
                       style: StageLyrics = StageLyrics.Left, playing: Boolean = true) {
+    val translate = translationPreference().first
+    val displayLines = remember(lines, translate) { lyricText(lines, translate) }
     val centered = style != StageLyrics.Left
     val large = style == StageLyrics.Large
     val air = style == StageLyrics.Air
@@ -1016,7 +1129,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
             jump = LyricJump(jump.seq + 1, px, to, System.currentTimeMillis())
             list.scrollToItem(to)
         }
-        val sung = remember(tone) { lerp(Color(0xFFFFD9B8), tone, .18f) }
+        val sung = if (ScreenSettings.day) Accent else remember(tone) { lerp(Color(0xFFFFD9B8), tone, .18f) }
         val inset = if (centered) (top / maxHeight.coerceAtLeast(1.dp)).coerceIn(.05f, .30f) else .30f
         // 换句时各行独立平移，字形也可能伸出行框。等整列画完再渐隐，避免按行裁掉笔画。
         val fade = remember(inset) { Brush.verticalGradient(0f to Color.Transparent, inset to Color.Black, 1f - inset to Color.Black, 1f to Color.Transparent) }
@@ -1051,7 +1164,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
                 if (coming) RestDots(rest!!, position, offset, font, playing)
                 var sweep by remember { mutableStateOf<Pair<TextLayoutResult, List<SweepRow>>?>(null) }
                 val ink = if (lit) remember(sung) { SweepInk(sung) } else null
-                Text(line.text, alignment.graphicsLayer {
+                Text(displayLines[i], alignment.graphicsLayer {
                     this.alpha = alpha; scaleX = scale; scaleY = scale
                     transformOrigin = TransformOrigin(if (centered) .5f else 0f, .5f)
                 }.then(if (ink == null) Modifier else Modifier.drawWithContent {
@@ -1170,7 +1283,7 @@ private fun TvLyricsSourcePanel(
         }
 
         if (error != null) {
-            Text(error.orEmpty(), color = Color(0xFFFF9B8A), fontSize = 14.sp)
+            Text(error.orEmpty(), color = (if (ScreenSettings.day) DayColors.bad else Color(0xFFFF9B8A)), fontSize = 14.sp)
         }
         if (loading) {
             Text("正在检索内置与各在线平台歌词候选…", color = Muted, fontSize = 16.sp, modifier = Modifier.padding(top = 24.dp))
@@ -1251,7 +1364,7 @@ private fun TvLyricsSourcePanel(
 
 /** 播放页顶上的小工具：平时很淡，不抢封面和歌词。 */
 @Composable
-private fun TopTool(label: String, glyph: TvGlyph?, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) =
+internal fun TopTool(label: String, glyph: TvGlyph?, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) =
     TvButton(label, modifier, glyph = glyph, look = ButtonLook.Quiet, tone = if (accent) Accent else null, onClick = onClick)
 
 private data class LyricJump(val seq: Int, val px: Float, val to: Int, val at: Long)

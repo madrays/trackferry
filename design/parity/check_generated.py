@@ -12,6 +12,7 @@ spec.loader.exec_module(gen)
 
 data = json.loads((ROOT / "design/tokens.json").read_text(encoding="utf-8"))
 outputs = {
+    "android-tv/app/src/main/java/com/trackferry/tv/DayColors.kt": gen.generate_tv(data),
     "android-native/app/src/main/java/com/trackferry/nativeapp/design/DesignTokens.kt": gen.generate_kotlin(data),
     "windows-native/src/TrackFerry.Desktop/Design/DesignTokens.cs": gen.generate_csharp(data),
     "windows-native/src/TrackFerry.Desktop/Design/ThemeResources.xaml": gen.generate_xaml(data),

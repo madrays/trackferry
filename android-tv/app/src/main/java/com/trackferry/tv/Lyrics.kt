@@ -16,6 +16,7 @@ internal data class LyricLine(
     val endMs: Long = -1,
     val words: List<LyricWord> = emptyList(),
     val plain: Boolean = false,
+    val translation: String = "",
 )
 /** An interlude: the music is heading for line [next], from [fromMs] to [toMs]. */
 internal data class LyricRest(val next: Int, val fromMs: Long, val toMs: Long)
@@ -140,6 +141,30 @@ internal fun readLyrics(text: String): List<LyricLine> = parseLyrics(text).ifEmp
     text.removePrefix("\uFEFF").lineSequence().map { it.replace(anyTag, "").trim() }.filter { it.isNotEmpty() }.map { LyricLine(-1, it, plain = true) }.toList()
 }
 private val anyTag = Regex("""\[[^\]]*]""")
+
+/** 仅改变排版用的字，时间轴、逐字与伴唱继续读完整原文。 */
+internal fun lyricText(lines: List<LyricLine>, show: Boolean): List<String> {
+    if (show) return lines.map { line ->
+        if (line.translation.isBlank() || line.translation in line.text.lines()) line.text
+        else line.text + "\n" + line.translation
+    }
+    return lines.map { line ->
+        if (line.plain) line.text else line.text.lines().filterIndexed { i, text ->
+            i == 0 || text != line.translation && !translationLabel.containsMatchIn(text)
+        }.joinToString("\n")
+    }
+}
+
+private val translationLabel = Regex("""^(?:译文?|翻译|中文翻译|translation)\s*[:：]""", RegexOption.IGNORE_CASE)
+
+internal fun withTranslations(original: List<LyricLine>, translated: String): List<LyricLine> {
+    if (translated.isBlank()) return original
+    val byTime = parseLyrics(translated).associateBy { it.atMs }
+    return original.map { line ->
+        val text = byTime[line.atMs]?.text ?: return@map line
+        line.copy(translation = text)
+    }
+}
 
 /** How long line [i] is sung: to its marked end, else to the next line, never through a long interlude. */
 internal fun spanOf(lines: List<LyricLine>, i: Int): Long {

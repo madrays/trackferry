@@ -388,6 +388,14 @@ internal object CarStore {
     }
 
     /** 没网时这个条目放不放得出来。放到一半的只认原来那一份。 */
+    fun hasChosenCopy(uri: Uri): Boolean {
+        val id = uri.getQueryParameter("track")?.toLongOrNull() ?: return false
+        val want = uri.getQueryParameter("kbps")?.toIntOrNull() ?: 0
+        val mine = owner()
+        val rate = pins[uri.toString()] ?: chooseCopy(id, uri, want, mine) ?: return false
+        return rate in eligible(id, uri, mine) && (CarMode.keep.value != CarKeep.Off || kept(id))
+    }
+
     fun playable(uri: Uri?): Boolean {
         val track = uri?.getQueryParameter("track")?.toLongOrNull() ?: return false
         val have = eligible(track, uri)
@@ -505,6 +513,15 @@ internal object CarStore {
         return available(if (dir.exists()) dir else dir.parentFile ?: return 0L)
     }
     @Synchronized fun busy(track: Long) = writing.any { it.track == track }
+    /** 老版本可能把兼容流存在 0 档，单次指定原件前还要核对已有片段。 */
+    @Synchronized fun checkOriginal(owner: String, track: Long, format: String) {
+        val span = cache?.getCachedSpans(carKey(owner, track, 0))?.firstOrNull() ?: return
+        if (span.position != 0L) throw NotOriginal()
+        val bytes = ByteArray(16)
+        val count = span.file?.inputStream()?.use { it.read(bytes) } ?: 0
+        if (count < bytes.size || !originalHeader(format, bytes)) throw NotOriginal()
+    }
+
     @Synchronized fun originalBytes(track: Long, mine: String) = version(carKey(mine, track, 0))?.total
     @Synchronized fun progress(track: Long, kbps: Int, mine: String): Pair<Long, Long> {
         val key = carKey(mine, track, kbps)
@@ -874,7 +891,7 @@ internal object CarStore {
     }
 
     /** 播放器用的入口。一个实例只服务一次播放：放出过声音数据后，从头到尾都是同一份。 */
-    class Source(private val plain: DataSource, private val context: Context? = null) : DataSource {
+    class Source(private val plain: DataSource, private val context: Context? = null, private val warming: () -> Boolean = { false }) : DataSource {
         private val listeners = mutableListOf<TransferListener>()
         private var fixed: Int? = null
         private var made: Pair<String, DataSource>? = null
@@ -902,6 +919,7 @@ internal object CarStore {
         }
 
         override fun open(spec: DataSpec): Long {
+            if (warming() && !hasChosenCopy(spec.uri)) throw IOException("存歌副本已失效")
             asked = spec.uri.toString()
             fallback?.let { (source, version) ->
                 on = source

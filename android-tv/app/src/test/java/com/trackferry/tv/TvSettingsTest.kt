@@ -25,6 +25,18 @@ import java.io.File
 @Config(sdk = [34], qualifiers = "w1280dp-h720dp-land-television-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TvSettingsTest {
+    @Test fun searchMatchesVisibleRoutesAndCarActionsOnly() {
+        fun find(text: String, both: Boolean = false, offered: Boolean = false, active: Boolean = false) =
+            searchSettings(settingItems(both, offered), both, active, text)
+        assertTrue(find("在外").isEmpty())
+        assertTrue(find("车机").isEmpty())
+        assertTrue(find("存歌", offered = true).isEmpty())
+        assertTrue(find("存歌", offered = true, active = true).single() == SettingItem.Car)
+        assertTrue(find("在外", both = true).single() == SettingItem.AwayQuality)
+        assertTrue(find("eq 淡化").single() == SettingItem.Sound)
+        assertTrue(find("浅色").single() == SettingItem.Screen)
+    }
+
     @Test fun bothRoutesThenEqualizerAndBack() {
         val host = StageHost(scale = 0f)
         val player = ExoPlayer.Builder(host.activity).build()

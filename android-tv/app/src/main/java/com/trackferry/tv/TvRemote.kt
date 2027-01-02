@@ -39,12 +39,16 @@ internal fun mediaRef(mediaId: String?): String? = mediaId?.takeIf { it.startsWi
 /** 与 [MediaItem.identity] 对得上的编号：在线歌是它的 key，曲库歌是数字编号。 */
 internal val NasTrack.identity: String get() = online.ifBlank { id.toString() }
 
+internal fun Player.matches(snapshot: Playback) = currentMediaItem?.mediaId == snapshot.mediaId &&
+    mediaItemCount == snapshot.items.size && snapshot.items.indices.all { getMediaItemAt(it).mediaId == snapshot.items[it].mediaId }
+
 internal fun NasTrack.mediaItem(withUri: Boolean): MediaItem {
     val key = identity
     val media = MediaItem.Builder().setMediaId("nas/$key/${UUID.randomUUID()}")
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album)
             .setExtras(Bundle().apply {
                 putString("cover", cover)
+                putString("album_id", albumId)
                 // 播放页照这些显示来源、收藏在线歌和转存到曲库
                 if (source.isNotBlank()) putString("source", source)
                 if (origin.isNotBlank()) putString("origin", origin)
@@ -89,6 +93,20 @@ internal fun Player.refreshRates() {
 
 internal fun Player.modeName() = if (repeatMode == Player.REPEAT_MODE_ONE) "one" else if (shuffleModeEnabled) "shuffle" else if (repeatMode == Player.REPEAT_MODE_OFF) "order" else "loop"
 private val modes = listOf("loop", "one", "shuffle", "order")
+
+/** 按「接下来」的实际顺序交换两个位置，包括列表循环的末首和首首。 */
+internal fun Player.movePending(index: Int, delta: Int): Boolean {
+    if (delta != -1 && delta != 1) return false
+    val order = ListRules.upcoming(mediaItemCount, currentMediaItemIndex, modeName())
+    val at = order.indexOf(index)
+    if (at < 0 || at + delta !in order.indices) return false
+    val target = order[at + delta]
+    val low = minOf(index, target)
+    val high = maxOf(index, target)
+    moveMediaItem(high, low)
+    if (high - low > 1) moveMediaItem(low + 1, high)
+    return true
+}
 
 /** Changes the play mode; shuffle reorders the list for real (TvOrder). */
 internal fun Player.setMode(name: String) {
@@ -140,6 +158,30 @@ internal class TvRemote(
     private var queueName = ""
     private var playlistId = ""
     private var playlistSession = 0L
+
+    fun keepCurrent() {
+        val nas = NasPlayback.connection ?: return
+        if (link?.pairing != nas.pairing || player.currentMediaItem?.identity == null) return
+        val snapshot = player.snapshot()
+        val position = player.currentPosition
+        val name = queueName
+        scope.launch {
+            try { TvArchive(context, nas.link).keep(snapshot, position, name) }
+            catch (e: CancellationException) { throw e }
+            catch (_: java.io.IOException) { PlaybackService.refusals.tryEmit("先前列表未能保存") }
+        }
+    }
+
+    fun restoreList(nas: NasConnection, snapshot: Playback, past: PastList): Boolean {
+        if (nas.queuePlayer(snapshot) !== player) return false
+        keepCurrent()
+        pending?.let { reply(it.id, false, "已在本机更换列表") }
+        confirmedLoad = null
+        setContinuation(false, past.title)
+        past.putBack(player)
+        save(true)
+        return true
+    }
 
     fun setContinuation(automatic: Boolean, name: String = "", playlist: String = "", session: Long = 0) {
         goesOn = automatic
@@ -203,9 +245,15 @@ internal class TvRemote(
     }
 
     fun replacePlayer(next: ExoPlayer) {
+        val changed = player.currentMediaItem?.mediaId != next.currentMediaItem?.mediaId
         player.removeListener(this)
         player = next
         player.addListener(this)
+        if (changed) {
+            onMediaItemTransition(next.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            recordPlaying()
+            save(true)
+        }
     }
 
     /** 在发布新连接之前清掉旧条目，避免用新服务器解析旧编号。快照仍按各自的公钥保存。 */
@@ -250,7 +298,23 @@ internal class TvRemote(
         ended = player.playbackState == Player.STATE_ENDED
     }
 
+    private var heardEntry: String? = null
+
+    private fun recordPlaying() {
+        if (!player.isPlaying) return
+        val item = player.currentMediaItem ?: return
+        if (item.mediaId == heardEntry) return
+        val song = item.song() ?: return
+        val nas = NasPlayback.connection ?: return
+        heardEntry = item.mediaId
+        scope.launch {
+            try { TvArchive(context, nas.link).heard(song) }
+            catch (_: java.io.IOException) { PlaybackService.refusals.tryEmit("播放记录未保存") }
+        }
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) recordPlaying()
         if (CarMode.on.value) {
             // prepare 只表示又开始取流，真正播起来才算恢复。
             if (player.isPlaying || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) carRetries = 0
@@ -602,11 +666,13 @@ internal class TvRemote(
                     }
                     val media = tracks.map { it.mediaItem(true) }
                     if (action == "insert" && player.currentMediaItem?.identity != null) {
-                        val at = if (cmd.optString("queue_mode") == "next") player.currentMediaItemIndex+1 else player.mediaItemCount
-                        if (player.mediaItemCount >= MAX_QUEUE) { reply(id,false,"播放队列已满"); return }
-                        player.addMediaItems(at, media.take(MAX_QUEUE - player.mediaItemCount)); reply(id,true); return
+                        if (!player.enqueue(tracks, cmd.optString("queue_mode") == "next")) {
+                            reply(id, false, "播放队列已满或歌曲不可播")
+                        } else reply(id, true)
+                        return
                     }
                     val start = if (action == "insert") 0 else index.coerceIn(0, media.lastIndex)
+                    keepCurrent()
                     player.setMediaItems(media,start,pos)
                     player.startMode(cmd.optString("mode"))
                     setContinuation(cmd.optBoolean("drift", false), cmd.optString("list"), cmd.optString("playlist_id"), cmd.optLong("session_ms"))

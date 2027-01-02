@@ -169,3 +169,52 @@ func TestTVQueueBoundaryAndResume(t *testing.T) {
 		}
 	}
 }
+
+func TestTVBrowseKeepsMissingAndRepeatedPositions(t *testing.T) {
+	row := store.TrackRow{ID: 9, Title: "同一首"}
+	got := tvBrowseRows([]lists.Entry{
+		{State: lists.StateLibrary, Track: &row},
+		{State: lists.StateMissing, Title: "失效", Key: "demo:x", Why: "已下架"},
+		{State: lists.StateOnline, Key: "demo:y"},
+		{State: lists.StateLibrary, Track: &row},
+	})
+	if len(got) != 4 || got[0].ID != 9 || got[1].Online != "" || got[1].Why == "" || got[1].Title != "失效" || got[2].Online != "demo:y" || got[3].ID != 9 {
+		t.Fatal(got)
+	}
+}
+
+func TestTVPlaylistBrowseIsOptIn(t *testing.T) {
+	x := sourceServer(t)
+	id := x.localList(t)
+	get := func(id, extra string, status int) []tvTrack {
+		t.Helper()
+		w := httptest.NewRecorder()
+		x.tvQueue(w, httptest.NewRequest("GET", "/?source=playlist&window=1&browse=0&id="+id+extra, nil))
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		if status != 200 {
+			return nil
+		}
+		var reply struct {
+			Entries bool
+			Tracks  []tvTrack
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.Entries != (extra != "") {
+			t.Fatal(reply, err)
+		}
+		return reply.Tracks
+	}
+	browse, old := get(id, "&entries=1", 200), get(id, "", 200)
+	if len(browse) != 5 || len(old) != 5 || browse[1].State != lists.StateOnline || browse[0].ID != 9 || old[0].State != "" {
+		t.Fatal(browse, old)
+	}
+	empty, err := x.Lists.CreateLocal(t.Context(), "未选歌曲")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := get(empty.ID, "&entries=1", 200); len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	get(empty.ID, "", 404)
+}

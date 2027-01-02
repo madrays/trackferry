@@ -334,18 +334,28 @@ internal class NextAudio(
         return disk.claim(uri)
     }
 
-    fun source(): DataSource {
-        val raw = sources.createDataSource()
-        return PlaybackSource(if (CarMode.on.value) CarStore.Source(raw, context) else raw)
+    /** 第二路解码只用已存完整的副本，不为淡化额外取流。 */
+    fun cached(item: MediaItem): Boolean {
+        val uri = item.localConfiguration?.uri ?: return false
+        return if (CarMode.on.value) CarStore.hasChosenCopy(uri) else disk.contains(uri)
     }
 
-    private inner class PlaybackSource(private val plain: DataSource) : DataSource by plain {
+    fun source(warming: () -> Boolean = { false }): DataSource {
+        val raw = sources.createDataSource()
+        return PlaybackSource(if (CarMode.on.value) CarStore.Source(raw, context, warming) else raw, warming)
+    }
+
+    private inner class PlaybackSource(private val plain: DataSource, private val warming: () -> Boolean) : DataSource by plain {
         private var file: NextFile? = null
         private var original: DataSpec? = null
         private var position = 0L
         private var end = 0L
         override fun open(spec: DataSpec): Long {
-            val found = claim(spec.uri) ?: return plain.open(spec)
+            val found = claim(spec.uri)
+            if (found == null) {
+                if (warming() && !CarMode.on.value) throw IOException("预加载副本已失效")
+                return plain.open(spec)
+            }
             if (spec.position > found.size) {
                 disk.release(found)
                 return plain.open(spec)
@@ -370,7 +380,7 @@ internal class NextAudio(
                 val spec = original ?: throw e
                 disk.release(found, broken = true)
                 file = null
-                if (found.nas !== NasPlayback.connection) throw e
+                if (warming() || found.nas !== NasPlayback.connection) throw e
                 plain.open(spec.subrange(position - spec.position))
                 return plain.read(buffer, offset, length)
             }

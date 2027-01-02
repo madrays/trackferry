@@ -36,6 +36,12 @@ class PlaybackService : MediaSessionService() {
         // Activity and service share a process. Large catalogs stay out of Binder bundles.
         // The session controller may receive a serialized exception without the HTTP body.
         internal val refusals = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+        internal var sleep: TvSleep? = null
+            private set
+        internal var localQueue: Player? = null
+            private set
+        internal var restoreList: ((NasConnection, Playback, PastList) -> Boolean)? = null
+            private set
         internal var playCatalog: ((List<NasTrack>, Int, Boolean, ListeningQueue?, Long) -> Boolean)? = null
             private set
         internal var stopPlayback: (() -> Unit)? = null
@@ -53,6 +59,9 @@ class PlaybackService : MediaSessionService() {
 
     private lateinit var player: ExoPlayer
     private lateinit var ahead: NextAudio
+    private var driver: CarDriver? = null
+    private lateinit var fade: TvFade
+    private var output = FadeOutput()
     private var carReady = false
     private var session: MediaSession? = null
     private var remote: TvRemote? = null
@@ -64,20 +73,25 @@ class PlaybackService : MediaSessionService() {
         SoundSettings.load(this)
         CarMode.load(this) // 可能由系统的媒体键先叫起来，那时界面还没读过
         ahead = NextAudio(applicationContext, scope)
-        player = buildPlayer()
+        player = buildPlayer(output)
+        localQueue = player
+        sleep = TvSleep(player, scope)
         ahead.attach(player)
         ahead.watch()
+        fade = TvFade({ player }, ahead::cached, ::buildPlayer, ::handover)
+        scope.launch { fade.watch() }
         clearPreload = ahead::clear
         scope.launch { ahead.used.collect { PreloadSettings.used.value = it } }
         scope.launch { NasPlayback.relocated.collect { player.refreshRates() } }
         scope.launch {
-            var driving = if (CarMode.on.value) launch { drive(applicationContext, player) } else null
+            var driving = if (CarMode.on.value) launch { drive(applicationContext, player) { driver = it } } else null
             CarMode.on.drop(1).collect { on ->
                 val copy = if (on) null else CarStore.playingCopy(player.currentMediaItem?.localConfiguration?.uri)
                 val waiting = CarNet.stuck.value && player.playWhenReady
+                fade.cancel()
                 driving?.cancel()
                 switchMode(on, copy, waiting)
-                driving = if (on) launch { drive(applicationContext, player) } else null
+                driving = if (on) launch { drive(applicationContext, player) { driver = it } } else null
                 if (!on) {
                     CarNet.knock()
                     withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { CarStore.open(applicationContext); CarStore.wipe() }
@@ -93,15 +107,17 @@ class PlaybackService : MediaSessionService() {
             }
         }.also { it.begin() }
         session = MediaSession.Builder(this, player).setCallback(Controls()).build()
-        switchServer = { remote?.switchServer() }
+        switchServer = { sleep?.set(0); remote?.switchServer() }
         stopPlayback = { player.pause(); player.stop() }
         canResume = { CarStore.playable(player.currentMediaItem?.localConfiguration?.uri) }
         playingTrack = { player.currentMediaItem?.identity?.toLongOrNull() }
+        restoreList = remote!!::restoreList
         playCatalog = { tracks, index, goesOn, listening, position ->
             val nas = NasPlayback.connection
             if (nas == null || tracks.size > MAX_QUEUE || index !in tracks.indices) false
             else {
                 val media = tracks.map { it.mediaItem(true) }
+                remote?.keepCurrent()
                 player.setMediaItems(media, index, position)
                 player.startMode(if (listening?.ordered == true) "order" else if (listening?.shuffled == true) "shuffle" else player.modeName())
                 listening?.let { showQueueSize(it.total, tracks.size) }
@@ -113,26 +129,29 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun buildPlayer(): ExoPlayer {
-        carReady = CarMode.offered.value
-        val built = ExoPlayer.Builder(this, SoundRenderers(this))
+    private fun buildPlayer(mix: FadeOutput): ExoPlayer {
+        if (mix.primary) carReady = CarMode.offered.value
+        val levels = TrackLevels()
+        val built = ExoPlayer.Builder(this, SoundRenderers(this, levels, mix))
             .apply {
                 val media = DefaultMediaSourceFactory(this@PlaybackService, MusicExtractors())
-                media.setDataSourceFactory { LocalFormats.wrap(ahead.source()) }
+                media.setDataSourceFactory { LocalFormats.wrap(ahead.source { mix.warming }) }
                 media.setLoadErrorHandlingPolicy(CarRetry())
                 setMediaSourceFactory(media)
                 val memory = getSystemService(ACTIVITY_SERVICE) as ActivityManager
                 setLoadControl(ModeLoadControl(carLoadControl(this@PlaybackService),
                     weakLimit = bufferBytes(memory.memoryClass, memory.isLowRamDevice)))
             }
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setAudioAttributes(AudioAttributes.DEFAULT, mix.primary)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        built.addListener(levels)
         TvOrder.keepListOrder(built)
         built.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = built.refreshRates()
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (!mix.primary) return
                 error.noAudioReason()?.let { refusals.tryEmit(it) }
                 if (!CarMode.on.value && LocalFormats.failed(error)) built.retryCompatible(error)
             }
@@ -144,6 +163,26 @@ class PlaybackService : MediaSessionService() {
             }
         })
         return built
+    }
+
+    /** 已解码的下一首接手同一媒体会话。保留条目、音量和队列版本。 */
+    private fun handover(next: ExoPlayer, mix: FadeOutput) {
+        val old = player
+        output.primary = false
+        old.pauseAtEndOfMediaItems = true
+        old.setAudioAttributes(AudioAttributes.DEFAULT, false)
+        output = mix
+        mix.primary = true
+        mix.warming = false
+        player = next
+        localQueue = next
+        Spectrum.clear()
+        next.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        sleep?.attach(next)
+        ahead.attach(next)
+        driver?.attach(next)
+        remote?.replacePlayer(next)
+        session?.player = next
     }
 
     private fun switchMode(on: Boolean, copy: android.net.Uri?, waiting: Boolean) {
@@ -161,12 +200,15 @@ class PlaybackService : MediaSessionService() {
         }
         if (on && !carReady) {
             // 只有普通电视在运行中首次解锁并开启时需要换一次播放器。
-            val next = buildPlayer()
+            output = FadeOutput()
+            val next = buildPlayer(output)
             next.volume = old.volume
-            next.setMode(old.modeName())
+            TvOrder.transfer(old, next)
             if (old.mediaItemCount > 0) next.setMediaItems(List(old.mediaItemCount, old::getMediaItemAt), old.currentMediaItemIndex, old.currentPosition)
             next.playWhenReady = old.playWhenReady && !ended
             player = next
+            localQueue = next
+            sleep?.attach(next)
             ahead.attach(next)
             remote?.replacePlayer(next)
             session?.player = next
@@ -200,6 +242,11 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        fade.close()
+        sleep?.close()
+        sleep = null
+        localQueue = null
+        restoreList = null
         playCatalog = null
         clearPreload = null
         ahead.close()

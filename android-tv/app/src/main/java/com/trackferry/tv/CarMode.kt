@@ -63,6 +63,7 @@ internal object CarMode {
         chosen.value = CarSize.entries.firstOrNull { it.key == kept.getString("size", null) } ?: CarSize.Auto
         shown.value = shown.value || carOffered(television, touch, active.value)
         if (active.value) loadKeep(context)
+        ScreenSettings.appearance(context, active.value)
     }
 
     /** 第一次按剩余空间定，之后就按那次的来。 */
@@ -109,6 +110,7 @@ internal object CarMode {
         if (on) loadKeep(context)
         if (!on) CarStore.stopAhead?.invoke()
         active.value = on
+        ScreenSettings.appearance(context, on)
     }
 
     fun choose(context: Context, size: CarSize) {

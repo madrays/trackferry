@@ -210,13 +210,13 @@ internal fun MediaItem.song(): NasTrack? {
     val ref = identity ?: return null
     val id = ref.toLongOrNull()
     val more = mediaMetadata.extras
-    return NasTrack(id ?: 0, mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.albumTitle?.toString().orEmpty(), "", 0,
+    return NasTrack(id ?: 0, mediaMetadata.title?.toString().orEmpty(), mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.albumTitle?.toString().orEmpty(), more?.getString("album_id").orEmpty(), 0,
         more?.getString("cover").orEmpty(), if (id == null) ref else "", more?.getString("source").orEmpty(), origin = more?.getString("origin").orEmpty(), byName = more?.getBoolean("by_name") == true)
 }
 
 /** 车机模式打开期间一直跑，协程取消就停：存歌、没网跳歌、弱网降音质。都在主线程上看播放器，读写盘和取流另开。 */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal suspend fun drive(context: Context, player: ExoPlayer) = coroutineScope {
+internal suspend fun drive(context: Context, player: ExoPlayer, bound: (CarDriver?) -> Unit = {}) = coroutineScope {
     val driver = CarDriver(player, this)
     val stopAhead = driver::clearing
     val net = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -229,6 +229,7 @@ internal suspend fun drive(context: Context, player: ExoPlayer) = coroutineScope
     try {
         CarStore.stopAhead = stopAhead
         player.addListener(driver)
+        bound(driver)
         withContext(Dispatchers.IO) { CarStore.open(context) }
         val playerContext = coroutineContext.minusKey(Job)
         launch {
@@ -236,7 +237,7 @@ internal suspend fun drive(context: Context, player: ExoPlayer) = coroutineScope
                 withContext(playerContext) { CarKeepService.update(context, needed, active) }
             }
         }
-        launch { CarNet.weak.drop(1).collect { player.refreshRates() } }
+        launch { CarNet.weak.drop(1).collect { driver.player.refreshRates() } }
         launch { CarNet.offline.drop(1).collect { if (!it) driver.online() } }
         launch { CarMode.keep.collect { keep ->
             if (keep == CarKeep.Off) driver.clearing() else driver.allowAhead()
@@ -246,11 +247,12 @@ internal suspend fun drive(context: Context, player: ExoPlayer) = coroutineScope
         while (true) { driver.step(); delay(1_000) }
     } finally {
         if (watched) runCatching { net?.unregisterNetworkCallback(watch) }
-        player.removeListener(driver)
+        driver.player.removeListener(driver)
         // 旧协程可能还在等 open 返回。新协程接手后，不能清它的标记和断网状态。
         val current = CarStore.stopAhead === stopAhead
         driver.stop(current)
         if (current) {
+            bound(null)
             CarKeepService.update(context, false, false)
             CarStore.stopAhead = null
             CarNet.reset()
@@ -259,7 +261,17 @@ internal suspend fun drive(context: Context, player: ExoPlayer) = coroutineScope
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class CarDriver(private val player: ExoPlayer, private val scope: CoroutineScope) : Player.Listener {
+internal class CarDriver(player: ExoPlayer, private val scope: CoroutineScope) : Player.Listener {
+    var player = player
+        private set
+
+    fun attach(next: ExoPlayer) {
+        player.removeListener(this)
+        player = next
+        player.addListener(this)
+        onMediaItemTransition(next.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+    }
+
     private var waitingForNetwork = false
     private var stalledAt = 0L
     private var restartedAt = 0L

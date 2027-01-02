@@ -175,6 +175,22 @@ def generate_kotlin(data: dict) -> str:
     return "\n".join(lines)
 
 
+def generate_tv(data: dict) -> str:
+    """电视原有深色保持不变，浅色从网页暖宣纸取色。"""
+    theme = data["themes"]["paper"]
+    lines = [
+        "// 自动生成自 design/tokens.json，请勿手改，修改请运行 python3 design/generate.py",
+        "package com.trackferry.tv",
+        "",
+        "import androidx.compose.ui.graphics.Color",
+        "",
+        "internal object DayColors {",
+    ]
+    for name in ("bg", "ink", "inkBright", "inkInv", "stoneHi", "stoneDeep", "teal", "ok", "bad", "heart", "sheetSolid"):
+        lines.append(f"    val {name} = {hex_to_kotlin(theme[name])}")
+    return "\n".join(lines + ["}", ""])
+
+
 def generate_csharp(data: dict) -> str:
     themes = data["themes"]
     layout = data["layout"]
@@ -300,6 +316,7 @@ def generate_xaml(data: dict) -> str:
 def main() -> None:
     data = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))
     outputs = [
+        (ROOT / "android-tv/app/src/main/java/com/trackferry/tv/DayColors.kt", generate_tv(data)),
         (ROOT / "android-native/app/src/main/java/com/trackferry/nativeapp/design/DesignTokens.kt", generate_kotlin(data)),
         (ROOT / "windows-native/src/TrackFerry.Desktop/Design/DesignTokens.cs", generate_csharp(data)),
         (ROOT / "windows-native/src/TrackFerry.Desktop/Design/ThemeResources.xaml", generate_xaml(data)),

@@ -328,6 +328,7 @@ internal fun TvFollowScreen(nas: NasConnection, target: FollowTarget, onSwitch: 
                         if (song != null) StageNav("全屏歌词", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = FollowPanel.Lyrics }
                         TvButton("换一台", look = ButtonLook.Nav, onClick = onSwitch)
                     }
+                    if (panel == FollowPanel.Lyrics) TranslationButton()
                     if (!slim) StageClock()
                 }
             }

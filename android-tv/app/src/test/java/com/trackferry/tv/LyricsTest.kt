@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LyricsTest {
+    @Test fun translationsNeverStripUnmarkedDuetsOrMoveWordTiming() {
+        val source = readLyrics("[00:01]<00:01>甲<00:02>乙\n[00:01]和声\n[00:03]丙\n[00:03]译：示例")
+        val both = withTranslations(source, "[00:01]译句\n[00:04]无原文")
+        assertEquals(listOf("甲乙\n和声\n译句", "丙\n译：示例"), lyricText(both, true))
+        assertEquals(listOf("甲乙\n和声", "丙"), lyricText(both, false))
+        assertEquals(progressOf(source, 0, 1800), progressOf(both, 0, 1800), 0f)
+        assertEquals(source.first().words, both.first().words)
+    }
+
     @Test
     fun normalizedLyricsMatchSharedTimeline() {
         val fixtures = java.io.File(requireNotNull(System.getProperty("trackferry.lyrics.fixtures")))

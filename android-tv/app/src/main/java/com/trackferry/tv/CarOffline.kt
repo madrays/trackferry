@@ -96,7 +96,7 @@ internal fun CarPlay.shuffled(tracks: List<NasTrack>, title: String) {
     if (tracks.isNotEmpty()) this(tracks, tracks.indices.random(), ListeningQueue(tracks, title = title, shuffled = true), 0)
 }
 
-private val partNames = listOf("favorites" to "收藏", "playlist" to "歌单", "album" to "专辑", "artist" to "歌手")
+private val partNames = listOf("favorites" to "收藏", "playlist" to "歌单", "album" to "专辑", "artist" to "歌手", "batch" to "另外存的")
 
 /** 「车里的歌」：接着听、随机放、全部，下面按收藏、歌单、专辑、歌手分组。[back] 是 null 时它就是首页。 */
 @Composable

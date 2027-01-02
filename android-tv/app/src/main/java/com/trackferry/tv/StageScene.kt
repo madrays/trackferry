@@ -80,6 +80,7 @@ internal fun PlayerScene(scene: StageScene, cover: Bitmap?, tone: Color, playing
             drawRect(dusk)
             drawCircle(halo, d * .26f, moon)
             drawCircle(Color(0xFFFFE7B2), d * .014f, moon)
+            if (ScreenSettings.day) drawRect(StageVoid, alpha = .70f)
         }
     }) {
         val water = waves ?: return@Box

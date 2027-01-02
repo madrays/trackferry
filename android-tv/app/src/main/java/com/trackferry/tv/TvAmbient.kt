@@ -270,6 +270,7 @@ internal fun AmbientStage(cover: Bitmap?, tone: Color, playing: Boolean, modifie
                 drawRect(bottomScrim, Offset(0f, size.height * .55f), Size(size.width, size.height * .45f))
                 val shade = previousShade * (1f - sf) + currentShade * sf
                 if (shade > 0f) drawRect(StageVoid, alpha = shade)
+                if (ScreenSettings.day) drawRect(StageVoid, alpha = if (settings) .80f else .74f)
             }
         },
     )

@@ -108,6 +108,30 @@ class CarPicksTest {
 
     private fun idle() = await("没忙完") { CarPicks.busy.value.isEmpty() }
 
+    @Test fun batchKeepsPositionsSkipsMissingAndStopsIfQueueChanges() {
+        val nas = NasPlayback.connection!!
+        val songs = listOf(2L, 0L, 1L, 2L).map { CarPageKit.song(it) }
+        var current = true
+        fun choose() {
+            CarPicks.batch(app, nas, "当前队列", { current }) { songs }
+            await("等待确认") { CarPicks.ask.value is CarAsk.Batch }
+            val ask = CarPicks.ask.value as CarAsk.Batch
+            assertEquals(2, ask.eligible)
+            assertEquals(1, ask.skipped)
+        }
+        choose()
+        current = false
+        CarPicks.answer(true)
+        idle()
+        assertTrue(kept("a").isEmpty())
+        current = true
+        choose()
+        CarPicks.answer(true)
+        idle()
+        assertEquals(listOf(2L, 1L, 2L), CarLibrary.lists(CarLibrary.owner(nas.link)).single().ids)
+    }
+
+
     @Test fun tickingKeepsAndUntickingAsksFirst() {
         CarPicks.toggle(app, list)
         await("没勾上") { CarKeeper.state.value.byKey[list.key]?.stored == 2 }

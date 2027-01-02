@@ -36,6 +36,7 @@ class CarKeeperTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val fragmentWritten = java.util.concurrent.CountDownLatch(1)
     private val continueFile = java.util.concurrent.CountDownLatch(1)
+    @Volatile private var flac = false
     @Volatile private var large = false
     private val counts = ConcurrentHashMap<Long, Int>()
     private val order = java.util.concurrent.ConcurrentLinkedQueue<Long>()
@@ -97,11 +98,13 @@ class CarKeeperTest {
                         val songs = ids.joinToString(",") { n -> """{"id":$n,"title":"歌$n","duration_ms":180000}""" }
                         """{"tracks":[$songs,{"id":0,"title":"在线","online":"x"}]}""".toByteArray()
                     }
+                    uri.path.endsWith("/tech") -> """{"format":"flac"}""".toByteArray()
                     audio && status == 502 -> """{"error":"no_audio","message":"曲库无法转换"}""".toByteArray()
+                    audio && flac -> "fLaC".toByteArray().copyOf(512)
                     audio -> ByteArray(if (large) 4 shl 20 else if (id in oversized) 4096 else 512) { id.toByte() }
                     else -> "{}".toByteArray()
                 }
-                it.responseHeaders.add("Content-Type", if (audio) "audio/mpeg" else "application/json")
+                it.responseHeaders.add("Content-Type", if (audio && flac) "audio/flac" else if (audio) "audio/mpeg" else "application/json")
                 if (audio && (truncateOnce || truncateAlways)) {
                     truncateOnce = false
                     it.responseHeaders.add("Connection", "close")
@@ -437,6 +440,28 @@ class CarKeeperTest {
             CarKeeper.retry()
             withTimeout(5000) { await { it.status == KeepStatus.Idle } }
             assertTrue(file.isFile)
+        } finally { monitor.cancelAndJoin() }
+    }
+
+    @Test fun singleOriginalDoesNotChangeDefaultsOrAcceptMp3ForFlac() = runBlocking {
+        count = 1
+        CarMode.keepQuality(app, 192)
+        CarKeeper.allowMetered(app, true)
+        CarKeeper.selectOriginal(app, nas, CarPageKit.song(1))
+        assertEquals(192, CarMode.keepKbps.value)
+        assertEquals(KeepQuality(0, true), CarLibrary.target(CarLibrary.owner(nas.link), 1))
+        CarKeeper.grant(true)
+        val monitor = launch(Dispatchers.IO) { CarKeeper.monitor(app) { _, _ -> } }
+        try {
+            await { it.songs[1]?.phase == KeepPhase.Failed }
+            assertTrue(CarStore.stored(1).isEmpty())
+            assertTrue(originalHeader("flac", "fLaC".toByteArray().copyOf(16)))
+            assertFalse(originalHeader("flac", "ID3".toByteArray().copyOf(16)))
+            flac = true
+            CarKeeper.retry(1)
+            await { it.songs[1]?.phase == KeepPhase.Stored }
+            assertEquals(setOf(0), CarStore.stored(1))
+            assertEquals(192, CarMode.keepKbps.value)
         } finally { monitor.cancelAndJoin() }
     }
 

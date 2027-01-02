@@ -49,13 +49,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal val Ink = Color(0xFFF8F0E6)
-internal val Muted = Color(0xFFB7BFBE)
-internal val Accent = Color(0xFFFFC4A1)
-internal val Teal = Color(0xFF9DD5D6)
-internal val Backdrop = Color(0xFF10181D)
+internal val OnArt = Color(0xFFF8F0E6)
+internal val DetailLine get() = if (ScreenSettings.day) DayColors.ink else Color.White
+internal val Ink get() = if (ScreenSettings.day) DayColors.ink else OnArt
+internal val Muted get() = if (ScreenSettings.day) lerp(DayColors.ink, DayColors.bg, .17f) else Color(0xFFB7BFBE)
+internal val Accent get() = if (ScreenSettings.day) lerp(DayColors.stoneDeep, DayColors.inkBright, .32f) else Color(0xFFFFC4A1)
+internal val Teal get() = if (ScreenSettings.day) lerp(DayColors.teal, DayColors.ink, .42f) else Color(0xFF9DD5D6)
+internal val Backdrop get() = if (ScreenSettings.day) DayColors.bg else Color(0xFF10181D)
 
-internal val CurrentTrackInk = Color(0xFFF4C95D)
+internal val CurrentTrackInk get() = if (ScreenSettings.day) Accent else Color(0xFFF4C95D)
 
 @Composable
 internal fun TrackTitle(title: String, current: Boolean, playing: Boolean, size: TextUnit, weight: FontWeight = FontWeight.Normal) {
@@ -198,6 +200,7 @@ internal fun TideBackdrop(tone: Color, playback: Boolean = false) {
                 drawRect(bottom)
                 drawRect(leftScrim)
                 drawRect(bottomScrim)
+                if (ScreenSettings.day) drawRect(StageVoid, alpha = .78f)
             }
         },
     )

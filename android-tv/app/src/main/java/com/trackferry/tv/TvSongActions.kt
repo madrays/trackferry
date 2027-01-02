@@ -2,6 +2,8 @@ package com.trackferry.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -107,9 +109,10 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
     GlassScrim(::closeSubOrDialog) {
         val shape = RoundedCornerShape(24.dp)
         val inSubPanel = picking || fav.view != null
-        Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(panelPart(.54f)).heightIn(max = 620.dp)
+        val car = LocalCarFrame.current != null
+        Column(Modifier.padding(vertical = 12.dp).widthIn(max = 620.dp).fillMaxWidth(panelPart(.54f)).heightIn(max = 620.dp)
             .glass(shape).carPanel()
-            .padding(horizontal = 26.dp, vertical = 22.dp).then(if (inSubPanel) Modifier else Modifier.carScroll()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            .padding(horizontal = 26.dp, vertical = 22.dp).then(if (inSubPanel) Modifier else Modifier.verticalScroll(rememberScrollState())), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (picking) {
                 CarBack { closeSubOrDialog() }
                 TvPlaylistPicker(nas, PlaylistSong(track), changed = changed) {
@@ -130,7 +133,9 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                         color = Muted, fontSize = 14.sp)
                 }
                 if (online) TrackOrigin(song, Modifier.widthIn(max = 180.dp)) else LibraryPill()
+                if (car) GlyphButton("关闭", TvGlyph.Close, enabled = !locked, onClick = ::closeSubOrDialog)
             }
+            if (said.isNotBlank() || locked) Text(if (locked) "正在处理…" else said, color = if (locked) Muted else Ink, fontSize = 14.sp)
             var focusSet = false
             fun mod(): Modifier = if (!focusSet) { focusSet = true; Modifier.fillMaxWidth().focusRequester(first) } else Modifier.fillMaxWidth()
             if (key != null) {
@@ -139,9 +144,28 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                     fav.toggle(PlaylistSong(track), starred)
                 }
                 ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !locked) { said = ""; picking = true }
+                if (track.canPlay) {
+                    fun insert(next: Boolean) {
+                        val player = PlaybackService.localQueue
+                        when {
+                            player == null || NasPlayback.connection?.pairing != nas.pairing -> said = "播放连接已变化"
+                            player.enqueue(listOf(track), next) -> onDismiss()
+                            else -> said = "播放队列已满"
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ActionRow("下一首放", TvGlyph.Next, Modifier.weight(1f), enabled = !locked) { insert(true) }
+                        ActionRow("放到队尾", TvGlyph.Queue, Modifier.weight(1f), enabled = !locked) { insert(false) }
+                    }
+                }
                 if (LocalCarFrame.current != null && !online) {
                     val (words, press) = rememberCarSong(track) { said = it }
                     ActionRow(words.label, TvGlyph.Download, mod(), on = words.on, note = words.note, onClick = press)
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    if (!carOffline()) ActionRow("本次存原件", TvGlyph.SaveList, mod(), enabled = !locked) {
+                        onDismiss()
+                        CarPicks.original(context, nas, track)
+                    }
                 }
                 if (mv != null && hasMv(track.id)) ActionRow("看 MV", TvGlyph.Film, mod()) {
                     onDismiss()
@@ -166,8 +190,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 }
             }
             if (look != null) ActionRow("去搜一下", TvGlyph.Search, mod()) { onDismiss(); look("${track.title} ${track.artist}".trim()) }
-            ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
-            if (said.isNotBlank() || locked) Text(if (locked) "正在处理…" else said, color = if (locked) Muted else Ink, fontSize = 14.sp)
+            if (!car || key == null) ActionRow("关闭", TvGlyph.Close, mod(), onClick = onDismiss)
         }
         }
     } }

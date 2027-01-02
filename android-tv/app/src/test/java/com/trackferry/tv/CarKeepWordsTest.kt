@@ -142,7 +142,7 @@ class CarKeepWordsTest {
 
     @Test fun songMenuTellsOwnFromList() {
         val stored = KeepTask(CarPageKit.song(1), 320, KeepPhase.Stored)
-        assertEquals("存到车里", carSongWords(null, false, false, false).label)
+        assertEquals("下载到本机", carSongWords(null, false, false, false).label)
         assertEquals("已存到车里" to "点一下取消", carSongWords(stored, true, false, false).let { it.label to it.note })
         assertEquals("再点一次就取消", carSongWords(stored, true, false, true).note)
         assertEquals("已随歌单存到车里", carSongWords(stored, false, false, false).label)

@@ -20,6 +20,22 @@ import kotlinx.coroutines.flow.StateFlow
  * 只管「在放」的时候；暂停了照系统的时间进屏保、熄屏，不白点着屏幕。
  */
 internal object ScreenSettings {
+    private var light by mutableStateOf(false)
+    var video by mutableStateOf(false)
+    val day get() = light && !video
+
+    private fun appearanceKey(car: Boolean) = if (car) "car_light" else "tv_light"
+    fun appearance(context: Context, car: Boolean) {
+        light = context.getSharedPreferences("screen", Context.MODE_PRIVATE).getBoolean(appearanceKey(car), false)
+    }
+
+    fun chooseLight(context: Context, on: Boolean) {
+        context.getSharedPreferences("screen", Context.MODE_PRIVATE).edit {
+            putBoolean(appearanceKey(CarMode.on.value), on)
+        }
+        light = on
+    }
+
     private val on = MutableStateFlow(true)
     val awake: StateFlow<Boolean> = on
 

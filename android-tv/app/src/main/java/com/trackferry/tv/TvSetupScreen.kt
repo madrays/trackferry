@@ -392,7 +392,7 @@ private fun Countdown(left: Int, total: Int) {
             val inset = stroke / 2
             val arc = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
             val at = androidx.compose.ui.geometry.Offset(inset, inset)
-            drawArc(Color.White.copy(alpha = .12f), 0f, 360f, false, at, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            drawArc(DetailLine.copy(alpha = .12f), 0f, 360f, false, at, arc, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
             drawArc(androidx.compose.ui.graphics.Brush.sweepGradient(listOf(FishLow, FishHigh, FishLow)), -90f, 360f * left / total, false, at, arc,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
         }
@@ -519,7 +519,7 @@ internal fun TvInput(value: String, onValue: (String) -> Unit, hint: String, mod
 /** 输入框没有框，只有一条底线；停上焦点就是同一道光条，铺满整行。 */
 @Composable
 private fun Modifier.inputLine(focused: Boolean): Modifier = drawBehind {
-    drawRect(Color.White.copy(alpha = .22f), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+    drawRect(DetailLine.copy(alpha = .22f), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
 }.lightMark(focused, inset = 0.dp)
 
 /** 401 交给 [revoked]。电视马上回配对页，不用再说；车机只是去核对，页面照样要有出错提示和重试。 */

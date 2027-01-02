@@ -71,11 +71,11 @@ internal fun chainRows(rows: List<SweepRow>, breaksAfter: (Int) -> Boolean): Lis
 
 /** 软边宽度比固定。每个高亮句只做一支画笔，用矩阵移动、缩放和反转，折行也能复用。 */
 internal class SweepInk(sung: Color) {
-    private val waiting = Color(0xFFEAF1F3).copy(alpha = .55f)
+    private val waiting = if (ScreenSettings.day) Muted else Color(0xFFEAF1F3).copy(alpha = .55f)
     val unsung = SolidColor(waiting)
     private val matrix = Matrix()
     private val shader = LinearGradient(0f, 0f, 1f, 0f,
-        intArrayOf(sung.toArgb(), Color(0xFFFFFBF6).toArgb(), waiting.toArgb()),
+        intArrayOf(sung.toArgb(), (if (ScreenSettings.day) DayColors.inkBright else Color(0xFFFFFBF6)).toArgb(), waiting.toArgb()),
         floatArrayOf(0f, 2.5f / 3.5f, 1f), Shader.TileMode.CLAMP)
     private val gradient = ShaderBrush(shader)
 

@@ -106,10 +106,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 /** 全站统一焦点光环色：纯净柔白，不与任何专辑封面抢戏，暗底彩底皆一眼明确。 */
-internal val FocusRing = Color(0xF0F6F8FB)
+internal val FocusRing get() = if (ScreenSettings.day) Accent else Color(0xF0F6F8FB)
 
 /** 更新提醒小圆点等语义提示暖色（不用于焦点描边）。 */
-internal val FocusAmber = Color(0xFFF2B134)
+internal val FocusAmber get() = if (ScreenSettings.day) DayColors.stoneHi else Color(0xFFF2B134)
 
 /** 关闭时焦点和选中直接到位，不走动画，供低端电视保持流畅。 */
 internal val LocalGlassEffects = staticCompositionLocalOf { true }
@@ -149,7 +149,7 @@ internal fun clearSurfaceBorder() = ClickableSurfaceDefaults.border(
 )
 
 /** 纯正中性深黑基底，不把封面染色拖偏成青灰。 */
-internal val StageVoid = Color(0xFF0B0B0E)
+internal val StageVoid get() = if (ScreenSettings.day) DayColors.bg else Color(0xFF0B0B0E)
 
 /*
  * 浮在别的内容上面的东西（弹窗、底部胶囊、提示条、热评气泡）全站只有这一种底：
@@ -199,7 +199,8 @@ internal object PageLight {
 internal fun frostLimit(x: Float): Float = FROST_LIGHT + (FROST_BRIGHT - FROST_LIGHT) * ((x - .35f) / .40f).coerceIn(0f, 1f)
 
 /** 把一个颜色变成玻璃底：色相不变、略浓一点，亮的压到 [limit] 以下，暗的略微提起，纯黑的页面上也分得出边界。 */
-internal fun frost(color: Color, limit: Float = FROST_LIGHT): Color {
+internal fun frost(color: Color, limit: Float = FROST_LIGHT, day: Boolean = ScreenSettings.day): Color {
+    if (day) return androidx.compose.ui.graphics.lerp(DayColors.sheetSolid, color, .08f)
     fun open(c: Float): Float = (c + (1f - c) * .06f).let { if (it <= .04045f) it / 12.92f else ((it + .055f) / 1.055f).pow(2.4f) }
     fun close(c: Float): Float = (if (c <= .0031308f) c * 12.92f else 1.055f * c.pow(1 / 2.4f) - .055f).coerceIn(0f, 1f)
     val gray = .2126f * open(color.red) + .7152f * open(color.green) + .0722f * open(color.blue)
@@ -234,24 +235,23 @@ private val LocalFrost = staticCompositionLocalOf<Frost?> { null }
 
 private const val SHOT = 128
 
-/** 拍下页面并揉开。要等绘制线程回话，不能在主线程上调。 */
+/** 从窗口线程发起异步复制，挂起等回调。只有位图交给后台，整张图共用一次明暗取值。 */
 @RequiresApi(26)
-private suspend fun shoot(window: Window): ImageBitmap? = withContext(Dispatchers.IO) {
+private suspend fun shoot(window: Window, day: Boolean): ImageBitmap? =
     try {
         val shot = Bitmap.createBitmap(SHOT, SHOT, Bitmap.Config.ARGB_8888)
         val done = suspendCancellableCoroutine { wait ->
             PixelCopy.request(window, shot, { wait.resume(it == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
         }
-        if (done) frosted(shot).asImageBitmap() else null
+        if (done) withContext(Dispatchers.Default) { frosted(shot, day).asImageBitmap() } else null
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { null } // 页面正好在切换，用半透明底
-}
 
-internal fun frosted(shot: Bitmap): Bitmap {
+internal fun frosted(shot: Bitmap, day: Boolean = ScreenSettings.day): Bitmap {
     val soft = softened(shot, radius = 3)
     val px = IntArray(soft.width * soft.height)
     soft.getPixels(px, 0, soft.width, 0, 0, soft.width, soft.height)
-    for (i in px.indices) px[i] = frost(Color(px[i] or (0xFF shl 24)), frostLimit((i % soft.width + .5f) / soft.width)).toArgb()
+    for (i in px.indices) px[i] = frost(Color(px[i] or (0xFF shl 24)), frostLimit((i % soft.width + .5f) / soft.width), day).toArgb()
     return Bitmap.createBitmap(px, soft.width, soft.height, Bitmap.Config.ARGB_8888)
 }
 
@@ -263,7 +263,7 @@ internal fun frosted(shot: Bitmap): Bitmap {
 internal fun GlassScrim(outside: () -> Unit, dim: Float? = null, shoot: Boolean = true, content: @Composable BoxScope.() -> Unit) {
     val full = LocalGlassEffects.current
     val car = LocalCarFrame.current != null
-    val amount = dim ?: scrimOpacity(car)
+    val amount = dim ?: if (ScreenSettings.day) .25f else scrimOpacity(car)
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     val page = LocalActivity.current?.window
     DisposableEffect(window, full, amount) {
@@ -278,13 +278,14 @@ internal fun GlassScrim(outside: () -> Unit, dim: Float? = null, shoot: Boolean 
         frames.dialogs++
         onDispose { frames.dialogs-- }
     }
-    val frost = remember(full) { Frost() }
-    LaunchedEffect(page, shoot, full) {
+    val day = ScreenSettings.day
+    val frost = remember(full, day) { Frost() }
+    LaunchedEffect(page, shoot, full, frost) {
         val decor = page?.peekDecorView()
         if (!shoot || !full || decor == null || decor.width == 0 || Build.VERSION.SDK_INT < 26) return@LaunchedEffect
         val at = IntArray(2).also(decor::getLocationOnScreen)
         frost.page = Rect(Offset(at[0].toFloat(), at[1].toFloat()), Size(decor.width.toFloat(), decor.height.toFloat()))
-        frost.image = shoot(page) ?: return@LaunchedEffect
+        frost.image = shoot(page, day) ?: return@LaunchedEffect
         frost.shown.animateTo(1f, tween(GLASS_MS, easing = Settle))
     }
     CompositionLocalProvider(LocalFrost provides frost) {

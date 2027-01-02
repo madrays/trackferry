@@ -62,8 +62,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** The two ends of the 小鱼 bar, as in the browser (.swim). */
-internal val FishLow = Color(0xFF8FC9DC)
-internal val FishHigh = Color(0xFFFFC2A4)
+internal val FishLow get() = if (ScreenSettings.day) Teal else Color(0xFF8FC9DC)
+internal val FishHigh get() = if (ScreenSettings.day) Accent else Color(0xFFFFC2A4)
 
 /** What the player does, kept current; without the queue when it is not needed. */
 @Composable
@@ -111,7 +111,7 @@ internal fun FishTrack(position: LongState, duration: Long, modifier: Modifier, 
             val f = if (duration > 0) (position.longValue.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val y = size.height / 2
             val h = 3.dp.toPx()
-            drawRoundRect(Color.White.copy(alpha = .20f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
+            drawRoundRect(DetailLine.copy(alpha = .20f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
             drawRoundRect(progress, Offset(0f, y - h / 2), Size(size.width * f, h), CornerRadius(h))
             val side = fish.toPx()
             translate(size.width * f - side * anchor, y - side / 2) { with(painter) { draw(Size(side, side)) } }
@@ -128,14 +128,14 @@ internal fun FishTrack(position: LongState, duration: Long, modifier: Modifier, 
 internal fun FishSeekBar(
     position: LongState, duration: Long, seekable: Boolean, modifier: Modifier,
     currentPosition: () -> Long, seek: (Long) -> Unit, playing: Boolean, buffering: Boolean = false, lit: Boolean = false,
-    drag: ((Long) -> Unit)? = seek.takeIf { seekable }, video: Boolean = false,
+    drag: ((Long) -> Unit)? = seek.takeIf { seekable }, video: Boolean = false, entry: Any? = null,
 ) {
     val (focused, light) = rememberFocusLight()
     var aim by remember { mutableStateOf<Long?>(null) }
     // 手指按在条上（只有车机模式会），松手才真的跳
     var pressed by remember { mutableStateOf(false) }
     LaunchedEffect(aim, pressed) { if (aim != null && !pressed) { delay(900); aim = null } }
-    val hand = Modifier.dragToSeek(duration, drag, {
+    val hand = Modifier.dragToSeek(duration, entry, currentPosition, drag, {
         pressed = it
         if (!video) NasPlayback.dragging.value = it
     }) { aim = it }
@@ -180,7 +180,7 @@ internal fun FishSeekBar(
                 val f = if (duration > 0) (at.toFloat() / duration).coerceIn(0f, 1f) else 0f
                 val y = size.height * .62f
                 val h = (3 + 3 * grow).dp.toPx()
-                drawRoundRect(Color.White.copy(alpha = .20f + .08f * grow), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
+                drawRoundRect(DetailLine.copy(alpha = .20f + .08f * grow), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h))
                 if (buffering && !calm) {
                     val p = (shimmerClock.floatValue % 1.75f) / 1.75f
                     val sx = -bandW + (size.width + bandW * 2f) * p
@@ -200,28 +200,50 @@ internal fun FishSeekBar(
 }
 
 /** 车机上点或拖进度条；电视上什么都不加。 */
-private fun Modifier.dragToSeek(duration: Long, seek: ((Long) -> Unit)?, hold: (Boolean) -> Unit, aim: (Long?) -> Unit): Modifier = composed {
+private fun Modifier.dragToSeek(duration: Long, entry: Any?, current: () -> Long, seek: ((Long) -> Unit)?, hold: (Boolean) -> Unit, aim: (Long?) -> Unit): Modifier = composed {
     val land by rememberUpdatedState(seek)
     if (LocalCarFrame.current == null || seek == null || duration <= 0) return@composed this
-    pointerInput(duration) {
+    val position by rememberUpdatedState(current)
+    pointerInput(duration, entry) {
         awaitEachGesture {
             fun at(x: Float) = seekTarget(x, size.width, duration)
             val down = awaitFirstDown()
             down.consume()
-            var to = at(down.position.x)
-            hold(true); aim(to)
+            var head = (position().toDouble() / duration * size.width).toFloat()
+            var last = down.position
+            var dragged = false
+            var committed = false
+            hold(true)
             try {
                 while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
-                    if (change == null || change.isConsumed) { aim(null); break }
-                    if (!change.pressed) { change.consume(); land?.invoke(to); break }
-                    to = at(change.position.x)
-                    aim(to)
+                    val change = awaitPointerEvent().changes.singleOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    val point = change.position
+                    if (!dragged && (point - down.position).getDistance() >= viewConfiguration.touchSlop) dragged = true
+                    if (dragged) {
+                        val distance = kotlin.math.abs(point.y - size.height * .62f) / density
+                        head = (head + (point.x - last.x) * seekSpeed(distance)).coerceIn(0f, size.width.toFloat())
+                        last = point
+                        aim(at(head))
+                    }
                     change.consume()
+                    if (!change.pressed) {
+                        val to = at(if (dragged) head else point.x)
+                        aim(to)
+                        land?.invoke(to)
+                        committed = true
+                        break
+                    }
                 }
-            } finally { hold(false) }
+            } finally { if (!committed) aim(null); hold(false) }
         }
     }
+}
+
+internal fun seekSpeed(distanceDp: Float) = when {
+    distanceDp < 48f -> 1f
+    distanceDp < 96f -> .4f
+    else -> .1f
 }
 
 /** 手指在条上的位置对应第几毫秒，最后留半秒，不会一拖到底就切歌。 */
@@ -308,7 +330,7 @@ internal fun SpectrumWave(modifier: Modifier, playing: Boolean, tone: Color = Fi
         val fillBrush = Brush.verticalGradient(listOf(tone.copy(alpha = .55f), low.copy(alpha = .18f), Color.Transparent), 0f, base)
         val edgeBrush = Brush.horizontalGradient(listOf(Color.Transparent, low, tone, Color(0xFFFFE6DA), tone, low, Color.Transparent))
         val reflectBrush = Brush.verticalGradient(listOf(tone.copy(alpha = .16f), Color.Transparent), base, size.height)
-        val baseline = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = .22f), Color.Transparent))
+        val baseline = Brush.horizontalGradient(listOf(Color.Transparent, DetailLine.copy(alpha = .22f), Color.Transparent))
         val wide = Stroke(6.dp.toPx(), cap = StrokeCap.Round)
         val fine = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round)
         val xs = FloatArray(points * 2)

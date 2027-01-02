@@ -258,6 +258,8 @@ func tvError(w http.ResponseWriter, err error) {
 }
 
 type tvTrack struct {
+	State      string `json:"state,omitempty"`
+	Why        string `json:"why,omitempty"`
 	Online     string `json:"online,omitempty"`
 	ID         int64  `json:"id"`
 	Title      string `json:"title"`
@@ -332,6 +334,10 @@ func (s *Server) tvSearch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) tvQueue(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if q.Get("source") == "playlist" && q.Get("entries") == "1" && q.Has("browse") {
+		s.tvPlaylistEntries(w, r)
+		return
+	}
 	var picks []int64
 	for _, raw := range q["pick"] {
 		id, err := strconv.ParseInt(raw, 10, 64)

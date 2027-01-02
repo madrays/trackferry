@@ -116,6 +116,10 @@ private enum class MvAside { Swap, Talk }
 /** 全屏看 MV。单独一层窗口：底下那页的焦点原样留着，关掉就回到原处。 */
 @Composable
 internal fun TvMvScreen(show: MvShow, nas: NasConnection?) {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        ScreenSettings.video = true
+        onDispose { ScreenSettings.video = false }
+    }
     RetryMotion(show.selected?.id ?: show.song?.id)
     if (LocalCarFrame.current != null) CarMvWatch(show)
     var aside by remember { mutableStateOf<MvAside?>(null) }
@@ -379,7 +383,7 @@ private fun BoxScope.MvControls(show: MvShow, mode: MvMode, position: LongState,
             Row(Modifier.height((if (short) 34.dp else 40.dp).forTouch(car)), verticalAlignment = Alignment.CenterVertically) {
                 MvClock(TextAlign.Start) { position.longValue }
                 FishSeekBar(position, show.duration, seekable = false, Modifier.weight(1f), { position.longValue }, {}, playing = show.on && !show.waiting,
-                    buffering = show.on && show.waiting, lit = moving, drag = seek, video = true)
+                    buffering = show.on && show.waiting, lit = moving, drag = seek, video = true, entry = show.item?.id)
                 MvClock(TextAlign.End) { show.duration }
             }
             Row(Modifier.fillMaxWidth().height(if (short) 54.dp else 60.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
