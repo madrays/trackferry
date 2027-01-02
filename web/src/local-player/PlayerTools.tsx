@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { day, clock, length } from '../copy';
 import { useBrand } from '../brand';
+import { SettingLink } from '../components/Setting';
 import { Sheet } from '../components/Sheet';
 import { openPlayerSheet, resolveSourceAction } from '../experience';
 import { clearRecent, sleepAfter, here, hereSong, listHere, playHere, playbackSource, useHere, useRecent, useSleepUntil, useSource } from '../here';
@@ -76,13 +77,18 @@ export function Timer({ close }: { close: () => void }) {
   </div>;
 }
 
-export function TimerButton({ standalone = false }: { standalone?: boolean }) {
+export function TimerButton({ standalone = false, row = false }: { standalone?: boolean; row?: boolean }) {
   const [open, setOpen] = useState(false);
   const until = useSleepUntil();
-  return <><button type="button" data-spec={standalone ? undefined : 'listen.home.timer'} aria-label="睡眠定时" title="睡眠定时" aria-pressed={!!until}
-    className={`foot-btn${until ? ' on' : ''}`} onClick={() => standalone ? setOpen(true) : openPlayerSheet('timer')}>
+  const show = () => standalone || row ? setOpen(true) : openPlayerSheet('timer');
+  const h = useHere();
+  if (standalone && !row && !h.count && !until) return null;
+  return <>{row ? <SettingLink id="timer" title="睡眠定时" says="本机"
+    state={until === 'song' ? '播完这首暂停' : until ? clock(until) : '未设置'} dialog action={show} />
+    : <button type="button" data-spec={standalone ? undefined : 'listen.home.timer'} aria-label="睡眠定时" title="睡眠定时" aria-pressed={!!until}
+    className={`foot-btn${until ? ' on' : ''}`} onClick={show}>
     {sleepIcon}
-  </button>
+  </button>}
   {open && <Sheet title="本机睡眠定时" onClose={() => setOpen(false)}><Timer close={() => setOpen(false)} /></Sheet>}</>;
 }
 
