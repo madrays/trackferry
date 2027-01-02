@@ -263,16 +263,31 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         return scope + "/" + Key(scope, "", track, options);
     }
 
+    // 下载文件用完整路径，临时播放缓存用缓存键。只有引擎放手后才允许移除。
+    internal bool TryRemoveDownload(string path, Action remove)
+    {
+        lock (_gate)
+        {
+            if (_closed) throw new OperationCanceledException();
+            if (InUseKey(path)) return false;
+            remove();
+            return true;
+        }
+    }
+
+    private bool InUseKey(string key) =>
+        string.Equals(key, _playingKey, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, _preparingKey, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, _queued?.StreamKey, StringComparison.OrdinalIgnoreCase) ||
+        _openingKeys.Values.Contains(key, StringComparer.OrdinalIgnoreCase);
+
     // 枚举、排序都在后台做。只在最后核对并删除单个文件时和开始打开文件互斥。
     internal bool TryEvict(FileInfo file)
     {
         var key = Path.GetFileNameWithoutExtension(file.Name);
         lock (_gate)
         {
-            if (_closed || string.Equals(key, _playingKey, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(key, _preparingKey, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(key, _queued?.StreamKey, StringComparison.OrdinalIgnoreCase) ||
-                _openingKeys.Values.Contains(key, StringComparer.OrdinalIgnoreCase)) return false;
+            if (_closed || InUseKey(key)) return false;
             if (!CoreMusicRepository.IsStreamCacheFile(file.Name) ||
                 file.DirectoryName != Path.GetFullPath(repository.StreamCacheDirectory) ||
                 !CoreMusicRepository.SafeCacheDirectory(file.Directory!)) throw new IOException();
@@ -335,7 +350,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
             routeVersion = _routeVersion;
             var http = ServerAuthGuard.TryParseOrigin(uri) is not null;
             streamKey = http ? StreamKey(track, uri) : null;
-            var openingKey = streamKey;
+            var openingKey = streamKey ?? uri;
             if (!http && Path.GetDirectoryName(uri) == repository.StreamCacheDirectory &&
                 CoreMusicRepository.IsStreamCacheFile(Path.GetFileName(uri)))
                 openingKey = Path.GetFileNameWithoutExtension(uri);
@@ -580,7 +595,7 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
                             temporary = _ready is { } ready && Matches(ready) ? ready :
                                 _playing is { } playing && Matches(playing) ? playing : null;
                             _preparingKey = temporary is not null ? null : online ? key :
-                                Path.GetDirectoryName(uri) == repository.StreamCacheDirectory ? Path.GetFileNameWithoutExtension(uri) : null;
+                                Path.GetDirectoryName(uri) == repository.StreamCacheDirectory ? Path.GetFileNameWithoutExtension(uri) : uri;
                         }
                         var local = temporary?.Path ?? (key is null ? uri : FindStreamFile(key));
                         if (!string.IsNullOrEmpty(local))

@@ -110,7 +110,8 @@
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="180" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="3">
                                 <TextBlock Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
@@ -120,6 +121,8 @@
                                 <TextBlock Text="{x:Bind StatusLabel}" FontSize="12" HorizontalAlignment="Right" Foreground="{ThemeResource TfStoneBrush}" />
                                 <ProgressBar Minimum="0" Maximum="1" Value="{x:Bind Progress}" Foreground="{ThemeResource TfStoneBrush}" />
                             </StackPanel>
+                            <Button Grid.Column="2" Style="{StaticResource TfSecondaryButtonStyle}" Content="移除"
+                                    Click="OnRemoveDownload" IsEnabled="{x:Bind CanRemove}" />
                         </Grid>
                     </Border>
                 </DataTemplate>

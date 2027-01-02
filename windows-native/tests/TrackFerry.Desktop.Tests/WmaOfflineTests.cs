@@ -126,6 +126,47 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Fact]
+    public async Task RemovePinnedVariantAfterPlaybackAcrossFolderChanges()
+    {
+        using var s = new Scene();
+        await s.Repo.EnqueueDownloadAsync(Wma, AudioQuality.Original);
+        s.Audio.WmaSupported = false;
+        await s.Repo.DownloadSelectionAsync([Wma]);
+        var item = Assert.Single(await s.Repo.GetDownloadTasksAsync(), d => d.WmaMp3);
+        var path = await s.Repo.ResolveStreamUriAsync(Wma, AudioQuality.Original);
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            s.Repo.SetMediaFolder(folder.FullName);
+            s.Cache.Bind("other");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => s.Repo.RemoveDownloadAsync(item));
+            s.Cache.Bind("demo:7");
+            await s.Store.PlayQueueAsync([Wma]);
+            var remove = s.Repo.RemoveDownloadAsync(item);
+            Assert.False(remove.IsCompleted);
+            Assert.True(File.Exists(path));
+            await s.Cache.StopAsync(s.Audio, default);
+            await remove.WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.False(File.Exists(path));
+            Assert.False(Assert.Single(await s.Repo.GetDownloadTasksAsync()).WmaMp3);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task QueueDownloadSkipsUnavailableAndSavedAndRejectsStaleOwner()
+    {
+        using var s = new Scene();
+        await s.Repo.DownloadSelectionAsync([Wma]);
+        var plan = await s.Repo.PlanDownloadsAsync([Wma, Next, First with { IsMissing = true }, Next]);
+        Assert.Equal(1, plan.Saved);
+        Assert.Equal(2, plan.Skipped);
+        Assert.Equal(Next, Assert.Single(plan.Pending));
+        s.Cache.Bind("other");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Repo.DownloadAsync(plan));
+    }
+
+    [Fact]
     public async Task SavingForOfflinePlaybackPreservesTheExplicitOriginalAndCanRecoverWithoutNetwork()
     {
         using var s = new Scene();

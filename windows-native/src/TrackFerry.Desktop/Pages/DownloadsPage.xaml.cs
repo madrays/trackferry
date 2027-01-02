@@ -34,7 +34,7 @@ public sealed partial class DownloadsPage : Page
         if (IsLoaded && !_saving && !_services.IsSandboxMode) _ = RefreshUsageAsync();
     });
 
-    private static string Size(long bytes) => bytes switch
+    internal static string Size(long bytes) => bytes switch
     {
         0 => "0 GB",
         < 1024 * 1024 => $"{bytes / 1024d:0.#} KB",
@@ -154,6 +154,28 @@ public sealed partial class DownloadsPage : Page
             _saving = false;
             EnableEditing(true);
         }
+    }
+
+    private async void OnRemoveDownload(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: DownloadTaskItem song } button || _services.IsSandboxMode) return;
+        var scope = _services.SearchScope;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, RequestedTheme = Controls.DialogLook.Theme, Title = $"移除《{song.Title}》？",
+            Content = $"只移除这份本机下载（{Size(song.DownloadedBytes)}），播放中的文件会在释放后移除。",
+            PrimaryButtonText = "移除", CloseButtonText = "取消"
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || scope != _services.SearchScope) return;
+        button.IsEnabled = false;
+        try
+        {
+            await _services.CoreRepository.RemoveDownloadAsync(song);
+            if (IsLoaded && scope == _services.SearchScope) await RefreshAsync();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (scope == _services.SearchScope) _services.MainWindow?.ShowToast(ex.Message); }
+        finally { button.IsEnabled = true; }
     }
 
     private async void OnRetryDownload(object sender, RoutedEventArgs e)

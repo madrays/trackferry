@@ -49,6 +49,13 @@ internal static class QueueActions
         });
         if (local)
         {
+            if (!services.IsSandboxMode && store.QueueTotalCount > 0)
+                Add("下载到本机", async ct =>
+                {
+                    var current = store.CaptureQueue();
+                    var rows = await store.PlaylistQueueAsync(ct);
+                    await DownloadDialog.ShowAsync(button, rows, "完整队列", current, ct);
+                });
             Add("保存本机播放存档", async _ =>
             {
                 await services.SaveArchiveAsync();

@@ -184,6 +184,9 @@ public sealed class FeatureCatalogTests
         Assert.Single(Calls(Method("MainWindow.xaml", queue.Attribute("Click")!.Value), "Open"), c => c.Expression.ToString() == "QueueActions.Open");
         var actions = Calls(Method("Controls/QueueActions", "Open"), "Add").Where(c => c.Expression is IdentifierNameSyntax).ToArray();
         Assert.NotEmpty(actions);
-        Check("queue.download", actions.Count(c => c.DescendantTokens().Any(t => t.ValueText.Contains("Download") || t.ValueText.Contains("下载"))));
+        var queueDownload = actions.Where(c => Calls(c, "ShowAsync").Any(call => call.Expression.ToString() == "DownloadDialog.ShowAsync")).ToArray();
+        var command = Assert.Single(queueDownload);
+        Assert.Single(Calls(command, "PlaylistQueueAsync"));
+        Check("queue.download", queueDownload.Length, Strings(command.ArgumentList.Arguments.First()).Single());
     }
 }

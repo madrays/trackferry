@@ -28,7 +28,21 @@ public sealed partial class CoreMusicRepository
     public Task<DownloadTaskItem> EnqueueDownloadAsync(TrackItem track, AudioQuality quality, CancellationToken ct = default)
         => SaveDownloadAsync(track, quality, forPlayback: false, ct);
 
+    private readonly SemaphoreSlim _downloadWrite = new(1, 1);
+
     private async Task<DownloadTaskItem> SaveDownloadAsync(TrackItem track, AudioQuality quality, bool forPlayback, CancellationToken ct)
+    {
+        var scope = PlaybackCache.WmaScope;
+        await _downloadWrite.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (scope != PlaybackCache.WmaScope) throw new OperationCanceledException();
+            return await WriteDownloadAsync(track, quality, forPlayback, ct).ConfigureAwait(false);
+        }
+        finally { _downloadWrite.Release(); }
+    }
+
+    private async Task<DownloadTaskItem> WriteDownloadAsync(TrackItem track, AudioQuality quality, bool forPlayback, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var scope = PlaybackCache.WmaScope;
