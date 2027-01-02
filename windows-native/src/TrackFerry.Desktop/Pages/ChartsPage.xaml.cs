@@ -282,6 +282,7 @@ public sealed partial class ChartsPage : Page
         var playable = _currentEntries.Count(e => VisibleSong(e) && e.Track.CanPlay);
         SongScope.Content = _filter.Label(_currentEntries.Count(VisibleSong));
         UpdateAcquireButton();
+        DownloadChartBtn.Visibility = !_services.IsSandboxMode && playable > 0 ? Visibility.Visible : Visibility.Collapsed;
         PlayAllChartBtn.IsEnabled = playable > 0;
         PlayAllChartLabel.Text = $"播放 {playable} 首";
         ChartWhenText.Text = $"{plat.Name} · 刚刚更新";
@@ -531,6 +532,15 @@ public sealed partial class ChartsPage : Page
     private async void OnAcquireAllClick(object sender, RoutedEventArgs e)
     {
         if (_services.MainWindow is { } window) await window.AcquireSelectedTracksAsync(AcquireAllBtn, OnlineTracks());
+    }
+
+    private async void OnDownloadChart(object sender, RoutedEventArgs e)
+    {
+        var request = _boardRequest;
+        var filter = _filter;
+        var tracks = _currentEntries.Where(VisibleSong).Select(entry => entry.Track).ToArray();
+        await Controls.DownloadDialog.ShowAsync(DownloadChartBtn, tracks, filter == SongFilter.All ? "全榜" : filter.Label(tracks.Length),
+            () => request == _boardRequest && filter == _filter);
     }
 
     private async void OnPlayAllChartClick(object sender, RoutedEventArgs e)

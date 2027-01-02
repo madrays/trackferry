@@ -690,6 +690,19 @@ public sealed partial class LibraryPage
             }
         }
 
+        if (!_services.IsSandboxMode && !_folderPreview && detail.Tracks.Count > 0)
+        {
+            var download = new Button { Content = "下载本层歌曲", Style = (Style)Application.Current.Resources["TfSecondaryButtonStyle"] };
+            download.Click += async (_, _) =>
+            {
+                var query = FolderTracksFilterBox.Text;
+                var tracks = FolderMatches.Filter(detail, query).Tracks;
+                await DownloadDialog.ShowAsync(download, tracks, string.IsNullOrWhiteSpace(query) ? "本层歌曲" : "本层筛选结果",
+                    () => _folderDetail == detail && _folderClient == _services.LiveApiClient && query == FolderTracksFilterBox.Text);
+            };
+            FolderHeroActions.Children.Add(download);
+        }
+
         if (!_services.IsSandboxMode && folder.TotalTracks > 0)
         {
             var add = new Button { Content = "加入歌单（含子目录）", Style = (Style)Application.Current.Resources["TfSecondaryButtonStyle"] };

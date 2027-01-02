@@ -126,6 +126,18 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Fact]
+    public async Task DownloadPlanOnlyTakesEligibleSongsFromFilteredChart()
+    {
+        using var s = new Scene();
+        TrackItem[] songs = [First, Next with { Id = "demo:1" }, Next with { Id = "name:next" },
+            Third with { IsMissing = true }, Wma with { Restricted = true }];
+        var missing = songs.Where(t => SongFilter.Missing.Includes(t)).ToArray();
+        var plan = await s.Repo.PlanDownloadsAsync(missing);
+        Assert.Equal("demo:1", Assert.Single(plan.Pending).Id);
+        Assert.Equal(2, plan.Skipped);
+    }
+
+    [Fact]
     public async Task RemovePinnedVariantAfterPlaybackAcrossFolderChanges()
     {
         using var s = new Scene();

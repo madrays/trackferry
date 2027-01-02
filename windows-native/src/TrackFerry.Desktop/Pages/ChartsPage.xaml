@@ -135,6 +135,7 @@
                             Foreground="{ThemeResource TfInkBrush}" />
                     </Grid>
 
+                    <Button x:Name="DownloadChartBtn" Style="{StaticResource TfSecondaryButtonStyle}" Content="下载到本机" Click="OnDownloadChart" Visibility="Collapsed" />
                     <Button Style="{StaticResource TfSecondaryButtonStyle}" x:Name="AcquireAllBtn" Content="全部转存" Click="OnAcquireAllClick" Visibility="Collapsed" />
                     <!-- 更新时间与平台说明 -->
                     <StackPanel Spacing="6">
