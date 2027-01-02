@@ -488,6 +488,7 @@ public sealed partial class SettingsPage : Page
         RetryListeningBtn.Visibility = RetryPlayingBtn.Visibility = RetryAcquireBtn.Visibility = RetryCommentsBtn.Visibility = Visibility.Collapsed;
         await RefreshAccountAsync();
         if (!CanAdmin || version != _settingsVersion) return;
+        if (!_savingFolderView) _ = ReadFolderViewAsync();
         _ = PushAudioSettings.LoadAsync();
         _ = RefreshNonMusicWordsAsync();
         await RefreshBrandSectionAsync();
@@ -1834,6 +1835,43 @@ public sealed partial class SettingsPage : Page
     private void ShowSyncPeriod() => Status("sync", (SyncInterval.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "自动同步");
 
     private void OnSyncClick(object sender, RoutedEventArgs e) => OpenCard("sync");
+
+    private int _viewRequest;
+    private bool _savingFolderView;
+
+    private async Task ReadFolderViewAsync(bool? next = null)
+    {
+        if (!CanAdmin || _services.LiveApiClient is not { } api) return;
+        var request = ++_viewRequest;
+        FoldersViewSwitch.IsEnabled = false;
+        _savingFolderView = next.HasValue;
+        try
+        {
+            var result = await api.FoldersViewAsync(next);
+            if (!CanAdmin || request != _viewRequest) return;
+            if (result.Enabled is not bool enabled)
+            {
+                if (next != null)
+                {
+                    FoldersViewSwitch.IsOn = !next.Value;
+                    NotifyFeedback(result.Error, true);
+                }
+                else Status("folders-view", "暂不可用");
+                FoldersViewSwitch.IsEnabled = next.HasValue;
+                return;
+            }
+            FoldersViewSwitch.IsOn = enabled;
+            FoldersViewSwitch.IsEnabled = true;
+            Status("folders-view", !enabled ? "已隐藏" : result.Available ? "可用" : "暂无路径");
+            if (next.HasValue) _services.CoreRepository.NotifyFoldersChanged();
+        }
+        finally { if (request == _viewRequest) _savingFolderView = false; }
+    }
+
+    private async void OnFoldersViewChanged(object sender, RoutedEventArgs e)
+    {
+        if (FoldersViewSwitch.IsEnabled && !_savingFolderView) await ReadFolderViewAsync(FoldersViewSwitch.IsOn);
+    }
 
     private async void OnFolderToggled(object sender, RoutedEventArgs e)
     {

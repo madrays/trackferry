@@ -71,6 +71,22 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
                 is "playlists" or "favorites" or "lyrics" or "tracks" or "comments" or "charts" or "search" or "folders" or "lists" or "mv";
     }
 
+    public async Task<(bool? Enabled, bool Available, string Error)> FoldersViewAsync(bool? enabled = null, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed) return (null, false, "当前模式无法修改文件夹视图");
+        var (ok, doc, error) = enabled is bool value
+            ? await SendJsonWithBodyAsync(HttpMethod.Put, "/api/library/folders/setting", new { enabled = value }, ct)
+            : (true, await GetFoldersTreeJsonAsync(ct, summary: true), "");
+        using (doc)
+        {
+            var prefix = enabled == null ? "" : "folders_";
+            if (ok && doc?.RootElement is { ValueKind: JsonValueKind.Object } root &&
+                root.TryGetProperty(prefix + "enabled", out var flag) && flag.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                return (flag.GetBoolean(), GetBool(root, prefix + "available"), "");
+            return (null, false, string.IsNullOrEmpty(error) ? "未能读取文件夹视图设置" : error);
+        }
+    }
+
     public Task<JsonDocument?> GetFoldersTreeJsonAsync(CancellationToken ct = default, bool summary = false)
         => GetJsonAsync("/api/client/v1/folders/tree" + (summary ? "?summary=1" : ""), ct);
 

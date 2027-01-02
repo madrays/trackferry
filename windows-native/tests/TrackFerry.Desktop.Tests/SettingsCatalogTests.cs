@@ -20,7 +20,7 @@ public class SettingsCatalogTests
         var catalog = new SettingsCatalog(Full, true, true, true);
         Assert.Equal(new[]
         {
-            "library-sources folder sync order lists mv",
+            "library-sources folder folders-view sync order lists mv",
             "experience quality output eq preload local-cache playing timer lyrics desktop-lyrics",
             "xiaomi address speakers stereo alarms speaker-voice ai say flow announce",
             "sources members servers acquire comments",

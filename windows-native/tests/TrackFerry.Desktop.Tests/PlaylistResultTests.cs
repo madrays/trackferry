@@ -48,6 +48,26 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task FolderViewReadsSummaryAndOnlyChangesVisibility()
+    {
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        _reply = path => (200, path.EndsWith("/tree") ? """{"enabled":true,"available":true}""" :
+            """{"folders_enabled":false,"folders_available":true}""");
+        Assert.True((await api.FoldersViewAsync()).Enabled);
+        var hidden = await api.FoldersViewAsync(false);
+        Assert.False(hidden.Enabled);
+        Assert.True(hidden.Available);
+        Assert.Equal(["GET /api/client/v1/folders/tree", "PUT /api/library/folders/setting"], _calls);
+        using var body = JsonDocument.Parse(_bodies.Last());
+        Assert.False(body.RootElement.GetProperty("enabled").GetBoolean());
+        _reply = _ => (200, "{}");
+        Assert.Null((await api.FoldersViewAsync()).Enabled);
+        api.HomeControlAllowed = false;
+        Assert.Null((await api.FoldersViewAsync(true)).Enabled);
+        Assert.Equal(3, _calls.Count);
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

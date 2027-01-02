@@ -23,9 +23,8 @@
     },
     {
       "id": "folders-view", "surface": "settings", "when": "homeAdmin",
-      "required": ["web", "phone"],
-      "omit": {"tv": "配对端不改曲库视图", "car": "配对端不改曲库视图"},
-      "gap": {"windows": "可以浏览文件夹，设置中还不能开关文件夹视图"}
+      "required": ["web", "phone", "windows"],
+      "omit": {"tv": "配对端不改曲库视图", "car": "配对端不改曲库视图"}
     },
     {
       "id": "player.mv", "surface": "player", "when": "withMv",

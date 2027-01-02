@@ -9,6 +9,7 @@ internal sealed record Setting(string Key, string Title, string Aliases = "", st
     public string IconPath() => Key switch
     {
         "library-sources" => "M4 5 v14 m4 -14 v14 m4 -14 v14 m3 -13 l5 12 M3 20 h18",
+        "folders-view" => "M3 5 H10 L12 7 H21 V20 H3 Z M7 10 V17 M7 12 H11 M7 16 H11 M13 12 H17 M13 16 H17",
         "folder" => "M3 7 a2 2 0 0 1 2 -2 h4 l2 2 h8 a2 2 0 0 1 2 2 v9 a2 2 0 0 1 -2 2 H5 a2 2 0 0 1 -2 -2 z M15 14.5 V10 l3 1 m-3 3.5 a2.2 1.8 0 1 1 -4.4 0 a2.2 1.8 0 1 1 4.4 0 Z",
         "sync" => "M4 10 a8 8 0 0 1 14 -4 l2 2 m0 -5 v5 h-5 M20 14 a8 8 0 0 1 -14 4 l-2 -2 m0 5 v-5 h5",
         "order" => "M7 20 V4 m-4 4 l4 -4 l4 4 m6 -4 v16 m-4 -4 l4 4 l4 -4",
@@ -75,6 +76,7 @@ internal sealed class SettingsCatalog
                     new("feiniu", "飞牛音乐", "飞牛|局域网发现|访问码"), new("navidrome", "Navidrome"),
                     new("jellyfin", "Jellyfin", "API 密钥"), new("emby", "Emby", "API 密钥")]),
                 new("folder", "音乐文件夹", "主文件夹|添加文件夹|未收录文件", "管理扫描目录"),
+                new("folders-view", "文件夹视图", "按目录浏览|显示文件夹|目录树", "按目录浏览歌曲和 MV"),
                 new("sync", "同步与扫描", "定时扫描|自动扫描频率|自动同步|立即扫描|立即同步|同步周期", "自动同步与手动扫描"),
                 new("order", "来源顺序", "同一首歌几处都有时|重复|优先顺序", "同一首歌先用哪个来源"),
                 new("lists", "收藏和歌单", "收藏与歌单|新歌单默认位置|复制收藏", "选择默认位置"),

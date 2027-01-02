@@ -79,6 +79,8 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>本机改了歌单（新建、加歌）后丢掉缓存，下次直接读新的。</summary>
     private void ForgetPlaylists() => _cachedPlaylists = null;
 
+    public void NotifyFoldersChanged() => LibraryChanged?.Invoke(this, EventArgs.Empty);
+
     public void NotifyPlaylistsChanged()
     {
         ForgetPlaylists();

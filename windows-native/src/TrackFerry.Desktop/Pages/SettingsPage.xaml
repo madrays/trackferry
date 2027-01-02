@@ -158,6 +158,10 @@
                     <TextBlock Text="密码只用来换 Emby 发的访问令牌，不保存；在 Emby 控制台的「设备」里能看到并随时撤销。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" TextWrapping="Wrap" />
                 </StackPanel>
 
+                <StackPanel Tag="folders-view">
+                    <ToggleSwitch x:Name="FoldersViewSwitch" Header="在曲库显示文件夹" IsEnabled="False"
+                                  OnContent="开" OffContent="关" Toggled="OnFoldersViewChanged" />
+                </StackPanel>
                 <StackPanel Tag="folder" Spacing="12">
                     <ToggleSwitch x:Name="FolderEnableSwitch" Header="启用音乐文件夹" OnContent="开" OffContent="关" Toggled="OnFolderToggled" />
                     <StackPanel x:Name="MusicFolderRows" Spacing="8" Visibility="Collapsed" />

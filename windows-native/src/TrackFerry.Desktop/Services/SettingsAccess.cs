@@ -17,7 +17,7 @@ internal readonly record struct SettingsAccess(ClientMeInfo User, bool Home, boo
         "connection" or "say" or "announce" or "diagnostics" => Home && !User.IsLocalPlayer,
         "alarms" => Home && !User.IsLocalPlayer && Alarms,
         "account-family" or "family" => Family,
-        "library-sources" or "folder" or "sync" or "order" or "lists" or "mv" or
+        "library-sources" or "folder" or "folders-view" or "sync" or "order" or "lists" or "mv" or
         "cast-format" or "online-quality" or "playing" or "xiaomi" or "address" or "speakers" or
         "stereo" or "speaker-voice" or "ai" or "flow" or "sources" or "servers" or "acquire" or
         "comments" or "brand" or "tv" or "automation-push" or "ops-storage" or "update" or "update-proxy" => Manage,
