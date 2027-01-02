@@ -93,7 +93,7 @@ internal data class NasTrack(val id: Long, val title: String, val artist: String
 internal data class ListeningQueue(val tracks: List<NasTrack>, val playlist: String = "", val title: String = "", val ordered: Boolean = false,
                                    val resumeIndex: Int = -1, val resumePosition: Long = 0, val shuffled: Boolean = false,
                                    val about: ListAbout? = null, val total: Int = tracks.size, val offset: Int = 0,
-                                   val startIndex: Int = resumeIndex.coerceAtLeast(0))
+                                   val startIndex: Int = resumeIndex.coerceAtLeast(0), val entries: Boolean = false)
 
 /** 只在浏览或发起播放时请求一段。车机存歌、转存和加入歌单仍用整份。 */
 internal data class TvSelection(
@@ -157,6 +157,10 @@ internal fun mergeOnlineSearch(old: SearchResults, next: SearchResults): SearchR
 }
 internal data class Collection(val title: String, val source: String, val id: String = "", val name: String = "", val artist: String = "", val cover: String = "", val count: Int = 0,
                                  val local: Boolean = false, val readOnly: Boolean = false)
+
+internal val Collection.onlineList get() = source == "playlist" &&
+    (id.startsWith("album:") || id.startsWith("artist:") || id.startsWith("mirror:"))
+internal val NasTrack.canPlay get() = !restricted && !memberOnly && dead.isBlank() && (id > 0 || online.isNotBlank())
 internal data class Shelf(
     val picks: List<NasTrack>,
     val collections: List<Collection>,
@@ -228,9 +232,9 @@ internal data class ChartPlatform(val key: String, val name: String, val plays: 
 internal data class ChartRef(val key: String, val title: String)
 /** 榜上的一首：曲库有的带 track，在线能放的带 key，都没有就是放不了。 */
 internal data class ChartEntry(val rank: Int, val title: String, val artist: String, val album: String, val duration: Long, val state: String,
-                               val track: NasTrack?, val cover: String, val key: String, val source: String, val byName: Boolean, val origin: String = "") {
+                               val track: NasTrack?, val cover: String, val key: String, val source: String, val byName: Boolean, val origin: String = "", val blocked: Boolean = false) {
     /** 放给电视自己的那一首；放不了的是 null。 */
-    val playable: NasTrack? get() = track ?: if (state == "online" && key.isNotBlank())
+    val playable: NasTrack? get() = if (blocked) null else if (state == "library") track?.takeIf { it.canPlay } else if (state == "online" && key.isNotBlank())
         NasTrack(0, title, artist, album, "", duration, cover = cover, online = key, source = source, origin = origin, byName = byName) else null
 }
 internal data class ChartPage(val entries: List<ChartEntry>, val total: Int, val library: Int, val online: Int, val synced: Long, val about: ListAbout? = null)
@@ -674,7 +678,8 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         val entries = r.optJSONArray("entries").objects().mapIndexed { i, e ->
             ChartEntry(i + 1, e.optString("title"), e.optString("artist"), e.optString("album"), e.optLong("duration_ms"), e.optString("state"),
                 e.optJSONObject("track")?.let { JSONArray().put(it) }.tracks().firstOrNull(),
-                e.optString("cover"), e.optString("key"), e.optString("source"), e.optBoolean("by_name"), e.optString("origin"))
+                e.optString("cover"), e.optString("key"), e.optString("source"), e.optBoolean("by_name"), e.optString("origin"),
+                e.optBoolean("restricted") || e.optString("why").isNotBlank() || e.optString("dead").isNotBlank())
         }
         return ChartPage(entries, s.optInt("total", entries.size), s.optInt("library"), s.optInt("online"), r.optLong("synced_ms"), ListAbout.from(r))
     }
@@ -817,6 +822,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             if (it.shuffle) params += "shuffle" to "1"
             if (it.restart) params += "from_start" to "1"
             if (it.browse != null) params += "browse" to it.browse.toString()
+            if (it.browse != null && item.onlineList) params += "entries" to "1"
         }
         val (data, _, tracks) = readSongs(TvClient.request(link.server.address, "queue", link.token, params))
         val rules = data.optJSONObject("listening")
@@ -843,7 +849,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         return ListeningQueue(tracks, data.optString("playlist_id").takeIf { rules?.optBoolean("remember") == true }.orEmpty(),
             data.optString("name"), ordered, if (browsing) resume?.optInt("index", -1) ?: -1 else selected,
             resume?.optLong("position_ms") ?: 0, shuffled = item.source == "library_random" && !ordered,
-            about = ListAbout.from(data), total = total, offset = data.optInt("from"), startIndex = start)
+            about = ListAbout.from(data), total = total, offset = data.optInt("from"), startIndex = start, entries = data.optBoolean("entries"))
     }
     /** Songs to go on with after one put on alone, as the browser does. */
     fun drift() = get("queue", "source" to "random").optJSONArray("tracks").tracks()
@@ -1211,7 +1217,9 @@ internal fun onlineSearchTrack(it: JSONObject): NasTrack {
 }
 private fun song(it: JSONObject) =
     NasTrack(it.getLong("id"), it.getString("title"), it.optString("artist"), it.optString("album"), it.optString("album_id"), it.optLong("duration_ms"), it.optString("cover"), it.optString("online"),
-        source = it.optString("source"), origin = it.optString("origin"), byName = it.optBoolean("by_name"))
+        source = it.optString("source"), origin = it.optString("origin"), byName = it.optBoolean("by_name"),
+        restricted = it.optBoolean("restricted") || it.optString("why").isNotBlank() ||
+            it.has("state") && it.optString("state") !in setOf("library", "online"), dead = it.optString("dead"))
 
 /** 要收藏、加歌单的一首：曲库的歌按 id，在线歌按 key。 */
 internal data class SongRef(val track: Long = 0, val key: String = "", val title: String = "", val artist: String = "", val album: String = "") {

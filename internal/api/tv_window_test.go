@@ -169,3 +169,16 @@ func TestTVQueueBoundaryAndResume(t *testing.T) {
 		}
 	}
 }
+
+func TestTVBrowseKeepsMissingAndRepeatedPositions(t *testing.T) {
+	row := store.TrackRow{ID: 9, Title: "同一首"}
+	got := tvBrowseRows([]lists.Entry{
+		{State: lists.StateLibrary, Track: &row},
+		{State: lists.StateMissing, Title: "失效", Key: "demo:x", Why: "已下架"},
+		{State: lists.StateOnline, Key: "demo:y"},
+		{State: lists.StateLibrary, Track: &row},
+	})
+	if len(got) != 4 || got[0].ID != 9 || got[1].Online != "" || got[1].Why == "" || got[1].Title != "失效" || got[2].Online != "demo:y" || got[3].ID != 9 {
+		t.Fatal(got)
+	}
+}

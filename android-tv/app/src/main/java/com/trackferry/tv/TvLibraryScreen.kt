@@ -112,6 +112,7 @@ internal class TvBrowseState {
     var discover by mutableStateOf<Discover?>(null)
     var collection by mutableStateOf<Collection?>(null)
     var tracks by mutableStateOf<List<NasTrack>?>(null)
+    var trackShow by mutableStateOf(ChartShow.All)
     var listening by mutableStateOf<ListeningQueue?>(null)
     val search = TvSearchState()
     val charts = TvChartsState()
@@ -217,6 +218,7 @@ internal fun TvLibraryScreen(
         if (!start(tracks, index, fullscreen, drift, listening, position)) error = if (tracks.size > MAX_QUEUE) "队列超过 ${MAX_QUEUE} 首，请选一个较短的列表" else "无法开始播放，请重试"
     }
     fun open(item: Collection) {
+        state.trackShow = ChartShow.All
         state.trackFocus = 0
         state.trackOffset = 0
         state.tracks = null
@@ -377,7 +379,19 @@ internal fun TvLibraryScreen(
             CompositionLocalProvider(LocalDock provides dock, LocalPlaylistResult provides { receipt = it }) { BoxWithConstraints(Modifier.fillMaxSize().then(appear)
                 .then(if (!showDock || settings) Modifier else Modifier.dockClear(dock))) {
                 when {
-                    selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter) { index, resume ->
+                    selected != null -> TrackBrowser(nas, player, selected, state, busy, art, gutter,
+                        look = { state.search.lookOnline(it); land(TvSection.Search) }) { index, resume ->
+                        if (selected.onlineList && (state.trackShow != ChartShow.All || (state.listening?.total ?: 0) <= MAX_QUEUE)) {
+                            val source = state.listening ?: return@TrackBrowser
+                            val visible = source.filtered(state.trackShow)
+                            val songs = visible.filter { it.canPlay }.distinctBy { it.identity }
+                            val at = if (resume) source.resumeIndex else index
+                            val target = at?.let { visible.getOrNull(it)?.identity }
+                            val startAt = if (at == null) 0 else songs.indexOfFirst { it.identity == target }
+                            if (startAt in songs.indices) play(songs, startAt, listening = source.copy(tracks = songs, total = songs.size),
+                                position = if (resume) source.resumePosition else 0)
+                            return@TrackBrowser
+                        }
                         val queue = state.listening ?: return@TrackBrowser
                         if (queue.total > MAX_QUEUE) {
                             playList(selected, selected.source, index?.let { queue.tracks[it] }, restart = !resume && index == null)
@@ -1651,12 +1665,18 @@ internal fun androidx.compose.foundation.layout.RowScope.TvPageButtons(offset: I
     if (pages > 10) TvButton("后翻 10 页", enabled = page + 1 < pages) { go(10) }
 }
 
+internal fun ListeningQueue.filtered(show: ChartShow) =
+    if (show == ChartShow.All) tracks else tracks.filter { show.accepts(it.id > 0, it.canPlay) }
+
 @Composable
 private fun TrackBrowser(
     nas: NasConnection, player: Player, selected: Collection, state: TvBrowseState, busy: Boolean, art: android.graphics.Bitmap?,
-    gutter: Dp, start: (Int?, Boolean) -> Unit,
+    gutter: Dp, look: (String) -> Unit, start: (Int?, Boolean) -> Unit,
 ) {
-    val tracks = state.tracks
+    val show = if (selected.onlineList) state.trackShow else ChartShow.All
+    val tracks = remember(state.tracks, show) { state.listening?.filtered(show) ?: state.tracks }
+    val pageOnly = selected.onlineList && (state.listening?.entries != true || (state.listening?.total ?: 0) > MAX_QUEUE)
+    val playable = remember(tracks) { tracks.orEmpty().filter { it.canPlay }.distinctBy { it.identity } }
     val offset = state.listening?.offset ?: 0
     val total = state.listening?.total ?: 0
     val about = state.listening?.about
@@ -1691,7 +1711,7 @@ private fun TrackBrowser(
     var acquire by remember(nas, selected) { mutableStateOf<TvAcquire?>(null) }
     var acquirePoll by remember(selected) { mutableIntStateOf(0) }
     val missed = remember(selected) { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-    val hasOnline = remember(tracks) { tracks?.any { it.id <= 0 } == true }
+    val hasOnline = remember(tracks) { playable.any { it.id <= 0 } }
     val mixed = remember(tracks) { tracks?.mixed() == true }
     LaunchedEffect(nas, selected, hasOnline, acquirePoll) {
         if (!hasOnline) return@LaunchedEffect
@@ -1736,7 +1756,7 @@ private fun TrackBrowser(
     var batchNote by remember(selected) { mutableStateOf("") }
     LaunchedEffect(batchNote) { if (batchNote.isNotEmpty()) { delay(4_000); batchNote = "" } }
     fun downloadAllOnline() {
-        val onlineList = tracks.orEmpty().filter { it.id <= 0 && (taskOf(it)?.status.let { st -> st == null || st == "failed" }) }
+        val onlineList = playable.filter { it.id <= 0 && (taskOf(it)?.status.let { st -> st == null || st == "failed" }) }
         if (onlineList.isEmpty() || batchAcquiring) {
             if (onlineList.isEmpty()) batchNote = "列表里的在线歌曲都已排队或保存"
             return
@@ -1763,7 +1783,7 @@ private fun TrackBrowser(
         withFrameNanos {}
         if (tracks.isNullOrEmpty()) back.take()
     }
-    LaunchedEffect(tracks) {
+    LaunchedEffect(state.tracks) {
         if (!tracks.isNullOrEmpty()) {
             list.scrollToItem(restore)
             withFrameNanos {}
@@ -1777,7 +1797,7 @@ private fun TrackBrowser(
             FerryCover(selected.title, art, Modifier.size(86.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FitText(selected.title, color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                FitText(listOf(selected.artist, tracks?.let { "$total 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
+                FitText(listOf(selected.artist, tracks?.let { if (selected.onlineList) "${if (pageOnly) "本页 " else ""}${it.size} 首 · 可播 ${playable.size} 首" else "$total 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
                     .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 15.sp)
                 about?.let { Text(it.summary, color = Muted, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
@@ -1788,9 +1808,14 @@ private fun TrackBrowser(
                     state.section == TvSection.Search -> "返回搜索"
                     else -> "返回首页"
                 }, Modifier.focusRequester(back), glyph = TvGlyph.Back, onClick = state::closeCollection)
-                val saved = state.listening?.takeIf { it.resumeIndex >= 0 }
+                if (selected.onlineList) TvButton(show.label, selected = show != ChartShow.All, glyph = TvGlyph.Filter) {
+                    state.trackShow = show.next
+                    state.trackFocus = 0
+                    scrollScope.launch { list.scrollToItem(0) }
+                }
+                val saved = state.listening?.takeIf { it.resumeIndex >= 0 && show == ChartShow.All }
                 if (saved != null) TvButton("从第 ${saved.resumeIndex + 1} 首继续", glyph = TvGlyph.Play) { start(null, true) }
-                TvButton(if (saved == null) "全部播放" else "从头播放", enabled = !tracks.isNullOrEmpty(), glyph = TvGlyph.Play) { start(null, false) }
+                TvButton(if (show != ChartShow.All) "播放所示" else if (saved == null) "全部播放" else "从头播放", enabled = playable.isNotEmpty(), glyph = TvGlyph.Play) { start(null, false) }
                 if (total > MAX_QUEUE) TvPageButtons(offset, total) {
                     state.trackFocus = 0
                     state.tracks = null
@@ -1798,21 +1823,21 @@ private fun TrackBrowser(
                     state.trackOffset = it
                 }
                 if (selected.source == "album" || selected.source == "artist") TvBatchAction(nas, tracks.orEmpty(), paged = total > MAX_QUEUE) { state.listsChanged() }
-                if (LocalCarFrame.current != null) CarKeepButton(selected, tracks)
-                if (canAcquireAll) TvButton(if (batchAcquiring) "加入中…" else if (total > MAX_QUEUE) "转存本页" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
+                if (LocalCarFrame.current != null) CarKeepButton(selected, state.tracks)
+                if (canAcquireAll) TvButton(if (batchAcquiring) "加入中…" else if (show != ChartShow.All) "转存所示" else if (total > MAX_QUEUE) "转存本页" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
                 if (!about?.points.isNullOrEmpty()) TvButton(if (aboutOpen) "收起" else "怎么来的") { aboutOpen = !aboutOpen }
             }
         }
         if (aboutOpen) about?.let { TvListAboutPoints(it) }
         if (batchNote.isNotEmpty()) Text(batchNote, color = Teal, fontSize = 14.sp, maxLines = 2)
         if (busy) Text("正在读取…", color = Muted, fontSize = 17.sp)
-        if (tracks?.isEmpty() == true && !busy) Text("没有可播放的歌曲", color = Muted, fontSize = 17.sp)
+        if (tracks?.isEmpty() == true && !busy) Text("没有符合条件的歌曲", color = Muted, fontSize = 17.sp)
         TvAnchorScrolling(keepInViewOnly = true, paddingPx = padPx, dock = LocalDock.current) {
             LazyColumn(state = list, modifier = Modifier.focusRequester(LocalDock.current.list).focusRestorer(), contentPadding = dockPadding(vertical = 4.dp, horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 val listTracks = tracks.orEmpty()
                 keyedItemsIndexed(listTracks, "track_row", NasTrack::identity) { i, track ->
-                    val canGet = track.id <= 0 && acquire?.let { it.on && it.ready } == true
-                    val task = if (track.id <= 0) taskOf(track) else null
+                    val canGet = track.canPlay && track.id <= 0 && acquire?.let { it.on && it.ready } == true
+                    val task = if (track.canPlay && track.id <= 0) taskOf(track) else null
                     val missKey = track.online.ifBlank { "${track.title}\u0000${track.artist}" }
                     val dl = when {
                         missed[missKey] == true -> AcquireHint.Retry
@@ -1825,7 +1850,10 @@ private fun TrackBrowser(
                     }, index = offset + i + 1, current = i == currentIndex, playing = i == currentIndex && playing,
                         mixed = mixed, besides = when (selected.source) { "artist" -> selected.name.ifBlank { selected.title }; "album" -> selected.artist; else -> "" },
                         download = dl, onDownload = { download(track) },
-                        onMore = { acting = track }) { state.trackFocus = i; start(i, false) }
+                        onMore = if (track.canPlay) ({ acting = track }) else null) {
+                        state.trackFocus = i
+                        if (track.canPlay) start(i, false) else look("${track.title} ${track.artist}".trim())
+                    }
                 }
             }
         }
@@ -1852,7 +1880,8 @@ internal fun TvTrackRow(nas: NasConnection, track: NasTrack, modifier: Modifier 
                 }
                 MvTag(track.id)
                 // 在线歌标出自哪家；混着放的列表里曲库歌也标一下
-                if (!narrow) {
+                if (!track.canPlay) FitText("不可播", color = Muted, fontSize = 12.sp)
+                else if (!narrow) {
                     TrackOrigin(track, Modifier.widthIn(max = 160.dp), mixed = mixed)
                     if (track.duration > 0) Text(clock(track.duration), color = Muted, fontSize = 13.sp)
                 }

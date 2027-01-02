@@ -46,7 +46,17 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal enum class ChartShow(val label: String) { All("全榜"), Library("只看曲库"), Plays("仅可播放") }
+internal enum class ChartShow(val label: String) {
+    All("全部"), Library("只看曲库"), Missing("只看缺歌"), Plays("仅可播放");
+
+    fun accepts(library: Boolean, playable: Boolean) = when (this) {
+        All -> true
+        Library -> library
+        Missing -> !library
+        Plays -> playable
+    }
+    val next get() = entries[(ordinal + 1) % entries.size]
+}
 
 /** 榜单页记住的东西：离开再回来还在原来那张榜、原来那一行。 */
 internal class TvChartsState {
@@ -118,11 +128,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
     val page = state.page.takeIf { state.loaded == id }
     val rows = remember(page, state.show) {
         val all = page?.entries.orEmpty()
-        when (state.show) {
-            ChartShow.All -> all
-            ChartShow.Library -> all.filter { it.state == "library" }
-            ChartShow.Plays -> all.filter { it.playable != null }
-        }
+        all.filter { state.show.accepts(it.state == "library", it.playable != null) }
     }
     var acting by remember { mutableStateOf<NasTrack?>(null) }
     acting?.let { t -> TvSongActions(nas, t, onDismiss = { acting = null }, look = { q -> acting = null; look(q) }, changed = saved) }
@@ -245,16 +251,16 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                 }
                 if (page != null) {
                     CarRow(6.dp) {
-                        val nextShow = ChartShow.entries[(state.show.ordinal + 1) % ChartShow.entries.size]
-                        TvButton(state.show.label, selected = state.show != ChartShow.All, glyph = TvGlyph.Filter) {
-                            state.show = nextShow
+                        TvButton(if (state.show == ChartShow.All) "全榜" else state.show.label, selected = state.show != ChartShow.All, glyph = TvGlyph.Filter) {
+                            state.show = state.show.next
+                            scope.launch { list.scrollToItem(0) }
                             state.focused = -1
                         }
                         TvButton("按名次放", enabled = rows.any { it.playable != null }, glyph = TvGlyph.Play) { playFrom(null) }
                         if (hasOnline && acquire?.let { it.on && it.ready } == true) {
-                            TvButton(if (batchAcquiring) "加入中…" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
+                            TvButton(if (batchAcquiring) "加入中…" else if (state.show == ChartShow.All) "全部转存" else "转存所示", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
                         }
-                        TvButton(if (saving) "正在存…" else "存成歌单", enabled = !saving, glyph = TvGlyph.SaveList) {
+                        TvButton(if (saving) "正在存…" else if (state.show == ChartShow.All) "存成歌单" else "全榜存成歌单", enabled = !saving, glyph = TvGlyph.SaveList) {
                             saving = true; said = ""
                             scope.launch {
                                 try {
@@ -298,6 +304,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
             else -> {
                 val more = handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存")
                 val summary = buildString {
+                    if (state.show != ChartShow.All) append("筛出 ${rows.size} 首 · 可播 ${rows.count { it.playable != null }} 首 · ")
                     append("共 ${page.total} 首 · 曲库有 ${page.library} 首")
                     val named = page.entries.count { it.state == "online" && it.byName }
                     val direct = page.online - named
@@ -312,7 +319,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                 }
                 if (said.isNotBlank()) Text(said, color = Teal, fontSize = 14.sp, maxLines = 2)
                 else FitText(summary, color = Muted, fontSize = 12.sp)
-                if (rows.isEmpty()) Text(if (state.show == ChartShow.Library) "这张榜上的歌，曲库里一首都还没有。" else "没有。", color = Muted, fontSize = 16.sp)
+                if (rows.isEmpty()) Text(if (state.show == ChartShow.Library) "这张榜上的歌，曲库里一首都还没有。" else "没有符合条件的歌曲", color = Muted, fontSize = 16.sp)
                 val padPx = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
                 TvAnchorScrolling(keepInViewOnly = true, paddingPx = padPx, dock = LocalDock.current) {
                     LazyColumn(
