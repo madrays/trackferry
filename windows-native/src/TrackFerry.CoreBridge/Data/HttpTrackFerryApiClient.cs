@@ -303,7 +303,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             if (experience) req.Headers.Add("X-TrackFerry-Experience", "1");
             using (req)
             {
-                if (payload is byte[] wav)
+                if (payload is HttpContent content) req.Content = content;
+                else if (payload is byte[] wav)
                 {
                     req.Content = new ByteArrayContent(wav);
                     req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("audio/wav");

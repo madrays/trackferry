@@ -68,6 +68,27 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task ListCoverReadsInventoryAndResetsWithoutDeletingPlaylist()
+    {
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var custom = true;
+        _reply = path => (200, path.EndsWith("covers") ? (custom ? """{"ids":["a"]}""" : "{}") :
+            """{"playlists":[{"guid":"a","coverId":"old","local":true}]}""");
+        var list = Assert.Single(await _repository.GetPlaylistsAsync());
+        Assert.True(list.CustomCover);
+        Assert.EndsWith("/api/lists/a/cover", list.CoverUri);
+        Assert.False((await api.SetPlaylistCoverAsync(list with { CanManage = false }, [1])).Ok);
+        Assert.False((await api.SetPlaylistCoverAsync(list with { IsReadOnly = true }, null)).Ok);
+        Assert.True((await api.SetPlaylistCoverAsync(list, [65, 66])).Ok);
+        Assert.Equal("AB", _bodies.Last());
+        Assert.True((await api.SetPlaylistCoverAsync(list, null)).Ok);
+        Assert.Equal("DELETE /api/lists/a/cover", _calls.Last());
+        custom = false;
+        _repository.NotifyPlaylistsChanged();
+        Assert.EndsWith("/api/client/v1/cover/old", Assert.Single(await _repository.GetPlaylistsAsync()).CoverUri);
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

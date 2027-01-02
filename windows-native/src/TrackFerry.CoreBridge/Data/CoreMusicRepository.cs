@@ -920,7 +920,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     try
                     {
                         var fresh = await FetchPlaylistsAsync(CancellationToken.None).ConfigureAwait(false);
-                        if (fresh is not null && !fresh.Select(p => (p.Id, p.TrackCount, p.Name)).SequenceEqual(cached.Select(p => (p.Id, p.TrackCount, p.Name))))
+                        if (fresh is not null && !fresh.Select(p => (p.Id, p.TrackCount, p.Name, p.CoverUri, p.CanManage, p.IsReadOnly)).SequenceEqual(cached.Select(p => (p.Id, p.TrackCount, p.Name, p.CoverUri, p.CanManage, p.IsReadOnly))))
                         {
                             LibraryChanged?.Invoke(this, EventArgs.Empty);
                         }
@@ -937,10 +937,16 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     /// <summary>从服务端读歌单；读不到返回 null，不动缓存。</summary>
     private async Task<List<PlaylistItem>?> FetchPlaylistsAsync(CancellationToken ct)
     {
+        var session = SessionKey;
         using var doc = await GetClientV1Async("/api/client/v1/playlists?source=all", ct).ConfigureAwait(false);
         if (doc is not null && doc.RootElement.TryGetProperty("playlists", out var arr) && arr.ValueKind == JsonValueKind.Array)
         {
             var baseUrl = ActiveBaseUrl ?? "";
+            using var covers = await GetClientV1Async("/api/lists/covers", ct).ConfigureAwait(false);
+            if (session != SessionKey) return null;
+            var custom = covers?.RootElement is { ValueKind: JsonValueKind.Object } data &&
+                data.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array
+                ? ids.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToHashSet() : [];
             var list = new List<PlaylistItem>();
             foreach (var el in arr.EnumerateArray())
             {
@@ -973,7 +979,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     Id: guid,
                     Name: GetStr(el, "name") ?? "未命名歌单",
                     Description: from == "local" ? "TrackFerry 本地歌单" : $"来自 {from}",
-                    CoverUri: coverUri,
+                    CoverUri: custom.Contains(guid) ? $"{baseUrl}/api/lists/{Uri.EscapeDataString(guid)}/cover" : coverUri,
                     AccentColorRgb: 0x2F7F8A,
                     TrackIds: Array.Empty<string>(),
                     LastPlayedTrackId: null,
@@ -984,7 +990,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     IsReadOnly: readOnly,
                     CanManage: canManage,
                     ManagersLabel: mgrNames.Count > 0 ? string.Join("、", mgrNames) : "",
-                    Deletable: GetBool(el, "deletable")));
+                    Deletable: GetBool(el, "deletable")) { CustomCover = custom.Contains(guid) });
             }
             _cachedPlaylists = list;
             return list;

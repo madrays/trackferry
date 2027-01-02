@@ -149,8 +149,8 @@ public sealed partial class PlaylistDetailPage : Page
             PlaylistTrackTable.RemoveFromPlaylist = editable ? RemoveEntryAsync : null;
             RenameItem.Visibility = _playlist.CanRename ? Visibility.Visible : Visibility.Collapsed;
             RulesItem.Visibility = _policy != null || _excluded != null ? Visibility.Visible : Visibility.Collapsed;
-            EditButton.Visibility = editable && (_playlist.CanRename || _playlist.Deletable || RulesItem.Visibility == Visibility.Visible)
-                ? Visibility.Visible : Visibility.Collapsed;
+            RestoreCoverItem.Visibility = _playlist.CustomCover ? Visibility.Visible : Visibility.Collapsed;
+            EditButton.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
             // 和网页、安卓一致：有管理权，且是本地歌单或曲库那边允许删的，才给删除
             DeletePlaylistBtn.Visibility = _services.ActiveRepository is CoreMusicRepository && !_playlist.IsReadOnly && _playlist.CanManage
                 && (_playlist.SourceKind == "local" || _playlist.Deletable) ? Visibility.Visible : Visibility.Collapsed;
@@ -298,6 +298,29 @@ public sealed partial class PlaylistDetailPage : Page
         }
         catch (Exception ex) { if (Current()) _services.MainWindow?.ShowToast(ex.Message); }
         finally { PlaylistActions.IsEnabled = true; }
+    }
+
+    private async void OnChangeCover(object sender, RoutedEventArgs e)
+    {
+        if (_playlist is not { Editable: true } list || _services.LiveApiClient is not { } api) return;
+        var scope = _services.SearchScope;
+        bool Current() => IsLoaded && _playlist == list && api == _services.LiveApiClient && scope == _services.SearchScope;
+        EditButton.IsEnabled = false;
+        try
+        {
+            var reset = sender is MenuFlyoutItem { Tag: "reset" };
+            var image = reset ? null : await SquarePicture.PickAsync(800);
+            if ((!reset && image == null) || !Current()) return;
+            var result = await api.SetPlaylistCoverAsync(list, image);
+            if (!Current()) return;
+            _services.MainWindow?.ShowToast(result.Message);
+            if (!result.Ok) return;
+            _services.CoreRepository.NotifyPlaylistsChanged();
+            _playlist = null;
+            await LoadPlaylistAsync();
+        }
+        catch (Exception ex) { if (Current()) _services.MainWindow?.ShowToast(ex.Message); }
+        finally { EditButton.IsEnabled = true; }
     }
 
     private async void OnRename(object sender, RoutedEventArgs e)

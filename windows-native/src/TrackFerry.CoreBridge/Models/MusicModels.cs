@@ -248,6 +248,7 @@ public sealed record PlaylistItem(
     bool Deletable = false
 )
 {
+    public bool CustomCover { get; init; }
     public bool Editable => CanManage && !IsReadOnly;
     public bool CanRename => Editable && SourceKind == "local";
     public int DisplayTrackCount => TrackCount >= 0 ? TrackCount : TrackIds.Count;

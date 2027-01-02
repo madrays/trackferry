@@ -73,6 +73,8 @@
                         <DropDownButton x:Name="EditButton" Content="整理歌单" Visibility="Collapsed">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>
+                                    <MenuFlyoutItem Text="更换封面" Click="OnChangeCover" />
+                                    <MenuFlyoutItem x:Name="RestoreCoverItem" Text="恢复默认封面" Tag="reset" Click="OnChangeCover" />
                                     <MenuFlyoutItem x:Name="RenameItem" Text="重命名" Click="OnRename" />
                                     <MenuFlyoutItem x:Name="RulesItem" Text="顺序与进度" Click="OnRules" />
                                     <MenuFlyoutItem x:Name="DeletePlaylistBtn" Text="删除歌单" Click="OnDeletePlaylistClick" />

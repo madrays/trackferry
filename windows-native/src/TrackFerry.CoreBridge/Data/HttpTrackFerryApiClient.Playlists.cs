@@ -5,6 +5,16 @@ namespace TrackFerry.CoreBridge.Data;
 
 public sealed partial class HttpTrackFerryApiClient
 {
+    public async Task<ApiActionResult> SetPlaylistCoverAsync(PlaylistItem list, byte[]? jpeg, CancellationToken ct = default)
+    {
+        if (!list.Editable || jpeg is { Length: 0 or > 4194304 }) return new(false, "无法保存这张封面");
+        var path = $"/api/lists/{Uri.EscapeDataString(list.Id)}/cover";
+        if (jpeg == null) return await SendJsonAsync(HttpMethod.Delete, path, null, "已恢复默认封面", ct);
+        using var content = new ByteArrayContent(jpeg);
+        content.Headers.ContentType = new("image/jpeg");
+        return await SendJsonAsync(HttpMethod.Put, path, content, "已更换封面", ct);
+    }
+
     public sealed record SyncChoice(string Id, string Name, bool Liked);
     public static bool CanSync(ClientMeInfo me) => me.User.IsAdmin && me.Can.Settings && me.CanUseHomeControl;
 
