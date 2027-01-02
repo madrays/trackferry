@@ -167,6 +167,7 @@ func (e *ImportRejectedError) Error() string { return e.Message }
 type ImportCommitReq struct {
 	Conflict        string           `json:"conflict"` // merge | copy | replace
 	IncludeFallback bool             `json:"include_fallback"`
+	AcquireMissing  bool             `json:"acquire_missing"`
 	Playlists       []CommitPlaylist `json:"playlists"`
 }
 
@@ -183,7 +184,15 @@ type CommittedPlaylist struct {
 
 // ImportCommitResult 返回本次确认导入的汇总。
 type ImportCommitResult struct {
-	Imported []CommittedPlaylist `json:"imported"`
+	Imported         []CommittedPlaylist `json:"imported"`
+	AcquireRequested bool                `json:"acquire_requested,omitempty"`
+	AcquireBatchID   string              `json:"acquire_batch_id,omitempty"`
+	AcquireBatchName string              `json:"acquire_batch_name,omitempty"`
+	AcquireSubmitted int                 `json:"acquire_submitted,omitempty"`
+	AcquireExisting  int                 `json:"acquire_existing,omitempty"`
+	AcquireSkipped   int                 `json:"acquire_skipped,omitempty"`
+	AcquireTotal     int                 `json:"acquire_total,omitempty"`
+	AcquireError     string              `json:"acquire_error,omitempty"`
 }
 
 var (

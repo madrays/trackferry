@@ -96,6 +96,37 @@ func TestParseTransferFormatsAndFourLevelMatch(t *testing.T) {
 	}
 }
 
+func TestQQMusicTextTransferKeepsCollaborationAndVersion(t *testing.T) {
+	t.Parallel()
+	raw := strings.Join([]string{
+		"徐良 / 刘丹萌 - 抽离",
+		"周杰伦 - 晴天 (Live)",
+		"林俊杰 - 修炼爱情 (Remix Ver.)",
+		"徐良 / 刘丹萌 - 抽离",
+		"",
+		"# 注释行",
+	}, "\n")
+	format, playlists, err := ParseTransfer("", "QQMusic-红心歌单.txt", raw, "QQ 红心")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if format != "text" || len(playlists) != 1 {
+		t.Fatalf("unexpected format/playlists: %s %#v", format, playlists)
+	}
+	if len(playlists[0].Tracks) != 4 {
+		t.Fatalf("expected 4 parsed tracks (skipping blank/comment lines), got %#v", playlists[0].Tracks)
+	}
+	if got := playlists[0].Tracks[0]; got.Artist != "徐良 / 刘丹萌" || got.Title != "抽离" {
+		t.Fatalf("collaboration: %#v", got)
+	}
+	if got := playlists[0].Tracks[1]; got.Artist != "周杰伦" || got.Title != "晴天 (Live)" {
+		t.Fatalf("version: %#v", got)
+	}
+	if got := playlists[0].Tracks[2]; got.Artist != "林俊杰" || got.Title != "修炼爱情 (Remix Ver.)" {
+		t.Fatalf("remix version: %#v", got)
+	}
+}
+
 func TestCommitImportConflictsAndExportZipSanitization(t *testing.T) {
 	t.Parallel()
 	svc := newTransferTestService(t)

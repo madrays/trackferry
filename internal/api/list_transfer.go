@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trackferry/internal/acquire"
 	"trackferry/internal/lists"
 	"trackferry/internal/store"
 )
@@ -175,6 +176,24 @@ func (s *Server) listImportCommit(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	p := principalOrFamily(r.Context())
+	if req.AcquireMissing {
+		if p.Kind == PrincipalUser && !p.CanUseHomeControl() {
+			writeLocalOnly(w)
+			return
+		}
+		if !p.IsAdmin() {
+			writeError(w, http.StatusForbidden, "forbidden", "只有管理员可以转存到曲库")
+			return
+		}
+		if s.Acquire == nil {
+			writeError(w, http.StatusNotFound, "no_acquire", "转存服务未启用")
+			return
+		}
+		if status := s.Acquire.DirStatusWithContext(ctx); !status.Ready {
+			writeError(w, http.StatusConflict, "acquire_unavailable", status.Error)
+			return
+		}
+	}
 	actionName := "修改这个歌单"
 	if strings.EqualFold(strings.TrimSpace(req.Conflict), lists.ConflictReplace) {
 		actionName = "覆盖替换这个歌单"
@@ -219,5 +238,65 @@ func (s *Server) listImportCommit(w http.ResponseWriter, r *http.Request) {
 	s.favs.mu.Lock()
 	s.favs.es = nil
 	s.favs.mu.Unlock()
+	if req.AcquireMissing {
+		res.AcquireRequested = true
+		batchName := "导入歌单"
+		if len(res.Imported) == 1 && strings.TrimSpace(res.Imported[0].Name) != "" {
+			batchName = strings.TrimSpace(res.Imported[0].Name)
+		}
+		source := acquire.Batch{Name: batchName}
+		var songs []acquire.SongReq
+		var readErr error
+		for _, imported := range res.Imported {
+			var entries []lists.Entry
+			var err error
+			if imported.ID == "favorites" {
+				entries, err = s.Lists.Favorites(ctx)
+			} else {
+				_, entries, err = s.Lists.Playlist(ctx, imported.ID)
+			}
+			if err != nil {
+				readErr = err
+				continue
+			}
+			for _, entry := range entries {
+				switch {
+				case entry.State == lists.StateLibrary:
+					source.Existing++
+				case entry.Why != "" || entry.State == lists.StateMissing && strings.HasPrefix(entry.Ref, "lib:"):
+					source.Skipped++
+				default:
+					songs = append(songs, acquire.SongReq{
+						Key:    entry.Key,
+						Title:  entry.Title,
+						Artist: entry.Artist,
+						Album:  entry.Album,
+					})
+				}
+			}
+		}
+		res.AcquireBatchName = batchName
+		res.AcquireTotal = source.Existing + source.Skipped + len(songs)
+		res.AcquireExisting = source.Existing
+		res.AcquireSkipped = source.Skipped
+		if len(songs) > 0 {
+			// 导入已落库，独立给转存批次留出超时；即便批次发起失败也不掩盖已完成的歌单导入结果。
+			batchCtx, batchCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			batch, err := s.Acquire.SubmitBatch(batchCtx, "", source, songs)
+			batchCancel()
+			if err != nil {
+				res.AcquireError = err.Error()
+			} else {
+				res.AcquireBatchID = batch.ID
+				res.AcquireBatchName = batch.Name
+				res.AcquireSubmitted = batch.Submitted
+				res.AcquireExisting = batch.Existing
+				res.AcquireSkipped = batch.Skipped
+				res.AcquireTotal = batch.Total
+			}
+		} else if readErr != nil {
+			res.AcquireError = "歌单已导入，但读取待转存歌曲失败，请进入歌单后点「更多 → 转存到曲库」"
+		}
+	}
 	writeJSON(w, http.StatusOK, res)
 }
