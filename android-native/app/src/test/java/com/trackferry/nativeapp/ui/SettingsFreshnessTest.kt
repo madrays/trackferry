@@ -6,16 +6,14 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
-import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sun.net.httpserver.HttpServer
+import com.trackferry.nativeapp.FeatureTerms
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.SandboxRepository
 import com.trackferry.nativeapp.design.LocalGlassBlurEnabled
@@ -23,6 +21,8 @@ import com.trackferry.nativeapp.design.LocalHazeState
 import com.trackferry.nativeapp.design.ThemePreset
 import com.trackferry.nativeapp.design.TrackFerryTheme
 import com.trackferry.nativeapp.model.PerformanceTier
+import com.trackferry.nativeapp.model.PlaybackSnapshot
+import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.RouteStatus
 import com.trackferry.nativeapp.model.SandboxSimulationState
 import com.trackferry.nativeapp.model.ServerConfig
@@ -54,12 +54,15 @@ class SettingsFreshnessTest {
     private val pool = Executors.newCachedThreadPool()
     private val release = CountDownLatch(1)
     private val calls = CopyOnWriteArrayList<String>()
+    private val writes = CopyOnWriteArrayList<Pair<String, String>>()
+    @Volatile private var acquireReady = false
 
     @Before fun setUp() {
         server.executor = pool
         server.createContext("/") { ex ->
             val path = ex.requestURI.path
-            ex.requestBody.readBytes()
+            val request = ex.requestBody.bufferedReader().readText()
+            if (request.isNotEmpty()) writes += path to request
             calls += "${ex.requestMethod} ${ex.requestURI}"
             var code = 200
             val body = when {
@@ -69,6 +72,7 @@ class SettingsFreshnessTest {
                 path == "/api/config/import" -> """{"applied_settings":3}"""
                 path == "/api/takeover/runs" -> """{"stream_ready":true,"runs":[]}"""
                 path.endsWith("/takeover-test") -> { code = 502; """{"message":"音箱没有响应"}""" }
+                path == "/api/acquire" && acquireReady -> """{"status":{"ready":true},"tasks":[]}"""
                 path == "/api/acquire/tasks" -> { release.await(20, TimeUnit.SECONDS); """{"tasks":[{"status":"queued"}]}""" }
                 path == "/api/ai-mode/history" || path.endsWith("/history") -> """{"items":[],"anchor":7,"page":1,"pages":2,"total":7}"""
                 "ai" in path -> """{"config":{"enabled":true,"phrase":"进入问答"},"stream_ready":true}"""
@@ -181,5 +185,72 @@ class SettingsFreshnessTest {
         until { rule.onAllNodesWithText("下一页").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("下一页").performScrollTo().performClick()
         until { "page=2&anchor=7" in reads() }
+    }
+
+    private val librarySong get() = SandboxRepository().library.value.tracks.first()
+        .copy(id = "42", title = "河岸", sourceKey = "library", coverUrl = null, isOfflineCached = false)
+
+    private fun checkAction(id: String, old: String? = null): SemanticsNodeInteraction {
+        val actions = rule.onAllNodes(hasClickAction() and
+            (hasText("下载", substring = true) or hasText("转存", substring = true) or hasText(FeatureTerms.SERVER)))
+        val nodes = actions.fetchSemanticsNodes()
+        val title = nodes.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text
+        phoneFeatures().check(id, nodes.size, title, old)
+        return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test fun featureSongActionsSendToDistinctDestinations() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+        val song = librarySong
+        acquireReady = true
+        val current = androidx.compose.runtime.mutableStateOf(song.copy(restricted = true))
+        show {
+            TrackMenuSheetContent(current.value, emptyList(), PlaybackSnapshot(), onDismiss = {},
+                onSelectTarget = {}, onPlayNow = {}, onPlayNext = {}, onAddToTail = {}, onAddToPlaylist = {},
+                onViewAlbum = {}, onViewArtist = {})
+        }
+        rule.onNodeWithText(FeatureTerms.LOCAL).assertDoesNotExist()
+        rule.runOnIdle { current.value = song }
+        checkAction("song.download").performClick()
+        until { count("GET /api/client/v1/download/42") == 1 }
+        assertEquals(0, count("POST /api/acquire/tasks"))
+        rule.runOnIdle { current.value = song.copy(id = "online:demo:7", sourceKey = "demo") }
+        until { shown(FeatureTerms.LIBRARY) || shown(FeatureTerms.LOCAL) || shown(FeatureTerms.SERVER) }
+        release.countDown()
+        checkAction("song.acquire").performClick()
+        until { count("POST /api/acquire/tasks") == 1 }
+        val body = JSONObject(writes.single { it.first == "/api/acquire/tasks" }.second)
+        assertEquals("demo:7", body.getJSONArray("songs").getJSONObject(0).getString("key"))
+    }
+
+    @Test fun featureQueueDownloadOpensLocalConfirmationOnlyOnThisPhone() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+        val song = librarySong
+        val output = androidx.compose.runtime.mutableStateOf("remote")
+        show {
+            val queue = listOf(song, song.copy(id = "43"))
+            QueueManager(app, PlaybackSnapshot(queue = queue, outputTargetId = output.value), {}, {})
+        }
+        rule.onNodeWithTag("queue.manage").assertExists()
+        rule.onNodeWithText("下载", substring = true).assertDoesNotExist()
+        rule.runOnIdle { output.value = "local" }
+        checkAction("queue.download", "下载整份").performClick()
+        rule.onNodeWithTag("downloads.confirm", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText(FeatureTerms.LOCAL, useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("开始下载").performClick()
+        until { count("GET /api/client/v1/download/42") == 1 && count("GET /api/client/v1/download/43") == 1 }
+    }
+
+    @Test fun featureServerSwitchChangesOnlyTheSelectedServer() {
+        val rows = mutableListOf<SubsonicServerItem>()
+        rows.replaceServers(JSONObject("""{"servers":[{"id":"one","name":"演示","keep":false}]}"""))
+        show { MusicServerRows(app, rows, null, null, {}, {}) }
+        val old = "听过的存到本机"
+        val titles = rule.onAllNodes(hasText(old) or hasText(FeatureTerms.SERVER)).fetchSemanticsNodes()
+        phoneFeatures().check("server.cache", titles.size, titles.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text, old)
+        rule.onNode(isOff() and isToggleable()).assertIsDisplayed().performClick()
+        val path = "/api/sources/subsonic/one/keep"
+        until { count("PUT $path") == 1 }
+        assertTrue(JSONObject(writes.single { it.first == path }.second).getBoolean("keep"))
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
@@ -86,6 +87,7 @@ import com.trackferry.nativeapp.ui.RootTab
 import com.trackferry.nativeapp.ui.SearchScreen
 import com.trackferry.nativeapp.ui.UpdateDialog
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -595,6 +597,23 @@ class SpecParityTest {
     @Config(qualifiers = "w320dp-h720dp-xhdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun homePillOn320() = checkHomePill(mvMin = 28, acquireMin = 32)
+
+    @Test fun featurePlayerMvOpensTheCurrentTrackOnly() {
+        val track = SandboxRepository().library.value.tracks.first().copy(id = "42", sourceKey = "library")
+        val song = androidx.compose.runtime.mutableStateOf(track)
+        var opened: Long? = null
+        val mv = com.trackferry.nativeapp.ui.MvEntry(setOf(42L)) { _, id -> opened = id }
+        rule.setContent {
+            CompositionLocalProvider(com.trackferry.nativeapp.ui.LocalMv provides mv) {
+                HomeFixture(false, PlaybackSnapshot(queue = listOf(song.value)), emptyList())
+            }
+        }
+        val tag = "看《${track.title}》的 MV"
+        com.trackferry.nativeapp.ui.phoneFeatures().check("player.mv", rule.onAllNodesWithContentDescription(tag).fetchSemanticsNodes().size)
+        rule.onNodeWithContentDescription(tag).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(42L, opened); song.value = track.copy(id = "43") }
+        rule.onNodeWithContentDescription("MV", substring = true).assertDoesNotExist()
+    }
 
     private fun checkHomePill(mvMin: Int, acquireMin: Int) {
         val quality = "FLAC 24bit 96kHz"
