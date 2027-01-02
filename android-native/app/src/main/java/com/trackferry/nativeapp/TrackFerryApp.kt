@@ -243,6 +243,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     @Volatile
     private var foreground = false
+    internal val downloadFollows by lazy { com.trackferry.nativeapp.data.DownloadFollows(this) }
 
     /** 封面和接口共用一个客户端，令牌与明文限制才管得到图片请求。 */
     override fun newImageLoader(): ImageLoader =
@@ -443,6 +444,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 }
         }
 
+        downloadFollows.watch(appScope)
         watchNetwork()
         checkRoute(syncAfter = true)
     }
@@ -502,6 +504,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 override fun onAvailable(network: Network) = changed()
                 override fun onLost(network: Network) = changed()
                 private fun changed() {
+                    downloadFollows.refresh()
                     audioCacheManager.preloads.cancelWriter()
                     checkRoute(delayMs = NETWORK_SETTLE_MS)
                 }
@@ -509,7 +512,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 private var unmetered: Boolean? = null
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     val free = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    if (unmetered != free) audioCacheManager.preloads.cancelWriter()
+                    if (unmetered != free) {
+                        audioCacheManager.preloads.cancelWriter()
+                        downloadFollows.refresh()
+                    }
                     unmetered = free
                 }
             })
@@ -518,6 +524,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     fun setForeground(value: Boolean) {
         foreground = value
+        downloadFollows.foreground(value)
         if (value) checkRoute()
     }
 

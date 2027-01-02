@@ -55,6 +55,7 @@ class SettingsFreshnessTest {
     private val release = CountDownLatch(1)
     private val calls = CopyOnWriteArrayList<String>()
     private val writes = CopyOnWriteArrayList<Pair<String, String>>()
+    @Volatile private var followed = """{"entries":[{"state":"library","track":{"id":52,"title":"山雨"}},{"state":"online","track":{"id":55}},{"state":"missing","track":{"id":56}}]}"""
     @Volatile private var acquireReady = false
 
     @Before fun setUp() {
@@ -68,6 +69,7 @@ class SettingsFreshnessTest {
             val body = when {
                 path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" -> """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
+                path.startsWith("/api/client/v1/playlists/") -> followed
                 path == "/api/playing" -> """{"single":true,"pool":"library","hours":3}"""
                 path == "/api/config/import" -> """{"applied_settings":3}"""
                 path == "/api/takeover/runs" -> """{"stream_ready":true,"runs":[]}"""
@@ -198,6 +200,33 @@ class SettingsFreshnessTest {
         val title = nodes.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text
         phoneFeatures().check(id, nodes.size, title)
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test fun followChecksOnlyInForegroundAndPreservesOldCopiesWhenMembershipChanges() {
+        val follows = com.trackferry.nativeapp.data.DownloadFollows(app) { com.trackferry.nativeapp.player.PreloadAccess.Unmetered }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val job = follows.watch(scope)
+        try {
+            app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+            follows.set("fake:1", "favorites", "收藏")
+            assertTrue(follows.lists("fake:2").isEmpty() && follows.lists("other:1").isEmpty())
+            assertTrue(follows.lists("fake:1").containsKey("favorites"))
+            assertEquals(0, count("GET /api/client/v1/playlists/favorites"))
+            follows.foreground(true)
+            until { "52" in app.audioCacheManager.getPinnedTrackIds() }
+            followed = """{"entries":[{"state":"library","track":{"id":53,"title":"雨后"}}]}"""
+            follows.refresh()
+            until { "53" in app.audioCacheManager.getPinnedTrackIds() }
+            follows.removed("fake:1", "53")
+            app.audioCacheManager.removePinned("53", "320")
+            val before = count("GET /api/client/v1/playlists/favorites")
+            followed = """{"entries":[{"state":"library","track":{"id":53}},{"state":"library","track":{"id":54}}]}"""
+            follows.refresh()
+            until { count("GET /api/client/v1/playlists/favorites") > before && "54" in app.audioCacheManager.getPinnedTrackIds() }
+            follows.set("fake:1", "favorites", null)
+            assertTrue(follows.lists("fake:1").isEmpty())
+            assertEquals(setOf("52", "54"), app.audioCacheManager.getPinnedTrackIds())
+        } finally { job.cancel() }
     }
 
     @Test fun chartDownloadWithoutTransferRightsHonorsFilterAndBlockedEntries() {

@@ -14,6 +14,7 @@ import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.catalogSlice
 import com.trackferry.nativeapp.data.downloadable
+import com.trackferry.nativeapp.data.localOwner
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.GlassBottomSheet
 import com.trackferry.nativeapp.design.spec
@@ -134,6 +135,7 @@ internal fun OfflinePanel(app: TrackFerryApp, close: () -> Unit) {
     LazyColumn(Modifier.fillMaxWidth().spec("downloads.manage")) {
         item {
             QueueNote("已保存 ${stats.pinnedTrackCount} 首　音频占用 ${stats.usedMb} MB")
+            FollowedLists(app)
             status.active?.let { active ->
                 val progress by app.audioCacheManager.downloadProgress.collectAsState()
                 val percent = progress[active.id]?.let { " · ${(it * 100).toInt()}%" }.orEmpty()
@@ -197,10 +199,59 @@ internal fun RemoveDownloadDialog(app: TrackFerryApp, owner: NetworkRepository.L
                 else -> "兼容版"
             }
             ListenOption("移除 · $name") {
-                if (owner.current()) app.networkRepository.removeDownload(id, key)
+                if (owner.current()) {
+                    app.currentMe.value.localOwner()?.let { app.downloadFollows.removed(it, id) }
+                    app.networkRepository.removeDownload(id, key)
+                }
                 done()
             }
         }
         ListenOption("取消", action = cancel)
+    }
+}
+
+@Composable
+internal fun FollowDownloads(id: String, name: String) {
+    val app = LocalContext.current.applicationContext as? TrackFerryApp ?: return
+    val owner = app.currentMe.collectAsState().value.localOwner() ?: return
+    val session = LocalListSession.current ?: return
+    val follows = app.downloadFollows
+    val revision by follows.revision.collectAsState()
+    val active = remember(owner, id, revision) { id in follows.lists(owner) }
+    var confirm by remember(owner, id) { mutableStateOf(false) }
+    Box(Modifier.spec("downloads.follow")) {
+        QueueTool(if (active) "已自动下载" else "自动下载", pressed = active) {
+            if (!session.current()) return@QueueTool
+            if (active) follows.set(owner, id, null) else confirm = true
+        }
+    }
+    if (confirm) UpdateDialog(if (id == "favorites") "自动下载全部收藏" else "自动下载整张歌单", { confirm = false }) {
+        QueueNote("前台使用非计费网络时补存曲库歌，移出后仍保留。")
+        ListenOption("开启自动下载") {
+            if (session.current()) follows.set(owner, id, name)
+            confirm = false
+        }
+        ListenOption("取消") { confirm = false }
+    }
+}
+
+@Composable
+private fun FollowedLists(app: TrackFerryApp) {
+    val owner = app.currentMe.collectAsState().value.localOwner() ?: return
+    val follows = app.downloadFollows
+    val revision by follows.revision.collectAsState()
+    val lists = remember(owner, revision) { follows.lists(owner) }
+    if (lists.isEmpty()) return
+    val failed by follows.failed.collectAsState()
+    var open by remember(owner) { mutableStateOf(false) }
+    QueueTool("自动下载 · ${lists.size}" + if (failed.isEmpty()) "" else " · 读取失败") { open = true }
+    if (open) UpdateDialog("自动下载", { open = false }) {
+        lists.forEach { (id, name) ->
+            ListenOption(name, if (id in failed) "读取失败 · 停止跟踪" else "停止跟踪") {
+                follows.set(owner, id, null)
+                if (lists.size == 1) open = false
+            }
+        }
+        ListenOption("立即检查") { follows.refresh(); open = false }
     }
 }

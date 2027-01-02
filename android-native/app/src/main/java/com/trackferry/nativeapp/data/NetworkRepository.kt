@@ -1426,7 +1426,8 @@ class NetworkRepository(
     internal var downloadCodec: () -> String = { "" }
     internal val offlineDownloads = OfflineDownloads(scope, ::downloadOne)
 
-    internal suspend fun queueDownloads(tracks: List<Track>, session: ListSession, originals: Set<String> = emptySet()): Int = withContext(Dispatchers.IO) {
+    internal suspend fun queueDownloads(tracks: List<Track>, session: ListSession, originals: Set<String> = emptySet(),
+        automatic: (() -> Boolean)? = null): Int = withContext(Dispatchers.IO) {
         val cache = checkNotNull(audioCacheManagerProvider()) { "本机下载不可用" }
         check(resolveConnection() != null) { "当前离线，连接后可下载" }
         val pinned = cache.getPinnedTrackIds()
@@ -1435,7 +1436,7 @@ class NetworkRepository(
         synchronized(this@NetworkRepository) {
             session.checkCurrent()
             check(!serverConfigProvider().isSandboxMode) { "演示模式不能下载" }
-            offlineDownloads.enqueue(allowed, pinned, originals)
+            offlineDownloads.enqueue(allowed, pinned, originals, automatic)
         }
     }
 
@@ -1467,6 +1468,7 @@ class NetworkRepository(
         } else null
         val url = apiService.downloadUrl(base, id, audio.quality, song.title, song.artist)
         owner.checkCurrent()
+        if (request.automatic?.invoke() == false) return
         cache.downloadTrack(id, audio.url(url).toString(), audio.quality, isPinned = true, authToken = auth,
             wifiOnlyLossless = unmeteredLosslessOnly, originalFormat = format, stillCurrent = { owner.current() && generation == syncGeneration.get() })
             .getOrThrow()
