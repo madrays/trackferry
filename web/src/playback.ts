@@ -20,6 +20,10 @@ export type ListPlayback =
 export type OnlinePlayback = { online: { list: string; songs: OnlineSong[] }; start: number };
 /** A row of songs as a page shows them, of the library and online: a search's. */
 export type RowPlayback = { rows: { list: string; songs: HereListed[] }; start: number };
+export function pagePlayback(page: number, tracks: HereListed[]): RowPlayback {
+  return { rows: { list: `全部歌曲 · 第 ${page} 页`, songs: tracks.slice() }, start: 0 };
+}
+
 export type Playback = ListPlayback | OnlinePlayback | RowPlayback | { single: Single; song: New };
 
 let sending: AbortController | undefined;

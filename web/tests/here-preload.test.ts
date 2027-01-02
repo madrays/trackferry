@@ -1368,3 +1368,19 @@ test('手动切歌只取消曲终，分钟定时仍生效', async () => {
   await new Promise((r) => setTimeout(r, 35));
   assert.equal(hereNow().on, false);
 });
+
+test('只播当前页按点击时的末页排队，翻页不改它，发送到音箱也只带这一页', async (t) => {
+  const { pagePlayback } = await import('../src/playback.ts');
+  const rows = [9, 2].map((id) => ({ id, title: '测试' + id, artist: '甲', duration_ms: 90000 }));
+  const request = pagePlayback(3, rows);
+  rows.splice(0, 2);
+  await playOn(HERE, request);
+  await settle();
+  assert.deepEqual(nas.ids(), [9,2]);
+  assert.equal(hereSong(hereNow()).track_id, 9);
+  const sent = t.mock.method(api, 'play', async () => ({}));
+  await playOn('demo', request);
+  const body = sent.mock.calls[0].arguments[1];
+  assert.equal(body.source, 'songs');
+  assert.deepEqual(body.songs.map((s) => s.track_id), [9,2]);
+});

@@ -1,3 +1,4 @@
+import { pagePlayback } from '../playback';
 import { EntryFilters } from '../components/EntryFilters';
 import { entryCollection, matchesEntry, playCount, type EntryFilter } from '../entryFilter';
 import { lookFor } from './Search';
@@ -741,6 +742,11 @@ const catalogUnits = { artists: '位歌手', albums: '张专辑', tracks: '首�
 const catalogSortsOf = (kind: CatalogKind) => kind === 'artists' ? ['tracks', 'name'] as const : kind === 'tracks' ? ['added', 'name'] as const : ['added', 'tracks', 'name'] as const;
 const catalogSortLabels: Record<CatalogSort, string> = { added: '最近收录', tracks: '歌曲数最多', name: '名称顺序' };
 
+function PlayPage({ page, tracks, devices }: { page: number; tracks: Track[]; devices: Device[] }) {
+  if (!tracks.length) return null;
+  return <Play what={pagePlayback(page, tracks)} devices={devices} title={`本页 ${tracks.length} 首`} label={`本页 ${tracks.length} 首`} />;
+}
+
 /**
  * 曲库最下方的「全部歌曲」：滚到附近才去要第一页，一页 50 首，翻页只换这 50 首；
  * 几万首的曲库也只有一页在页面上。电视只排这一页，其他输出从点的那首起放整个曲库。
@@ -784,7 +790,10 @@ function AllSongs({ total, devices, navigate }: { total: number; devices: Device
     <section className="shelf all-songs" ref={box} aria-busy={near && !data && !error}>
       <header className="shelf-head">
         <h2>全部歌曲 <span className="num all-songs-count">{(view?.total ?? total).toLocaleString('zh-CN')}</span></h2>
-        <Play what={{ collection: { source: 'library_random' } }} title="曲库随机歌曲" devices={devices} label="随机播放" />
+        <div className="shelf-acts">
+          <Play what={{ collection: { source: 'library_random' } }} title="曲库随机歌曲" devices={devices} label="随机播放" />
+          {data && <PlayPage page={data.page} tracks={data.items} devices={devices} />}
+        </div>
         <div className="all-songs-tools">
           <BatchSelectButton batch={batch} />
           <div className="all-songs-sort" role="group" aria-label="全部歌曲排序">
@@ -890,7 +899,7 @@ function Catalog({ kind, place, devices, navigate }: { kind: CatalogKind; place:
             <CatalogLink key={item} to={{ page: 'library', kind: item }} current={kind === item} navigate={turn}>{catalogNames[item]}</CatalogLink>)}
         </nav>
         <div className="catalog-tools">
-          {kind === 'tracks' && <BatchSelectButton batch={batch} />}
+          {kind === 'tracks' && <><PlayPage page={page} tracks={catalogTracks} devices={devices} /><BatchSelectButton batch={batch} /></>}
           <button ref={sortButton} type="button" className="catalog-sort" aria-haspopup="dialog" aria-expanded={sortOpen}
             aria-label={`${title}排序，当前${catalogSortLabels[sort]}`} onClick={() => setSortOpen(true)}>
             <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
