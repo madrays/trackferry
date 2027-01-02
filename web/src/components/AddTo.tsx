@@ -155,10 +155,8 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
         };
       });
     });
-    if (!previous) {
-      if (!rows.some((row) => row.tone === 'bad')) onDone?.();
-      onClose();
-    }
+    if (!rows.some((row) => row.tone === 'bad')) onDone?.();
+    if (!previous) onClose();
     say({ rows });
   };
   const locations = (data?.sources ?? [local]).filter((s) => !tooLong || s.id !== 'local');
@@ -189,7 +187,7 @@ export function AddToSheet({ song, songs, title, onClose, onDone, cover }: { son
       </footer>
     )}>
       {error && <p className="field-error" role="alert">{error}</p>}
-      {tooLong && <p className="sheet-note">本地歌单最多 {LOCAL_LIST_LIMIT} 首，整批可加到曲库服务器。</p>}
+      {tooLong && <p className="sheet-note">本地歌单每张最多 {LOCAL_LIST_LIMIT} 首。</p>}
       {online && <p className="sheet-note">{!canRemoteAcquire ? '在线歌曲可加入 TrackFerry 本地歌单。' : autoScan === false
         ? '自动扫描已关闭。需要转存的歌只保存文件，曲库扫到后请手动加入歌单。'
         : `选曲库服务器的歌单时，先经${said}转存，等目标曲库扫到后再加入。`}</p>}

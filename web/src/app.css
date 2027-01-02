@@ -2394,6 +2394,8 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
   .q-tools:has(> :nth-child(4)) button { flex-basis: 44%; }
 }
 .follow-group, .avatar-actions { padding-inline: var(--sheet-row-pad); }
+.batch-busy { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-top: 1px solid var(--line); }
+.batch-busy button { margin-left: auto; }
 .remove-actions button:first-child { margin-left: 0; }
 .remove-picks [aria-pressed=false]:enabled::after {
   content: ''; width: 18px; height: 18px; border: 1.5px solid var(--ink3); border-radius: 50%;

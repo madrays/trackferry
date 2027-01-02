@@ -123,6 +123,8 @@ export function BatchSelectButton({ batch, className = '' }: { batch: BatchTrack
 export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
   const [pending, setPending] = useState<SongRef[] | null>(null);
   const adding = pending !== null;
+  const selection = useRef(batch.selected);
+  selection.current = batch.selected;
   const [toast, say] = useToast();
   const { active, exit, buttonRef } = batch;
   const cancel = useCallback(() => {
@@ -158,7 +160,7 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
       {batch.active && !adding && createPortal(
         <div className="batch-bar glass dock-glass" role="region" aria-label="批量操作">
           <strong className="num" aria-live="polite">
-            已选 {count} 首
+            <span className="batch-leading">已选 </span>{count} 首
           </strong>
           <button type="button" className="btn btn-quiet batch-bar-all" onClick={batch.toggleAll}>
             {batch.allSelected ? '取消全选' : <>全选{batch.scope}<span className="num">{batch.totalCount.toLocaleString('zh-CN')} 首</span></>}
@@ -176,7 +178,7 @@ export function BatchActionBar({ batch }: { batch: BatchTrackController }) {
           songs={pending}
           title={`已选的 ${pending.length} 首歌`}
           onClose={() => setPending(null)}
-          onDone={batch.exit}
+          onDone={() => { if (selection.current === batch.selected) batch.exit(); }}
           cover={batch.cover}
         />
       )}

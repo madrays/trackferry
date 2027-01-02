@@ -3,7 +3,6 @@ import { here } from '../here';
 import { songID } from '../playlist';
 import { within } from '../search-results';
 import { selectionFilled, toggleAllSelection, toggleSelection } from '../batchSelection';
-import './batch-tracks.css';
 import { Filter } from './Filter';
 import { More, useGrow } from './More';
 import { Sheet } from './Sheet';
