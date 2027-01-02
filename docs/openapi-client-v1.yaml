@@ -95,7 +95,7 @@ components:
         id: { type: string, description: 专辑、文件夹、歌单、榜单的编号，或歌手名 }
         sort: { type: string, description: library 用 added、name；album 用 title；folder 用 source、title、added }
         recursive: { type: boolean, description: folder 是否含子文件夹，省略时本层没有歌才含 }
-        only: { type: string, enum: [library], description: favorites、playlist、chart 只要曲库有的 }
+        only: { type: string, enum: [library, online], description: favorites、playlist、chart 可选只播曲库歌或只播可用的在线歌 }
         source: { type: string, description: favorites 只看一处的收藏 }
         q: { type: string, maxLength: 100, description: search 必填 }
         seed: { type: integer, minimum: 0, description: shelf 必填，同一个数是同一轮 }

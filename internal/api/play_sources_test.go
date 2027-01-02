@@ -1127,3 +1127,27 @@ func BenchmarkPlaySources(b *testing.B) {
 		}
 	})
 }
+
+func TestPlaylistOnlineOnly(t *testing.T) {
+	t.Parallel()
+	x := sourceServer(t)
+	id := x.localList(t)
+	base, status := x.here("source=playlist&id=" + id)
+	var want []string
+	for _, e := range base.Songs {
+		if e.Online != "" {
+			want = append(want, e.Online)
+		}
+	}
+	if status != 200 || len(want) != 2 {
+		t.Fatal(status, base)
+	}
+	filtered, status := x.here("source=playlist&only=online&id=" + id)
+	if status != 200 || !slices.Equal(filtered.keys(), want) {
+		t.Fatal(status, filtered)
+	}
+	session := x.make(obj{"type": "playlist", "id": id, "only": "online"}, "order", nil, 201)
+	if !slices.Equal(x.all(session.ID), want) {
+		t.Fatal(session)
+	}
+}

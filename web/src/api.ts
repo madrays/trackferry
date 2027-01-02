@@ -120,7 +120,7 @@ export type Collection =
   /** every song of the library, as 「全部歌曲」 orders them; not for a television that holds its own list */
   | { source: 'library'; order: 'added' | 'name' }
   | { source: 'favorites'; id?: string }
-  | { source: 'playlist' | 'album'; id: string; /** only the library's songs of the list */ only?: 'library'; /** an album's songs by their titles */ order?: 'title' }
+  | { source: 'playlist' | 'album'; id: string; only?: 'library' | 'online'; /** an album's songs by their titles */ order?: 'title' }
   | { source: 'folder'; id: string; from_start?: boolean; only?: 'direct' | 'recursive'; order?: 'source' | 'title' | 'added' }
   | { source: 'artist'; name: string };
 export type Single = { source: 'track'; track_id: number } | { source: 'online'; id: string; title?: string; artist?: string };

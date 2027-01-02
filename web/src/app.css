@@ -2111,7 +2111,8 @@ button.quality { cursor: pointer; } button.quality:hover { color: var(--ink2); b
 .bd-when { margin-top: 16px; font-size: 12.5px; color: var(--ink3); }
 .bd-side .notice { margin-top: 16px; }
 
-.bd-filter { display: flex; gap: 22px; padding-bottom: 14px; font-size: 14px; }
+.bd-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px clamp(16px, 5vw, 26px); padding-block: 6px 14px; font-size: 14px; }
+.bd-filter .num { margin-left: auto; font-size: 13px; white-space: nowrap; }
 .bd-filter button { position: relative; padding: 2px 0; border: 0; background: none; color: var(--ink2); transition: color .2s; } .bd-filter button:hover { color: var(--ink); }
 .bd-filter button[aria-pressed=true] { color: var(--ink); } .bd-filter button[aria-pressed=true]::after { content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; background: rgb(var(--mk)); }
 

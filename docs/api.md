@@ -347,7 +347,7 @@
 | `album` · `artist` | `id`：专辑编号或歌手名。专辑可加 `sort=title` |
 | `folder` | `id`；`recursive`：是否含子文件夹，省略时本层没有歌才含；`sort`：`source`、`title`、`added`，省略时看文件夹的设置 |
 | `favorites` | 新收藏的在前。`source`：只看一处；`only=library`：只要曲库有的 |
-| `playlist` · `chart` | `id`：本地或曲库的歌单、榜单 `chart:…`、在线歌手 `artist:…`、在线专辑 `album:…`；`only=library` |
+| `playlist` · `chart` | `id`：本地或曲库的歌单、榜单 `chart:…`、在线歌手 `artist:…`、在线专辑 `album:…`；`only=library` 只播曲库歌，`only=online` 只播曲库没有的可播在线歌（同样适用于收藏和各输出的播放请求） |
 | `search` | `q`：搜到的全部，不只是显示的 50 首。同名的只留第一首，点了哪首就留哪首 |
 | `shelf` | `seed`：随手翻到的一整轮，同一个数是同一轮。不放设为不参与随机的 |
 | `random` | 随机的一整轮，总是随机模式。`pool=favorites` 从收藏里挑，没有收藏就从曲库挑 |
