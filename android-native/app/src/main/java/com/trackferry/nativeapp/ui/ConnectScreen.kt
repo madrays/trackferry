@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +132,7 @@ fun ConnectScreen(app: TrackFerryApp) {
                     placeholder = "192.168.1.10:18561",
                     keyboardType = KeyboardType.Uri,
                     onDone = { open(address) },
+                    action = { ScanAddress(found, !busy, { address = it; error = null }, { error = it }) },
                 )
                 error?.let { ConnectHint(it, bad = true) }
                 ConnectButton(if (busy) "正在连接…" else "连接", enabled = !busy && address.isNotBlank()) { open(address) }
@@ -339,11 +341,15 @@ private fun ConnectField(
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     onDone: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp)
     Column {
-        Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.weight(1f))
+            action?.invoke()
+        }
         Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
         Box(
             modifier = Modifier

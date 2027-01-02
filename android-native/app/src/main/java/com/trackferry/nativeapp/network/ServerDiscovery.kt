@@ -24,7 +24,7 @@ class ServerDiscovery(context: Context) {
     val servers: StateFlow<List<DiscoveredServer>> = _servers.asStateFlow()
 
     private val rawServiceNames = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val handler = Handler(Looper.getMainLooper())
 
     @Suppress("DEPRECATION")
@@ -35,24 +35,28 @@ class ServerDiscovery(context: Context) {
         val manager = nsdManager ?: return
         if (discoveryListener != null) return
 
+        _servers.value = emptyList()
+        rawServiceNames.clear()
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                stopDiscovery()
+                if (discoveryListener === this) stopDiscovery()
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                discoveryListener = null
+                if (discoveryListener === this) discoveryListener = null
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!serviceInfo.serviceType.contains("_trackferry")) return
+                if (discoveryListener !== this || !serviceInfo.serviceType.contains("_trackferry")) return
                 resolve(manager, serviceInfo, retriesLeft = 5)
             }
 
             /** 旧系统同一时间只能解析一个服务，家里有两台时第二台会报「正忙」，过一会儿再试。 */
             private fun resolve(manager: NsdManager, serviceInfo: NsdServiceInfo, retriesLeft: Int) {
+                if (discoveryListener !== this) return
+                val round = this
                 @Suppress("DEPRECATION")
                 runCatching {
                     manager.resolveService(
@@ -64,6 +68,7 @@ class ServerDiscovery(context: Context) {
                             }
 
                             override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                if (discoveryListener !== round) return
                                 val host = pickHost(addressesOf(resolved)) ?: return
                                 val item = parseTxtRecords(
                                     attrs = resolved.attributes,
@@ -85,6 +90,7 @@ class ServerDiscovery(context: Context) {
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                if (discoveryListener !== this) return
                 val lostName = serviceInfo.serviceName
                 _servers.update { list ->
                     list.filterNot { srv ->
