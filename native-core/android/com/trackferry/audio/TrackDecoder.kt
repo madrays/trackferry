@@ -54,7 +54,7 @@ internal object LocalFormats {
     // Match the server's core-frame boundaries, including 14-bit packing.
     private fun core(buffer: ByteBuffer, start: Int): Core? {
         val sync = buffer.getInt(start)
-        if (!dts(sync)) return null
+        if (!dts(buffer, start)) return null
         val little = sync == 0xfe7f0180.toInt() || sync == 0xff1f00e8.toInt()
         val width = if (sync == 0x1fffe800 || sync == 0xff1f00e8.toInt()) 14 else 16
         var fields = 0L
@@ -86,7 +86,7 @@ internal object LocalFormats {
                     val first = core(buffer, start) ?: continue
                     var next = start + first.bytes
                     while (next < end && bytes[next] == 0.toByte()) next++
-                    if (next - start - first.bytes > first.samples * 4 || next + 12 > end ||
+                    if (next - start > maxOf(first.bytes, first.samples * 4) || next + 12 > end ||
                         buffer.getInt(next) != buffer.getInt(start)) continue
                     val second = core(buffer, next) ?: continue
                     if (first.rate == second.rate && next - data + second.bytes <= length) return true
@@ -100,8 +100,13 @@ internal object LocalFormats {
         return false
     }
 
-    private fun dts(word: Int) = word == 0x7ffe8001 || word == 0xfe7f0180.toInt() ||
-        word == 0x1fffe800 || word == 0xff1f00e8.toInt()
+    // Packed DTS carries the last four sync bits in word three.
+    private fun dts(buffer: ByteBuffer, start: Int) = when (buffer.getInt(start)) {
+        0x7ffe8001, 0xfe7f0180.toInt() -> true
+        0x1fffe800 -> (buffer.getShort(start + 4).toInt() and 0xfff0) == 0x07f0
+        0xff1f00e8.toInt() -> (buffer.getShort(start + 4).toInt() and 0xf0ff) == 0xf007
+        else -> false
+    }
 
     // Opus and ordinary WAV still go through Media3.
     fun accepts(bytes: ByteArray, size: Int = bytes.size): Boolean {
@@ -112,7 +117,7 @@ internal object LocalFormats {
             0x464f524d -> buffer.getInt(8) == 0x41494646 || buffer.getInt(8) == 0x41494643
             0x46524d38 -> buffer.getInt(12) == 0x44534420
             0x3026b275 -> buffer.getInt(4) == 0x8e66cf11.toInt()
-            else -> dts(buffer.getInt(0)) || buffer.getInt(0) ushr 8 == 0x4d502b
+            else -> dts(buffer, 0) || buffer.getInt(0) ushr 8 == 0x4d502b
         }
     }
 

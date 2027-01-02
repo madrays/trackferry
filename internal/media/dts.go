@@ -46,7 +46,7 @@ func DTSWaveOffset(format, prefix []byte, size int64) int {
 		for next < len(h) && h[next] == 0 {
 			next++
 		}
-		if next-length > samples*4 || next+12 > len(h) || !bytes.Equal(h[:4], h[next:next+4]) {
+		if next-length > dtsPadding(length, samples) || next+12 > len(h) || !bytes.Equal(h[:4], h[next:next+4]) {
 			continue
 		}
 		n, _, hz := dtsFrame(h[next:])
@@ -56,6 +56,10 @@ func DTSWaveOffset(format, prefix []byte, size int64) int {
 	}
 	return -1
 }
+
+// Each PCM16 stereo slot holds four bytes per sample. Only its unused
+// space can be padding. A whole zeroed frame is a hole, not alignment.
+func dtsPadding(length, samples int) int { return max(0, samples*4-length) }
 
 // The core header counts bytes in the 16-bit representation even when
 // each physical word carries only 14 data bits. Do not use nominal bitrate.
@@ -71,6 +75,11 @@ func dtsFrame(header []byte) (size, samples, rate int) {
 	case dtsSync[3]:
 		width, order = 14, binary.LittleEndian
 	default:
+		return 0, 0, 0
+	}
+	// The first two 14-bit words contain only 28 bits of the sync word.
+	// Check the third word before discarding its packing bits, as FFmpeg does.
+	if width == 14 && order.Uint16(header[4:])&0xfff0 != 0x07f0 {
 		return 0, 0, 0
 	}
 	var fields uint64
@@ -156,8 +165,7 @@ func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) er
 		rate, samples = hz, samples+int64(frames)
 		n -= int64(length)
 		if wave {
-			// A CD frame occupies samples * 4 bytes on the PCM carrier.
-			// Only a pure-zero suffix may extend beyond one empty slot.
+			// Only a pure-zero suffix may extend beyond this frame's slot.
 			padding := int64(0)
 			for n > 0 {
 				b, err := r.Peek(int(min(n, DTSProbeSize)))
@@ -172,7 +180,7 @@ func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) er
 					break
 				}
 			}
-			if n > 0 && padding > int64(frames*4) {
+			if n > 0 && padding > int64(dtsPadding(length, frames)) {
 				return invalidDTS
 			}
 		}

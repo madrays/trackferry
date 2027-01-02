@@ -52,7 +52,7 @@ components:
       schema: { type: string, enum: [universal, x64] }
   headers:
     DTSFallback:
-      description: 请求 DTS 原件后实际返回兼容 MP3 时值为 1。可以播放本次响应，不能将它缓存为原件。
+      description: 独立 DTS 原件临时回退为 MP3 时值为 1。可以播放本次响应，不能将它缓存为原件。共用文件的曲目正常提供 MP3，不带此标记。
       schema:
         type: string
         enum: ['1']

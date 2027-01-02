@@ -1872,7 +1872,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             if (!resp.IsSuccessStatusCode || preload is not null && !preload.Accepts(resp)) return null;
             // A playable MP3 is not a successful download of the DTS original.
             // Check the actual type too, since earlier servers omit the marker.
-            if (resp.Headers.Contains("X-TrackFerry-DTS-Fallback")) return null;
+            if (resp.Headers.TryGetValues("X-TrackFerry-DTS-Fallback", out var fallback) && fallback.Contains("1")) return null;
             var dts = req.RequestUri!.Query.TrimStart('?').Split('&').Any(p => p is "originals=dts" or "originals=dts-wav");
             if (dts && resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() is "audio/mpeg" or "audio/mp3") return null;
             if (wmaExtension is not null && !AcceptsWmaResponse(resp, wmaExtension)) return null;

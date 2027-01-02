@@ -390,8 +390,14 @@ func TestFeiniuDTSIdentityAndRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		blocked := get(nil)
-		if blocked.Code != 200 || !bytes.Equal(blocked.Body.Bytes(), nas.mp3) || blocked.Header().Get(stream.DTSFallbackHeader) != "1" {
-			t.Fatal("conflicting GUID or shared path", sameGUID, blocked.Code, blocked.Body.Len())
+		// A conflicting listing temporarily blocks an existing original. A
+		// stable shared path has no original to offer, so its MP3 is final.
+		marker := ""
+		if sameGUID {
+			marker = "1"
+		}
+		if blocked.Code != 200 || !bytes.Equal(blocked.Body.Bytes(), nas.mp3) || blocked.Header().Get(stream.DTSFallbackHeader) != marker {
+			t.Fatal("conflicting GUID or shared path", sameGUID, blocked.Code, blocked.Header())
 		}
 		nas.songs = []feiniu.Song{original}
 		if err := s.Library.Scan(t.Context()); err != nil {
@@ -485,6 +491,13 @@ func TestDtsWaveZeroPadding(t *testing.T) {
 	if check(gap, 1920*time.Millisecond) == nil {
 		t.Fatal("missing packet masked by padding")
 	}
+	// Packed frames already occupy a complete slot. Erasing just one
+	// frame is within the duration tolerance but is not alignment padding.
+	packed := dtsCD(dtsCore(180), 48000)
+	clear(packed[44+2048*10 : 44+2048*11])
+	if check(packed, 1920*time.Millisecond) == nil {
+		t.Fatal("accepted an entire missing DTS-CD frame")
+	}
 	if !errors.Is(check(wave, time.Second), media.ErrCueLength) {
 		t.Fatal("wrong duration")
 	}
@@ -557,4 +570,37 @@ func TestDTSFallbackHeadersAndVerifiedListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
+}
+
+func TestSharedFeiniuDTSIsCacheableForTVAndCar(t *testing.T) {
+	wave := dtsCD(dtsCore(180), 48000)
+	s, nas := setupDTS(t, map[string][]byte{"first": wave, "second": wave})
+	for i := range nas.songs {
+		nas.songs[i].Audio.Path = "shared.wav"
+	}
+	if err := s.Library.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, song := range nas.songs {
+		row, ok := s.Library.ByPath("fn:" + song.GUID)
+		if !ok || row.Cue == nil || s.clientTrackFrom(row).Format != "mp3" {
+			t.Fatal("shared track", row)
+		}
+		query := fmt.Sprintf("/?track=%d&originals=opus,dts,dts-wav", row.ID)
+		for _, offset := range []int{0, 67} {
+			r := httptest.NewRequest("GET", query, nil)
+			if offset > 0 {
+				r.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+			}
+			rec := httptest.NewRecorder()
+			s.tvAudio(rec, r)
+			if rec.Header().Get(stream.DTSFallbackHeader) != "" || rec.Header().Get("Content-Type") != "audio/mpeg" ||
+				rec.Header().Get("ETag") == "" || !bytes.Equal(rec.Body.Bytes(), nas.mp3[offset:]) {
+				t.Fatal("shared MP3 must be usable for preload and offline storage", rec.Code, rec.Header())
+			}
+		}
+	}
+	if nas.opened.Load() != 0 {
+		t.Fatal("requested a shared original")
+	}
 }

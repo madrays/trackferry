@@ -99,10 +99,14 @@ unsafe extern "C" fn read_at(
 }
 
 fn dts_sync(header: &[u8]) -> bool {
-    matches!(
-        header,
-        b"\x7f\xfe\x80\x01" | b"\xfe\x7f\x01\x80" | b"\x1f\xff\xe8\x00" | b"\xff\x1f\x00\xe8"
-    )
+    match header {
+        [0x7f, 0xfe, 0x80, 0x01, ..] | [0xfe, 0x7f, 0x01, 0x80, ..] => true,
+        // Packed DTS carries the last four sync bits in word three.
+        [0x1f, 0xff, 0xe8, 0, 0x07, lo, ..] | [0xff, 0x1f, 0, 0xe8, lo, 0x07, ..] => {
+            lo & 0xf0 == 0xf0
+        }
+        _ => false,
+    }
 }
 
 fn stereo_pcm16(fmt: &[u8]) -> bool {
@@ -127,7 +131,7 @@ struct CoreFrame {
 
 fn core_frame(header: &[u8]) -> Option<CoreFrame> {
     let header = header.get(..12)?;
-    if !dts_sync(&header[..4]) {
+    if !dts_sync(header) {
         return None;
     }
     let little = matches!(header[0], 0xfe | 0xff);
@@ -188,7 +192,7 @@ fn dts_wave(mut chunks: &[u8]) -> bool {
                 while prefix.get(next) == Some(&0) {
                     next += 1;
                 }
-                if next - start - first.bytes > first.samples * 4
+                if next - start > first.bytes.max(first.samples * 4)
                     || prefix.get(next..next + 4) != prefix.get(start..start + 4)
                 {
                     continue;
@@ -224,7 +228,7 @@ fn kind(header: &[u8]) -> Option<&'static str> {
         b"MPCK" | [b'M', b'P', b'+', _] => "Musepack",
         b"OggS" if header.windows(8).any(|h| h == b"OpusHead") => "Opus",
         b"\x30\x26\xb2\x75" => "WMA",
-        word if dts_sync(word) => "DTS",
+        _ if dts_sync(header) => "DTS",
         b"RIFF" if header.get(8..12)? == b"WAVE" && dts_wave(&header[12..]) => "DTS",
         _ => return None,
     })

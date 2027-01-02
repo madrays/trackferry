@@ -51,11 +51,7 @@ func localRate(t store.TrackRow, q url.Values, kbps int, download bool) int {
 	if quality := q.Get("quality"); quality != "" && quality != "original" {
 		return 320
 	}
-	format := t.Format
-	if dts := t.Cue.DTSFormat(); dts != "" {
-		format = dts
-	}
-	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), format) {
+	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), clientFormat(t)) {
 		return 0
 	}
 	return 320

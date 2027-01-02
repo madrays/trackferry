@@ -68,7 +68,7 @@ public sealed partial class PlaybackPreloadTests
             else if (format == "dts-wav") "RIFF....WAVE"u8.CopyTo(data);
             else new byte[] { 0x7f, 0xfe, 0x80, 1 }.CopyTo(data, 0);
             var reply = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(data) };
-            if (fallback && marked) reply.Headers.Add("X-TrackFerry-DTS-Fallback", "1");
+            if (marked) reply.Headers.Add("X-TrackFerry-DTS-Fallback", fallback ? "1" : "0");
             reply.Headers.Add(Check, "demo:7");
             reply.Content.Headers.ContentType = new(fallback ? "audio/mpeg" : "audio/vnd.dts");
             return Task.FromResult(reply);

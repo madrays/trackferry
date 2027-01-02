@@ -45,16 +45,7 @@ type Local struct {
 // OriginalFormat names the capability needed to play this file. Older
 // clients support bare DTS but send RIFF straight to their PCM player.
 func (c *Cue) OriginalFormat() string {
-	if c == nil || c.DTSFile == "" {
-		return ""
-	}
-	return c.DTSFormat()
-}
-
-// DTSFormat identifies the source even when the current listing does not
-// permit originals. A previous client snapshot may still ask for one.
-func (c *Cue) DTSFormat() string {
-	if c == nil || !c.Source.DTS || c.Local != nil {
+	if c == nil || !c.Source.DTS || c.Local != nil || c.DTSFile == "" {
 		return ""
 	}
 	switch c.Source.Format {
@@ -69,5 +60,8 @@ func (c *Cue) DTSFormat() string {
 // OriginalID ties a negotiated format to the exact source, even when two
 // accounts list the same path and creation time under the same GUID.
 func (c *Cue) OriginalID() string {
+	if c.OriginalFormat() == "" {
+		return ""
+	}
 	return c.Source.Scope + ":" + c.DTSFile
 }
