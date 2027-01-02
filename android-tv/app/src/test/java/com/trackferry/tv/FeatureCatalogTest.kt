@@ -1,0 +1,179 @@
+package com.trackferry.tv
+
+import android.view.KeyEvent
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.getOrNull
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.MediaSession
+import com.trackferry.FeatureCatalog
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1280dp-h720dp-land-television-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class FeatureCatalogTest {
+    @Test fun television() = checkPaired(false)
+    @Test fun car() = checkPaired(true)
+
+    private val host = StageHost(scale = 0f)
+    private lateinit var input: InputModeManager
+    private fun buttons() = CarPageKit.nodes(CarPageKit.window(host)).filter { it.clickable != null }
+
+    private fun await(where: String, ready: () -> Boolean) {
+        repeat(150) {
+            host.advance(2)
+            if (ready()) return
+            Thread.sleep(10)
+        }
+        fail("$where：${CarPageKit.texts(host)}")
+    }
+
+    private fun activate(label: String, car: Boolean) {
+        if (car) return CarPageKit.tap(host, label)
+        input.requestInputMode(InputMode.Keyboard)
+        val button = buttons().single { it.text == label }
+        fun focus(node: SemanticsNode): Boolean {
+            if (node.boundsInRoot == button.clickable &&
+                node.config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true) return true
+            return node.children.any(::focus)
+        }
+        val view = button.view
+        assertTrue("tv $label 无法取得焦点", focus((view as ViewRootForTest).semanticsOwner.unmergedRootSemanticsNode))
+        host.advance()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
+            view.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DPAD_CENTER))
+        host.advance()
+    }
+
+    private fun checkPaired(car: Boolean) {
+        val platform = if (car) "car" else "tv"
+        val catalog = FeatureCatalog(platform, FeatureTerms.LIBRARY, FeatureTerms.LOCAL, FeatureTerms.SERVER)
+        val settings = settingItems(both = true, car = car)
+        assertEquals(car, SettingItem.Car in settings)
+        for (id in catalog.settings + "server.cache") {
+            val key = id.replace("-", "").replace(".", "")
+            catalog.check(id, settings.count { it.name.equals(key, ignoreCase = true) })
+        }
+
+        val posts = CopyOnWriteArrayList<JSONObject>()
+        val nas = NasConnection(CarPageKit.link(), OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when {
+                request.url.encodedPath.endsWith("/acquire") -> """{"on":true,"ready":true,"tasks":[]}"""
+                request.method == "POST" && request.url.encodedPath.endsWith("/acquire/tasks") -> {
+                    posts += JSONObject(Buffer().apply { request.body!!.writeTo(this) }.readUtf8())
+                    """{"tasks":[{"id":"1","key":"demo:7","status":"queued"}]}"""
+                }
+                else -> "{}"
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build())
+        val app = host.activity
+        val player = ExoPlayer.Builder(app).build()
+        val song = CarPageKit.song(7)
+        player.setMediaItems(listOf(song.mediaItem(true), CarPageKit.song(8).mediaItem(true)))
+        val session = MediaSession.Builder(app, player).build()
+        val future = MediaController.Builder(app, session.token).buildAsync()
+        val mv = MvHost(app, app.lifecycleScope, MvTest.Deck(7)) { nas }
+        val freeSpace = CarStore.freeSpace
+        try {
+            CarMode.choose(app, car)
+            CarNet.reset()
+            CarPageKit.reset()
+            NasPlayback.connection = nas
+            await("$platform 配对") { future.isDone }
+            val controller = future.get()
+            var menu by mutableStateOf<NasTrack?>(null)
+            val screen: @Composable () -> Unit = {
+                input = LocalInputModeManager.current
+                PlayerScreen(controller, {}, {})
+                menu?.let { key(it.id) { TvSongActions(nas, it, { menu = null }) } }
+            }
+            host.show {
+                CompositionLocalProvider(LocalMvHost provides mv, LocalGlassEffects provides false) {
+                    if (car) CarScreen(screen) else screen()
+                }
+            }
+            host.advance()
+            fun movies() = buttons().count { it.text == "MV" }
+            assertEquals("$platform 无 MV", 0, movies())
+            CarPageKit.movies(7)
+            host.advance()
+            catalog.check("player.mv", movies())
+            if (car) {
+                CarNet.lost()
+                host.advance()
+                assertEquals("car offline player.mv", 0, movies())
+                CarNet.back()
+                host.advance()
+                catalog.check("player.mv", movies())
+            }
+            activate("MV", car)
+            assertEquals("$platform player.mv", 7L, mv.show?.song?.id)
+            assertTrue(mv.fromPlayer)
+            mv.show!!.close()
+            host.advance()
+            activate("播放队列", car)
+            await("$platform localEligible queue.download") { "歌 8" in CarPageKit.texts(host) }
+            fun downloads() = buttons().map { it.text }.filter { "下载" in it || "存到车里" in it || "存歌" in it }
+            catalog.check("queue.download", downloads().size)
+            app.onBackPressedDispatcher.onBackPressed()
+            host.advance()
+
+            menu = song.copy(id = 0, online = "demo:7")
+            await("$platform onlineReady song.acquire") { buttons().any { "转存" in it.text } }
+            val actions = buttons().map { it.text }.filter { "转存" in it }
+            catalog.check("song.acquire", actions.size, actions.singleOrNull())
+            activate(FeatureTerms.LIBRARY, car)
+            await("$platform song.acquire 提交") { posts.isNotEmpty() }
+            assertEquals("demo:7", posts.single().getJSONArray("songs").getJSONObject(0).getString("key"))
+
+            menu = song
+            await("$platform 曲库菜单") { "加入歌单" in CarPageKit.texts(host) && "看 MV" in CarPageKit.texts(host) }
+            val titles = downloads()
+            catalog.check("song.download", titles.size, titles.singleOrNull(), "存到车里")
+            if (car) {
+                // 用空间不足的确认框核对单曲目标，不启动下载。
+                CarStore.freeSpace = { 0L }
+                activate(titles.single(), true)
+                await("car song.download 预计空间") { CarPicks.ask.value != null }
+                assertEquals(KeepKey.song(7), (CarPicks.ask.value as CarAsk.NoRoom).pick.key)
+            }
+        } finally {
+            CarPicks.dismiss()
+            CarStore.freeSpace = freeSpace
+            host.advance()
+            host.close()
+            MediaController.releaseFuture(future)
+            session.release()
+            player.release()
+            CarStore.release()
+            NasPlayback.connection = null
+            NasPlayback.pauseMv = null
+            CarPageKit.reset()
+            CarNet.reset()
+            CarMode.choose(app, false)
+        }
+    }
+}
