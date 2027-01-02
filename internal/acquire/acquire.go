@@ -183,6 +183,9 @@ type SongReq struct {
 
 // Task 记录单首歌曲从排队、下载、内嵌标签、触发扫描到回写收藏/歌单的完整生命周期。
 type Task struct {
+	Result        string `json:"result,omitempty"`
+	batchRefs     int
+	nextGroup     []string
 	ID            string   `json:"id"`
 	Key           string   `json:"key,omitempty"`
 	Source        string   `json:"source,omitempty"`
@@ -202,6 +205,24 @@ type Task struct {
 	UpdatedMS     int64    `json:"updated_ms"`
 }
 
+// TaskView 是批次与电视共用的单曲进度：不带保存路径。
+type TaskView struct {
+	ID        string `json:"id"`
+	Key       string `json:"key,omitempty"`
+	Title     string `json:"title"`
+	Artist    string `json:"artist"`
+	Result    string `json:"result,omitempty"`
+	Status    string `json:"status"`
+	Message   string `json:"message,omitempty"`
+	TrackID   int64  `json:"track_id,omitempty"`
+	UpdatedMS int64  `json:"updated_ms"`
+}
+
+func (t Task) View() TaskView {
+	return TaskView{ID: t.ID, Key: t.Key, Title: t.Title, Artist: t.Artist, Status: t.Status,
+		Result: t.Result, Message: t.Message, TrackID: t.TrackID, UpdatedMS: t.UpdatedMS}
+}
+
 func (t Task) active() bool {
 	switch t.Status {
 	case StatusQueued, StatusDownloading, StatusTagging, StatusScanning:
@@ -212,9 +233,11 @@ func (t Task) active() bool {
 
 // Overview 是前端查询转存设置中心时返回的聚合视图。
 type Overview struct {
-	Settings Settings `json:"settings"`
-	Status   DirInfo  `json:"status"`
-	Tasks    []Task   `json:"tasks"`
+	BatchSupported bool     `json:"batch_supported"`
+	Batches        []Batch  `json:"batches,omitempty"`
+	Settings       Settings `json:"settings"`
+	Status         DirInfo  `json:"status"`
+	Tasks          []Task   `json:"tasks"`
 }
 
 // Service 管理后台转存队列与入库后置同步。并发安全。
@@ -238,11 +261,12 @@ type Service struct {
 	OnImportedFavorites func(ctx context.Context, trackID int64, targets []string) error
 	OnImportedPlaylists func(ctx context.Context, trackID int64, playlistIDs []string) error
 
-	mu     sync.Mutex
-	tasks  []*Task
-	byID   map[string]*Task
-	workCh chan string
-	once   sync.Once
+	mu      sync.Mutex
+	tasks   []*Task
+	batches []*batchRecord
+	byID    map[string]*Task
+	workCh  chan string
+	once    sync.Once
 
 	statMu    sync.Mutex
 	statAt    time.Time
@@ -730,8 +754,13 @@ func (s *Service) Overview(ctx context.Context) Overview {
 	for i := len(s.tasks) - 1; i >= 0; i-- {
 		tasks = append(tasks, cloneTask(s.tasks[i]))
 	}
+	var batches []Batch
+	for _, b := range s.batches {
+		batches = append(batches, b.view(false))
+	}
 	s.mu.Unlock()
 	return Overview{
+		BatchSupported: true, Batches: batches,
 		Settings: s.Settings(ctx),
 		Status:   s.DirStatusWithContext(ctx),
 		Tasks:    tasks,
@@ -742,10 +771,11 @@ func (s *Service) Overview(ctx context.Context) Overview {
 func (s *Service) ClearFinished() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.trimBatchesLocked(0)
 	kept := make([]*Task, 0, len(s.tasks))
 	removed := 0
 	for _, t := range s.tasks {
-		if t.active() {
+		if t.active() || t.batchRefs > 0 {
 			kept = append(kept, t)
 		} else {
 			delete(s.byID, t.ID)
@@ -767,7 +797,6 @@ func (s *Service) RetryFailed(ctx context.Context, taskID string) ([]Task, error
 	s.mu.Lock()
 	var toWake []string
 	retried := []Task{}
-	now := time.Now().UnixMilli()
 	for _, t := range s.tasks {
 		if t.Status != StatusFailed {
 			continue
@@ -775,9 +804,7 @@ func (s *Service) RetryFailed(ctx context.Context, taskID string) ([]Task, error
 		if taskID != "" && t.ID != taskID {
 			continue
 		}
-		t.Status = StatusQueued
-		t.Message = "已重新加入转存队列"
-		t.UpdatedMS = now
+		t.retry()
 		toWake = append(toWake, t.ID)
 		retried = append(retried, cloneTask(t))
 	}
@@ -833,9 +860,9 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 					err := s.runPostActions(ctx, existingTrack.ID, nil, favTargets, playlistIDs)
 					now := time.Now().UnixMilli()
 					msg := importedMessage("曲库里已经有了", favTargets, playlistIDs, err)
-					status := StatusExisted
+					status, result := StatusExisted, "imported"
 					if err != nil {
-						status = StatusFailed
+						status, result = StatusFailed, "unsynced"
 					}
 					rec := &Task{
 						ID:            newTaskID(),
@@ -848,6 +875,7 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 						Format:        existingTrack.Format,
 						Bytes:         existingTrack.Size,
 						Status:        status,
+						Result:        result,
 						Message:       msg,
 						TrackID:       existingTrack.ID,
 						WantFavorites: slices.Clone(favTargets),
@@ -884,26 +912,7 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 			continue
 		}
 
-		now := time.Now().UnixMilli()
-		title := strings.TrimSpace(req.Title)
-		if title == "" {
-			title = req.Key
-		}
-		task := &Task{
-			ID:            newTaskID(),
-			Key:           req.Key,
-			Source:        sourceOfKey(req.Key),
-			Origin:        s.originOfKey(req.Key),
-			Title:         title,
-			Artist:        strings.TrimSpace(req.Artist),
-			Album:         strings.TrimSpace(req.Album),
-			Status:        StatusQueued,
-			Message:       "排队中",
-			WantFavorites: slices.Clone(favTargets),
-			WantPlaylists: slices.Clone(playlistIDs),
-			CreatedMS:     now,
-			UpdatedMS:     now,
-		}
+		task := s.queuedTask(req, favTargets, playlistIDs)
 		s.appendTaskLocked(task)
 		snap := cloneTask(task)
 		s.mu.Unlock()
@@ -917,6 +926,29 @@ func (s *Service) Enqueue(ctx context.Context, songs []SongReq, favTargets, play
 	}
 	s.wake(toWake)
 	return out, nil
+}
+
+func (s *Service) queuedTask(req SongReq, favTargets, playlistIDs []string) *Task {
+	now := time.Now().UnixMilli()
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = req.Key
+	}
+	return &Task{
+		ID:            newTaskID(),
+		Key:           req.Key,
+		Source:        sourceOfKey(req.Key),
+		Origin:        s.originOfKey(req.Key),
+		Title:         title,
+		Artist:        strings.TrimSpace(req.Artist),
+		Album:         strings.TrimSpace(req.Album),
+		Status:        StatusQueued,
+		Message:       "排队中",
+		WantFavorites: slices.Clone(favTargets),
+		WantPlaylists: slices.Clone(playlistIDs),
+		CreatedMS:     now,
+		UpdatedMS:     now,
+	}
 }
 
 func (s *Service) enrichReq(ctx context.Context, req SongReq) SongReq {
@@ -966,23 +998,27 @@ func (s *Service) requeueFailedLocked(req SongReq, favTargets, playlistIDs []str
 	if failed == nil {
 		return nil
 	}
-	failed.Status = StatusQueued
-	failed.Message = "已重新加入转存队列"
+	failed.retry()
 	failed.WantFavorites = compactStrings(append(failed.WantFavorites, favTargets...))
 	failed.WantPlaylists = compactStrings(append(failed.WantPlaylists, playlistIDs...))
-	failed.UpdatedMS = time.Now().UnixMilli()
 	s.dropFailedTwinsLocked(failed)
 	return failed
 }
 
+func (t *Task) retry() {
+	t.Status, t.Result, t.TrackID = StatusQueued, "", 0
+	t.Message = "已重新加入转存队列"
+	t.UpdatedMS = time.Now().UnixMilli()
+}
+
 // dropFailedTwinsLocked 删掉和 keep 同一首、也没下成的旧记录（老版本会重复添加）。
 func (s *Service) dropFailedTwinsLocked(keep *Task) {
-	normT, normA := names.Norm(keep.Title), names.Norm(keep.Artist)
+	name := songName(keep.Title, keep.Artist)
 	s.tasks = slices.DeleteFunc(s.tasks, func(t *Task) bool {
 		if t == keep || t.Status != StatusFailed {
 			return false
 		}
-		same := (keep.Key != "" && t.Key == keep.Key) || (normT != "" && names.Norm(t.Title) == normT && names.Norm(t.Artist) == normA)
+		same := (keep.Key != "" && t.Key == keep.Key) || (name != "" && songName(t.Title, t.Artist) == name)
 		if same {
 			delete(s.byID, t.ID)
 		}
@@ -992,7 +1028,7 @@ func (s *Service) dropFailedTwinsLocked(keep *Task) {
 
 // findLocked 找同一首歌（同一个在线键，或歌名歌手相同）且满足 keep 的任务。
 func (s *Service) findLocked(req SongReq, keep func(*Task) bool) *Task {
-	normT, normA := names.Norm(req.Title), names.Norm(req.Artist)
+	name := songName(req.Title, req.Artist)
 	for _, t := range s.tasks {
 		if !keep(t) {
 			continue
@@ -1000,7 +1036,7 @@ func (s *Service) findLocked(req SongReq, keep func(*Task) bool) *Task {
 		if req.Key != "" && t.Key == req.Key {
 			return t
 		}
-		if normT != "" && names.Norm(t.Title) == normT && names.Norm(t.Artist) == normA {
+		if name != "" && songName(t.Title, t.Artist) == name {
 			return t
 		}
 	}
@@ -1010,17 +1046,22 @@ func (s *Service) findLocked(req SongReq, keep func(*Task) bool) *Task {
 func (s *Service) appendTaskLocked(t *Task) {
 	s.tasks = append(s.tasks, t)
 	s.byID[t.ID] = t
-	if len(s.tasks) <= maxTasksKept {
+	s.trimTasksLocked()
+}
+
+func (s *Service) trimTasksLocked() {
+	extra := len(s.tasks) - maxTasksKept
+	if extra <= 0 {
 		return
 	}
-	for i := 0; i < len(s.tasks) && len(s.tasks) > maxTasksKept; {
-		if !s.tasks[i].active() {
-			delete(s.byID, s.tasks[i].ID)
-			s.tasks = slices.Delete(s.tasks, i, i+1)
-			continue
+	s.tasks = slices.DeleteFunc(s.tasks, func(t *Task) bool {
+		if extra == 0 || t.active() || t.batchRefs > 0 && t.Result != "imported" {
+			return false
 		}
-		i++
-	}
+		extra--
+		delete(s.byID, t.ID)
+		return true
+	})
 }
 
 func (s *Service) worker(ctx context.Context) {
@@ -1042,6 +1083,10 @@ func (s *Service) updateTask(id string, fn func(*Task)) (Task, bool) {
 		return Task{}, false
 	}
 	fn(t)
+	if len(t.nextGroup) > 0 {
+		s.wake(t.nextGroup)
+		t.nextGroup = nil
+	}
 	t.UpdatedMS = time.Now().UnixMilli()
 	return cloneTask(t), true
 }
@@ -1373,6 +1418,7 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 	if s.Library == nil || !cfg.AutoScan {
 		s.updateTask(id, func(t *Task) {
 			t.Status = StatusDone
+			t.Result = "pending_scan"
 			t.Message = "已存好，未连接曲库"
 			if !cfg.AutoScan {
 				t.Message = "已存好，自动扫描已关闭"
@@ -1399,6 +1445,7 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 
 	if !indexed {
 		s.updateTask(id, func(t *Task) {
+			t.Result = "pending_scan"
 			t.Message = "已存好，曲库还没扫到"
 			const check = "。请先确认转存目录在目标曲库的扫描范围内"
 			if len(finalFavs)+len(finalPlaylists) > 0 {
@@ -1414,10 +1461,10 @@ func (s *Service) afterSaved(ctx context.Context, id string, cfg Settings, title
 
 	postErr := s.runPostActions(ctx, track.ID, perServer, finalFavs, finalPlaylists)
 	s.updateTask(id, func(t *Task) {
-		t.TrackID = track.ID
+		t.TrackID, t.Result = track.ID, "imported"
 		t.Message = importedMessage("已入库", finalFavs, finalPlaylists, postErr)
 		if postErr != nil {
-			t.Status = StatusFailed
+			t.Status, t.Result = StatusFailed, "unsynced"
 			return
 		}
 		t.Status = StatusDone
@@ -1462,6 +1509,7 @@ func (s *Service) serversSaid() string {
 func (s *Service) failTask(id, msg string) {
 	snap, ok := s.updateTask(id, func(t *Task) {
 		t.Status = StatusFailed
+		t.Result = "failed"
 		t.Message = "下载失败。" + msg
 	})
 	if ok && s.Log != nil {
