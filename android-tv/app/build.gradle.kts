@@ -30,6 +30,7 @@ android {
     // 整页测试要用到图标和歌单默认图
     testOptions.unitTests.isIncludeAndroidResources = true
     testOptions.unitTests.all {
+        it.inputs.file(rootProject.file("../design/features.json"))
         val fixtures = rootProject.file("../native-core/testdata/lyrics.tsv")
         it.systemProperty("trackferry.lyrics.fixtures", fixtures.absolutePath)
         it.inputs.file(fixtures)

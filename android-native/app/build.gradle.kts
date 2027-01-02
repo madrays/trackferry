@@ -95,6 +95,7 @@ android {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            it.inputs.file(rootProject.file("../design/features.json"))
             it.systemProperty("trackferry.test.jvm", "true")
             providers.gradleProperty("trackferryNativeTestLibrary").orNull?.let { path ->
                 it.systemProperty("trackferry.test.nativeLibrary", path)

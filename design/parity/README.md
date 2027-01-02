@@ -48,3 +48,11 @@ cd android-native && ./gradlew testDebugUnitTest
 ## 纯听模式
 
 `local-player/` 是纯听模式的同一套基准。`node design/parity/local-player/check.mjs` 核对截图和交互，加 `shots` 或 `interactions` 只跑其中一半；两半都在 `scripts/verify.sh` 里。
+
+## 功能目录
+
+`scripts/verify.sh design` 核对 `design/features.json` 和测试用的去向词。网页单测、浏览器、手机、电视和 Windows 测试各自读取目录，检查真实入口，电视和车机分开判定。新增入口要同时登记各端的观测方式。只有旧标题不一致时，仍要验证旧按钮存在、动作正确，换成约定标题后移出 `gap`。
+
+- `homeAdmin` 用全功能管理员，另测普通成员、获闹钟授权的成员和纯听模式。传声允许普通成员使用。
+- `withMv` 用有 MV 的曲库歌，对照无 MV 或车机离线。`onlineReady` 用允许转存的在线歌。`localEligible` 用联网、可保存的本机曲库歌或播放队列。
+- 评审时运行 `python3 design/parity/check_features.py --base <基线提交>`，核对新增设置键，说明删除、降级和新增缺口的原因。新操作的意图需要开发者登记，`--accept-ui` 不会更新目录。

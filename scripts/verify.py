@@ -21,16 +21,16 @@ CHECKS = {
     'go': ('后端：gofmt、go vet、go test -race', 'go',
            'go.mod go.sum cmd internal funding scripts/*.go docs/openapi-client-v1.yaml native-core/testdata '
            'native-core/crates/tf-core/testdata/go_wire_golden.json'),
-    'web': ('网页：单元测试、类型检查、构建', 'node npm', 'web native-core/testdata'),
+    'web': ('网页：单元测试、类型检查、构建', 'node npm', 'web native-core/testdata design/features.json'),
     # 纯后端改动交给 go 和 native。没有本轮网页产物时由 parity.mjs 构建。
     'page': ('网页实测：设计基准、纯听模式、流转连线、文件夹', 'go node npm', f'web {DESIGN} cmd/demo'),
-    'design': ('各端一致：令牌、列表规则、写死数值', 'node',
-               f'{DESIGN} web/src internal android-native/app/src android-tv/app/src windows-native/src native-core/crates'),
+    'design': ('各端一致：令牌、列表规则、功能目录、写死数值', 'node',
+               f'{DESIGN} web/src web/tests/featureTerms.ts windows-native/tests/TrackFerry.Desktop.Tests/FeatureTerms.cs internal android-native/app/src android-tv/app/src windows-native/src native-core/crates'),
     'native': ('跨端契约：Rust、JNI、P/Invoke', 'rustc cargo java dotnet',
                'native-core VERSION android-native android-tv windows-native scripts/check-native.py scripts/check-native.sh'),
     'android': ('安卓手机单元测试', 'java', f'VERSION android-native native-core {DESIGN}'),
     'tv': ('电视单元测试', 'java', f'VERSION android-tv native-core/android native-core/android-test native-core/decode native-core/testdata {DESIGN}'),
-    'windows': ('Windows 单元测试', 'dotnet', 'windows-native native-core/testdata'),
+    'windows': ('Windows 单元测试', 'dotnet', 'windows-native native-core/testdata design/features.json'),
     'ha': ('Home Assistant 集成', 'uv node', 'custom_components tests/homeassistant scripts/check-homeassistant.sh'),
 }
 ENV = {

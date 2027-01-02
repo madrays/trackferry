@@ -51,7 +51,7 @@ scripts/verify.sh
 | `go` | gofmt、`go vet`、`go test -race` | Go，缺少 `internal/webui/dist` 时还需 Node 构建网页 |
 | `web` | 网页单元测试、类型检查、构建 | Node |
 | `page` | 浏览器里实测：设计基准、纯听模式、流转连线、文件夹 | Playwright 的 Chromium |
-| `design` | 令牌和列表规则由脚本生成、原生端没有新增写死的颜色和尺寸 | Python 3.9 |
+| `design` | 功能目录有效，去向词、令牌和列表规则由脚本生成、原生端没有新增写死的颜色和尺寸 | Python 3.9 |
 | `native` | 跨端契约，见下一节 | Rust、.NET 8 或更新、JDK 17、Android SDK 36 |
 | `android`、`tv`、`windows` | 各端单元测试 | 同上 |
 | `ha` | Home Assistant 集成，第一次会下载 Home Assistant 到临时目录 | Python 3.14、uv |
@@ -69,6 +69,7 @@ scripts/verify.sh
 | 客户端接口 `/api/client/v1/*` | `docs/openapi-client-v1.yaml`、`docs/api.md`、`native-core`、安卓 `network/ClientApiService.kt`、Windows `Data/HttpTrackFerryApiClient.cs` |
 | 电视接口 | `docs/api.md`、`android-tv` 的 `TvClient.kt` |
 | 播放列表规则（随机、接下来、每页多少首） | 只改 `design/list-rules.json`，再运行 `python3 design/generate_list_rules.py` |
+| 新增功能入口 | 首次提交就在 `design/features.json` 登记位置和场景，五端逐一归入 `required` 或写明 `omit` 理由，并补各端实际入口和操作测试。只有核实过的旧缺口才记 `gap`，补齐即移入 `required`。改去向词后运行 `python3 design/generate_features.py` |
 | 颜色、尺寸、字号 | 只改 `design/tokens.json`，再运行 `python3 design/generate.py` |
 | 音源的名字、图标、归类 | 网页 `web/src/route.ts`、安卓 `core/SourceCatalog.kt`、电视 `TvSources.kt`、Windows `Models/SourceNames.cs` |
 | 选路、音质、权限、队列、歌词时间轴 | 先在 `native-core/testdata/` 加用例，再改 Rust 和各端调用 |
