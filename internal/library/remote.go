@@ -60,6 +60,9 @@ func feiniuRows(songs []feiniu.Song) []Row {
 		if s.Cue && !s.DTS() && !s.WMA() {
 			row.cueKey = s.CueFileKey()
 		}
+		if t.Cue != nil && t.Cue.Source.DTS && t.FilePath != "" && t.Cue.Source.Size > 0 {
+			t.Cue.DTSFile = s.CueFileKey()
+		}
 		out = append(out, row)
 	}
 	return out
@@ -330,6 +333,8 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	var boundaryAdded int64
 	var cueRows []Row
 	protected, mixed := map[string]bool{}, map[string]bool{}
+	dtsFiles := make(map[string]string)
+	fileUses := make(map[string]int)
 	var fresh [][2]string // path and file of what this scan saved
 
 	abort := func(syncErr error) error {
@@ -406,10 +411,17 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 				continue
 			}
 			if duplicate(seen, t.Path, desc) {
-				if prefix == RemotePrefix && protected[t.Path] != (t.Cue != nil) {
+				if prefix == RemotePrefix && (protected[t.Path] != (t.Cue != nil) ||
+					t.Cue != nil && dtsFiles[t.Path] != t.Cue.DTSFile) {
 					mixed[t.Path] = true
 				}
 				continue
+			}
+			if prefix == RemotePrefix && t.FilePath != "" {
+				fileUses[t.FilePath]++
+				if t.Cue != nil && t.Cue.DTSFile != "" {
+					dtsFiles[t.Path] = t.Cue.DTSFile
+				}
 			}
 			got++
 			pageNew++
@@ -656,6 +668,13 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 			return abort(err)
 		}
 	}
+	// A non-CUE flag alone does not prove this file belongs to just one
+	// song. Never offer a shared album or an ambiguous page as an original.
+	for _, row := range cueRows {
+		if t := row.Track; t.Cue != nil && (uncertain || fileUses[t.FilePath] != 1) {
+			t.Cue.DTSFile = ""
+		}
+	}
 	var changes store.FeiniuCueChanges
 	if uncertain {
 		// Standalone DTS needs no neighbours. Conflicting GUIDs were removed
@@ -703,6 +722,15 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 	var provisional int64
 	l.mu.Lock()
 	for _, t := range conflicts {
+		if t.Cue != nil && t.Cue.DTSFile != "" {
+			// A contradiction also invalidates the persisted permission after restart.
+			t.Cue.DTSFile = ""
+			if t.Cue.Version == "" {
+				t.Cue.CacheID = rand.Text()
+			}
+			changed = append(changed, t)
+			rep.Added++
+		}
 		if t.Cue != nil || files[t.FilePath].SongPath == t.Path {
 			continue
 		}
@@ -749,8 +777,15 @@ func (l *Library) sync(ctx context.Context, id int64, rep *Report, srv Server, p
 					changes.Retire[key] = prior
 				}
 			}
-			if l.sameCue(t, old) {
+			if l.sameCue(t, old) && (old.Cue.Version != "" || old.Cue.DTSFile == t.Cue.DTSFile) {
+				key := t.Cue.DTSFile
 				copyMeasurement(&t, old)
+				if t.Cue.DTSFile != key {
+					// Preserve a verified MP3 and publish the new capability to mirrors.
+					cue := *t.Cue
+					cue.DTSFile = key
+					t.Cue = &cue
+				}
 			} else {
 				t.Cue.CacheID = rand.Text()
 			}

@@ -441,10 +441,11 @@ func (m *Manager) Cover(ctx context.Context, id string, size string) (*http.Resp
 	return c.media(ctx, c.http, "/static/cover", q, "")
 }
 
-var ErrCue = errors.New("飞牛分轨和 DTS 歌曲只能播放核对过的 MP3")
+var ErrCue = errors.New("飞牛分轨和 DTS 歌曲需要先核对单曲")
 
 type cueGuard struct {
 	fileKey       string
+	dtsFile       string // original-file access is separate from every ordinary opener
 	listing       uint64
 	transcodeOnly bool // a recovered single must never unlock DTS or a WMA album
 }
@@ -476,12 +477,17 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 			continue
 		}
 		transcodeOnly := s.DTS() || s.Cue && s.WMA()
+		old, known := m.cue[s.GUID]
 		if !s.Cue && !transcodeOnly {
+			if full && old.dtsFile != "" {
+				old.dtsFile = ""
+				m.cue[s.GUID] = old
+			}
 			continue
 		}
-		old, known := m.cue[s.GUID]
 		if known && !transcodeOnly && (!full || old.listing == m.cueListing && old.transcodeOnly) {
 			old.listing = m.cueListing
+			old.dtsFile = ""
 			m.cue[s.GUID] = old
 			continue
 		}
@@ -491,6 +497,13 @@ func (m *Manager) recordCuesLocked(songs []Song, full bool) {
 		guard := cueGuard{listing: m.cueListing, transcodeOnly: transcodeOnly}
 		if full && !transcodeOnly {
 			guard.fileKey = s.CueFileKey()
+		}
+		if !s.Cue && s.DTS() {
+			if !full {
+				guard.dtsFile = old.dtsFile
+			} else if !known || old.listing != m.cueListing || old.dtsFile == s.CueFileKey() {
+				guard.dtsFile = s.CueFileKey()
+			}
 		}
 		m.cue[s.GUID] = guard
 		delete(m.lyrics, s.GUID)

@@ -115,6 +115,11 @@ func (s *Server) libraryFavorites(w http.ResponseWriter, r *http.Request) {
 	limit = min(limit, favoritesMost)
 	if s.Lists == nil {
 		ts, n := s.Library.Favorites(from, limit)
+		if r.URL.Path == clientAPI+"/favorites" {
+			for i := range ts {
+				ts[i].Format = clientFormat(ts[i])
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"tracks": ts, "total": n})
 		return
 	}
@@ -130,6 +135,9 @@ func (s *Server) libraryFavorites(w http.ResponseWriter, r *http.Request) {
 	from = max(0, min(from, n))
 	page := es[from:min(n, from+limit)]
 	out := map[string]any{"tracks": tracksOf(page), "entries": page, "total": n, "sources": s.Lists.PlaylistSources(ctx), "unavailable": unavailable}
+	if r.URL.Path == clientAPI+"/favorites" {
+		out["entries"], out["tracks"] = clientListTracks(page)
+	}
 	if from == 0 {
 		out["about"] = s.listAbout(ctx, lists.List{ID: "favorites", Local: s.Lists.Home() == lists.HomeLocal}, es, nil)
 	}

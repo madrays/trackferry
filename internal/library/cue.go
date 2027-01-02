@@ -32,7 +32,8 @@ func (r *Report) skip(why, name string) {
 }
 
 func (l *Library) sameCue(t, old store.TrackRow) bool {
-	return old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS && !l.CueCache.NeedsCheck(old.Cue)
+	return old.Cue != nil && old.Cue.Source == t.Cue.Source && old.FilePath == t.FilePath && old.AddedMS == t.AddedMS &&
+		(old.Cue.DTSFile == "" || t.Cue.DTSFile == "" || old.Cue.DTSFile == t.Cue.DTSFile) && !l.CueCache.NeedsCheck(old.Cue)
 }
 
 func copyMeasurement(dst *store.TrackRow, t store.TrackRow) {
@@ -76,6 +77,9 @@ func (l *Library) measureCue(ctx context.Context, t store.TrackRow) (store.Track
 		if err == nil && (size <= 0 || got.Duration <= 0 || cue == nil || cue.Version == "" || cue.Source != t.Cue.Source) {
 			err = feiniu.ErrCueChanged
 		}
+		if err == nil {
+			cue.DTSFile = t.Cue.DTSFile
+		}
 		t.Cue, t.Size, t.DurationMS, t.SampleRate = cue, size, got.Duration.Round(time.Millisecond).Milliseconds(), got.SampleRate
 		job.row, job.err = t, err
 	}
@@ -108,7 +112,7 @@ func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackR
 	for key, t := range batch {
 		defer l.cueLoads.Delete(key)
 		cur, ok := l.cueAt(t.Path)
-		if !ok || cur.ID != t.ID || cur.Cue.Source.Scope != l.CueCache.Scope() || cur.Cue.CacheID != key {
+		if !ok || cur.ID != t.ID || cur.Cue.Source.Scope != l.CueCache.Scope() || cur.Cue.CacheID != key || cur.Cue.DTSFile != t.Cue.DTSFile {
 			delete(batch, key)
 		}
 	}
@@ -140,12 +144,39 @@ func (l *Library) publishCues(ctx context.Context, batch map[string]store.TrackR
 
 func (l *Library) readyCue(t store.TrackRow) *media.Representation {
 	m := &media.Representation{Format: t.Format, Size: t.Size, Duration: time.Duration(t.DurationMS) * time.Millisecond, Version: t.Cue.Version}
-	m.Open = func(ctx context.Context) (media.Reader, error) {
+	current := func() bool {
 		cur, ok := l.cueAt(t.Path)
-		if !ok || cur.ID != t.ID || cur.Cue.CacheID != t.Cue.CacheID || l.CueCache.Scope() != t.Cue.Source.Scope {
+		return ok && cur.ID == t.ID && cur.Cue.CacheID == t.Cue.CacheID && l.CueCache.Scope() == t.Cue.Source.Scope
+	}
+	m.Open = func(ctx context.Context) (media.Reader, error) {
+		if !current() {
 			return nil, feiniu.ErrCueChanged
 		}
 		return l.CueCache.Open(ctx, t.GUID, t.Cue, t.Size)
+	}
+	cache, supported := l.CueCache.(interface {
+		OpenDTS(context.Context, string, *media.Cue, time.Duration) (media.Reader, string, error)
+	})
+	if format := t.Cue.OriginalFormat(); format != "" && supported {
+		m.DTS = &media.DTSOriginal{Format: format, Size: t.Cue.Source.Size, File: t.Cue.OriginalID()}
+		m.DTS.Open = func(ctx context.Context) (media.Reader, string, error) {
+			valid := func() bool {
+				cur, ok := l.cueAt(t.Path)
+				return ok && cur.ID == t.ID && *cur.Cue == *t.Cue && l.CueCache.Scope() == t.Cue.Source.Scope
+			}
+			if !valid() {
+				return nil, "", feiniu.ErrCueChanged
+			}
+			r, tag, err := cache.OpenDTS(ctx, t.GUID, t.Cue, m.Duration)
+			if err != nil {
+				return nil, "", err
+			}
+			if !valid() {
+				r.Close()
+				return nil, "", feiniu.ErrCueChanged
+			}
+			return r, tag, nil
+		}
 	}
 	return m
 }

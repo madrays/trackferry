@@ -26,6 +26,7 @@ type FLACLayout struct {
 // Representation is immutable. Open must reopen this exact version or fail.
 // All offsets, including those used for indexing and resume, are song-relative.
 type Representation struct {
+	DTS        *DTSOriginal                                   // only present after the MP3 measurement succeeds
 	Prepare    func(context.Context) (*Representation, error) // resolve a listed cut before issuing a URL or headers
 	Local      bool
 	Format     string
@@ -81,4 +82,12 @@ func (p prefixed) ReadAt(b []byte, pos int64) (int, error) {
 	}
 	k, err := p.audio.ReadAt(b[n:], p.off+pos-int64(len(p.head)))
 	return n + k, err
+}
+
+// DTSOriginal is an optional, independently validated local playback variant.
+// Its ETag belongs to the descriptor opened by this request.
+type DTSOriginal struct {
+	Format, File string
+	Size         int64
+	Open         func(context.Context) (Reader, string, error)
 }

@@ -29,7 +29,7 @@ const NetCover = "net-"
 // stored rows are older, so albums and covers reach libraries scanned before they existed.
 const (
 	settingFilesFormat = "library.files_format"
-	filesFormat        = "5"
+	filesFormat        = "6"
 )
 
 // Image names, lower case without extension, a folder's cover may have, best first.

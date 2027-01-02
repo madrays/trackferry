@@ -133,7 +133,7 @@ func (c *CueCache) Open(ctx context.Context, guid string, cue *media.Cue, size i
 	return f, nil
 }
 
-// convert is the only audio source for an indexed CUE or DTS song. A single slot
+// convert verifies an indexed CUE or standalone DTS song. A single slot
 // keeps background imports from flooding the NAS, and quit is per GUID.
 func (cache *CueCache) convert(ctx context.Context, guid string, src media.CueSource, w io.Writer) (CueResult, error) {
 	m := cache.Manager
@@ -221,7 +221,7 @@ func (s Song) CueFileKey() string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-// CueHeader is the only exception to the original-stream guard. It gives the
+// CueHeader is restricted to metadata probes. It gives the
 // scanner metadata only, never a reader that could reach a player.
 func (m *Manager) CueHeader(ctx context.Context, guid, format string, size int64) (audio.Meta, error) {
 	m.mu.RLock()
@@ -245,4 +245,43 @@ func (m *Manager) CueHeader(ctx context.Context, guid, format string, size int64
 		}
 		return resp, nil
 	})
+}
+
+// OpenDTS is only for the original variant of a measured standalone song.
+// Ordinary openers, lyrics, CUE tracks and device URLs stay guarded.
+func (c *CueCache) OpenDTS(ctx context.Context, guid string, cue *media.Cue, duration time.Duration) (media.Reader, string, error) {
+	format := cue.OriginalFormat()
+	if format == "" || cue.Version == "" || cue.CacheID == "" || duration <= 0 || guid == "" {
+		return nil, "", ErrCue
+	}
+	m := c.Manager
+	client, err := m.client()
+	valid := func() bool {
+		if cue.Source.Scope != c.Scope() || !m.Ready() || c.NeedsCheck(cue) {
+			return false
+		}
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		guard, seen := m.cue[guid]
+		return m.cl == client && (!seen || guard.dtsFile == cue.DTSFile)
+	}
+	if err != nil || !valid() {
+		return nil, "", ErrCueChanged
+	}
+	key := cueKey(guid, cue) + ":" + cue.DTSFile
+	reader, tag, err := c.MP3.VerifiedDTS(ctx, key, format, cue.Source.Size,
+		duration+time.Duration(cue.MissingMS)*time.Millisecond, func(ctx context.Context, _ string) (*http.Response, error) {
+			if !valid() {
+				return nil, ErrCueChanged
+			}
+			return client.media(ctx, client.audio, "/track/stream", url.Values{"guid": {guid}}, "")
+		})
+	if err != nil {
+		return nil, "", err
+	}
+	if !valid() {
+		reader.Close()
+		return nil, "", ErrCueChanged
+	}
+	return reader, tag, nil
 }

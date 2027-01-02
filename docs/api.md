@@ -214,7 +214,11 @@
 
 飞牛 CUE 分轨和独立 DTS 同步完成即有曲目编号。第一次点播、预取或后台准备完成前，`size` 为零，`media_version` 缺省，`can_push` 为假。不要把零大小当成空文件。旧报告可有 `cue_pending`，不再用它判断入库状态。
 
-`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 表示独立 DTS，两者互斥。`from` 描述原文件，`missing_tail_ms` 只在缺尾时给出。这两类歌曲播放与下载都返回核验过的 MP3 320k，忽略其他有效音质档位。大小、时长和 Range 以实际单曲为准，`media_version` 对应单曲 ETag。取不到完整单曲时返回 502。
+`/api/tech` 和 `/api/versions` 的音质信息中，`cue: true` 表示飞牛分轨，`dts: true` 表示独立 DTS，两者互斥。默认描述核验过的 MP3 320k 单曲，`from` 描述原文件，`missing_tail_ms` 只在 MP3 缺尾时给出。飞牛 CUE 分轨在所有档位都只给这份 MP3。
+
+- 完整同步后，确认独占一个文件的飞牛独立 DTS 在客户端曲库、歌单和收藏中用 `format: dts` 或 `format: dts-wav`，音质信息用可选的 `original_format` 标明相同的能力名。音乐文件夹也区分这两个格式。旧服务端可能只列出 MP3。
+- 播放、预取、电视取流、下载共用 `originals`。原音质请求用 `originals=dts` 申报裸流，能识别 WAV 中的 DTS 才可申报 `originals=dts-wav`，也可用逗号同时申报。两种原件的媒体类型都是 `audio/vnd.dts`，下载分别保留 `.dts` 和 `.wav`。只声明裸流不会收到带 WAV 头的 DTS。查询 `/api/tech` 可传同样的参数查看所选规格。
+- 飞牛独立 DTS 未声明对应能力、选择压缩档或原件核验失败时，仍返回已核验的 MP3 320k。单曲无法核验时返回 `502 no_audio`。客户端同步的 `size` 和 `media_version` 仍属于 MP3。原件有独立的长度和 ETag，续传使用实际响应的 ETag 和 Range，跨版本的 `If-Range` 会从头返回。
 
 从残留 CUE 找回的单曲按完整文件播放。省流转码由本机 ffmpeg 完成。没有 ffmpeg 时，网页的 `/api/tech` 返回可选字段 `original_only: true`，表示只能播放原文件，无需轮询转码结果。
 

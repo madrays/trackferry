@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"trackferry/internal/audio"
 	"trackferry/internal/diagnosis"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
@@ -25,6 +26,15 @@ func wmaMP3Rate(mode string, kbps int, defaultOriginal bool) int {
 	return 320
 }
 
+// Keep the server row and all device URLs on the measured MP3. Native
+// clients use the format of the optional original to declare their decoder.
+func clientFormat(t store.TrackRow) string {
+	if format := t.Cue.OriginalFormat(); format != "" {
+		return format
+	}
+	return t.Format
+}
+
 // Local playback and offline copies share the same minimal declaration.
 // Only a positively named format can select an extended original.
 func localRate(t store.TrackRow, q url.Values, kbps int, download bool) int {
@@ -37,7 +47,10 @@ func localRate(t store.TrackRow, q url.Values, kbps int, download bool) int {
 	if stream.Rate(kbps) {
 		return kbps
 	}
-	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), t.Format) {
+	if quality := q.Get("quality"); quality != "" && quality != "original" {
+		return 320
+	}
+	if slices.Contains(strings.Split(strings.ToLower(q.Get("originals")), ","), clientFormat(t)) {
 		return 0
 	}
 	return 320
@@ -54,8 +67,33 @@ func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store
 		t.Size, t.MTimeMS = fi.Size(), fi.ModTime().UnixMilli()
 	}
 	kbps = localRate(t, r.URL.Query(), kbps, download)
+	if kbps == 0 && t.Format == "dts-wav" && !t.Remote() {
+		// The native sniffers retain a 32 KiB prefix. A larger tag must
+		// never turn a saved DTS-CD into apparent PCM on offline playback.
+		meta, err := audio.ReadFile(s.Library.File(t.Path), ".wav")
+		if err != nil || meta.DTSOffset == 0 || meta.DTSOffset > 32768-4 {
+			kbps = 320
+		}
+	}
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "no-store")
+	label := strings.Trim(t.Artist+" - "+t.Title, " -")
+	if t.Cue != nil {
+		// Default headers describe the verified MP3 until the original opens.
+		var attachment string
+		if download {
+			setTrackDownload(w, t, 320, false)
+			original := t
+			original.Format = t.Cue.Source.Format
+			attachment = trackAttachment(original, 0, false)
+		}
+		file := ""
+		if kbps == 0 {
+			file = t.Cue.OriginalID()
+		}
+		s.Stream.SongHereDTS(w, r, t.Path, label, file, attachment)
+		return
+	}
 	// 原流代理只向上游传 Range。兼容副本要等打开成品后再判断条件请求。
 	if kbps == 0 {
 		etag := trackETag(t, "original", t.Format)
@@ -73,7 +111,6 @@ func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store
 	if download {
 		setTrackDownload(w, t, kbps, false)
 	}
-	label := strings.Trim(t.Artist+" - "+t.Title, " -")
 	out := copyResponse{ResponseWriter: w}
 	if kbps == 0 {
 		if err := s.Stream.SongHere(out, r, t.Path, label, false); err != nil {

@@ -52,6 +52,7 @@ func (s *Server) writeListDetail(w http.ResponseWriter, r *http.Request, include
 
 type clientListTrack struct {
 	*store.TrackRow
+	Format       string `json:"format"`
 	MediaVersion string `json:"media_version,omitempty"`
 }
 
@@ -69,7 +70,7 @@ func clientListTracks(es []lists.Entry) ([]*clientListEntry, []*clientListTrack)
 	for i := range es {
 		entry := &clientListEntry{Entry: &es[i]}
 		if es[i].Track != nil {
-			track := &clientListTrack{TrackRow: es[i].Track, MediaVersion: clientMediaVersion(*es[i].Track)}
+			track := &clientListTrack{TrackRow: es[i].Track, Format: clientFormat(*es[i].Track), MediaVersion: clientMediaVersion(*es[i].Track)}
 			entry.Track = track
 			tracks = append(tracks, track)
 		}

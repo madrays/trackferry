@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
+
+	"trackferry/internal/media"
 )
 
 // Meta is what a file says about itself.
@@ -26,8 +28,9 @@ type Meta struct {
 	TrackNo, DiscNo      int
 	Duration             time.Duration
 	SampleRate, Bits     int
-	Picture              bool // the file carries a cover of its own
-	Kbps                 int  // MP3 or WMA bit rate, average for variable rates
+	DTSOffset            int64 `json:",omitempty"` // first DTS-CD sync word, zero for ordinary WAV
+	Picture              bool  // the file carries a cover of its own
+	Kbps                 int   // MP3 or WMA bit rate, average for variable rates
 }
 
 // maxTag bounds how much tag data is read into memory (embedded covers can be large).
@@ -621,6 +624,15 @@ func readWAV(f io.ReadSeeker, size int64) (Meta, error) {
 			m.Bits = int(binary.LittleEndian.Uint16(b[14:]))
 		case "data":
 			n = min(n, size-off-8)
+			if n > 0 {
+				prefix, err := readAt(f, off+8, min(n, 16384), 16384)
+				if err != nil {
+					return m, readOrFormat(err)
+				}
+				if start := media.DTSOffset(prefix); start >= 0 {
+					m.DTSOffset = off + 8 + int64(start)
+				}
+			}
 			if perSec > 0 {
 				m.Duration = time.Duration(float64(n) / float64(perSec) * float64(time.Second))
 			}

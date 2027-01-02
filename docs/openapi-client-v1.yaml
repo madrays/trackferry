@@ -1528,7 +1528,7 @@ paths:
   /api/client/v1/stream/{ref}:
     get:
       summary: 在线音频流（支持 Range 断点续传、ETag 与音质转码）
-      description: 飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 在所有有效档位均返回核验过的 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
+      description: 飞牛 CUE 分轨（含 WMA 整轨）只返回核验过的 MP3 320k。独立 DTS 在原音质下可按 originals 取得核对过的原文件，否则返回同一首的 MP3 320k。长度、Range 和 ETag 以实际响应为准。
       tags: [Media]
       security:
         - DeviceBearer: []
@@ -1552,7 +1552,7 @@ paths:
             enum: [mp3, aac]
         - name: originals
           in: query
-          description: 本机能直接解码的扩展格式名，以逗号分隔。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
+          description: 本机能直接解码的扩展格式名，以逗号分隔。裸 DTS 用 dts，封装在 WAV 中的 DTS-CD 用 dts-wav。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
           schema:
             type: string
             example: opus,ape,wv
@@ -1565,7 +1565,7 @@ paths:
             default: mp3
         - name: If-Range
           in: header
-          description: 普通 WMA 续传使用所选原件或副本的 ETag，不匹配时从头返回。
+          description: 普通 WMA 和独立 DTS 续传使用所选原件或副本的 ETag，不匹配时从头返回。
           schema:
             type: string
         - name: Range
@@ -1616,7 +1616,7 @@ paths:
   /api/client/v1/download/{ref}:
     get:
       summary: 离线下载音频（支持 Range 断点续传、ETag、音质档位与 Content-Disposition）
-      description: 飞牛 CUE 分轨（含 WMA 整轨）和独立 DTS 在所有有效档位均返回核验过的 MP3 320k。长度、Range 和 ETag 均以实际单曲为准。
+      description: 飞牛 CUE 分轨（含 WMA 整轨）只返回核验过的 MP3 320k。独立 DTS 在原音质下可按 originals 取得核对过的原文件，否则返回同一首的 MP3 320k。长度、Range 和 ETag 以实际响应为准。
       tags: [Media]
       security:
         - DeviceBearer: []
@@ -1639,7 +1639,7 @@ paths:
             enum: [mp3, aac]
         - name: originals
           in: query
-          description: 本机能直接解码的扩展格式名，以逗号分隔。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
+          description: 本机能直接解码的扩展格式名，以逗号分隔。裸 DTS 用 dts，封装在 WAV 中的 DTS-CD 用 dts-wav。仅原音质可选原件。旧端未声明时给兼容 MP3，不改变普通 WMA 和分轨规则。
           schema:
             type: string
             example: opus,ape,wv
@@ -1652,7 +1652,7 @@ paths:
             default: original
         - name: If-Range
           in: header
-          description: 普通 WMA 续传使用所选原件或副本的 ETag，不匹配时从头返回。
+          description: 普通 WMA 和独立 DTS 续传使用所选原件或副本的 ETag，不匹配时从头返回。
           schema:
             type: string
         - name: Range
