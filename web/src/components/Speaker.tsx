@@ -431,6 +431,11 @@ export function EQPicker({ value, onPick }: { value: string; onPick: (name: EQNa
       {h.canEQ && typeof AudioContext !== 'undefined' && <label className="fx-option">响度均衡
         <input type="checkbox" role="switch" checked={!!h.normalize} onChange={(e) => here.normalize(e.target.checked)} />
       </label>}
+      {h.canEQ && typeof AudioContext !== 'undefined' && <label className="fx-option fx-fade">切歌淡化
+        <input type="range" min={0} max={8} step={.5} value={h.fade ?? 0} aria-label="切歌淡化"
+          aria-valuetext={h.fade ? h.fade + ' 秒' : '关闭'} onChange={(e) => here.fade(e.target.valueAsNumber)} />
+        <span className="num">{h.fade ? h.fade + ' 秒' : '关闭'}</span>
+      </label>}
       <WaveSwitch />
     </div>
   );

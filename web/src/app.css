@@ -2390,3 +2390,5 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
 .follow-group li { flex: 0 0 94px; min-width: 0; font-size: 13px; }
 .follow-group .cover { width: 100%; aspect-ratio: 1; border-radius: 9px; margin-bottom: 5px; }
 .follow-group b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fx-fade input { flex: 1; min-width: 0; margin: 0; }
+.fx-fade .num { min-width: 3.3em; text-align: end; color: var(--ink2); }

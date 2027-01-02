@@ -1,3 +1,4 @@
+import { connectVoice, fadeSeconds, prepareBlend } from './crossfade';
 import { useSyncExternalStore } from 'react';
 import { api, audioSourcesChanged, type AudioChange, type Collection, type HereListed, type OnlineSong, type PlayMode, type PlaylistProgress, type QueueScope, type RelayFrom, type SongTech, type Track } from './api';
 import { singer } from './copy';
@@ -20,7 +21,7 @@ import { onlineFrom } from './route';
 export interface HereSong extends Entry { title: string; artist: string; album?: string; album_id?: string; cover?: string; duration_ms: number; track_id?: number; online?: string; source?: OnlineSong['source']; origin?: string }
 export type New = Omit<HereSong, 'index'>;
 /** songs 是手里的一段，i 是正在放的在这一段里第几个；整份共 count 首，在服务端的播放会话里。 */
-export interface Here extends Omit<QueueScope, 'drift'> { reconnecting?: boolean; songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; wave?: boolean; normalize?: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
+export interface Here extends Omit<QueueScope, 'drift'> { reconnecting?: boolean; songs: HereSong[]; i: number; count: number; /** 「接下来」还有没取来的 */ more: boolean; list: string; mode: PlayMode; on: boolean; waiting: boolean; at: number; since: number; total: number; seeking: number | null; seekable: MediaRange[]; unseekable: boolean; buffered: MediaRange[]; volume: number; canVolume: boolean; canEQ: boolean; wave?: boolean; fade?: number; normalize?: boolean; eq: EQName; kbps: number; /** 按线路分别保存的网页播放码率 */ homeKbps: number; awayKbps: number; route: 'home' | 'away'; hasBothRoutes: boolean; /** what a smaller copy is made as (#55) */ codec: HereCodec; said: { text: string; n: number; /** 能放回的那张 */ back?: string } | null }
 
 const coarse = matchMedia('(pointer: coarse)').matches;
 export const hereName = '本机';
@@ -419,21 +420,21 @@ function applyLevel(a: HTMLAudioElement) {
 }
 
 // Sound presets (eq.ts). Only where the volume is the page's: iOS stops Web Audio in the pocket.
+const FADE_KEY = 'trackferry.crossfade';
 const GAIN_KEY = 'trackferry.replayGain';
 const WAVE_KEY = 'trackferry.wave';
 const EQ_KEY = 'trackferry.eq';
-if (s.canEQ) { try { s = { ...s, normalize: localStorage.getItem(GAIN_KEY) === '1', wave: localStorage.getItem(WAVE_KEY) === '1', eq: eqPreset(localStorage.getItem(EQ_KEY) ?? 'flat').name }; } catch { /* 原声 */ } }
-let graph: { ctx: AudioContext; input: GainNode; pre: GainNode; bands: BiquadFilterNode[]; a: GainNode[]; b: GainNode[]; level: GainNode } | null = null;
+if (s.canEQ) { try { s = { ...s, fade: fadeSeconds(Number(localStorage.getItem(FADE_KEY))), normalize: localStorage.getItem(GAIN_KEY) === '1', wave: localStorage.getItem(WAVE_KEY) === '1', eq: eqPreset(localStorage.getItem(EQ_KEY) ?? 'flat').name }; } catch { /* 原声 */ } }
+let graph: { ctx: AudioContext; voice: ReturnType<typeof connectVoice>; pre: GainNode; bands: BiquadFilterNode[]; a: GainNode[]; b: GainNode[]; level: GainNode } | null = null;
 
 /** Routes the sound through the preset. The route stays once made; 原声 then sets it flat. */
 function applyEQ(a: HTMLAudioElement) {
   const p = eqPreset(s.eq);
   if (!graph) {
-    if (p.name === 'flat' && !s.wave && !s.normalize) return true;
+    if (p.name === 'flat' && !s.wave && !s.normalize && !s.fade) return true;
     if (!s.canEQ || wireless(a)) return false;
     try {
       const ctx = new AudioContext();
-      const src = ctx.createMediaElementSource(a);
       const pre = ctx.createGain();
       // 分左右声道前把单声道复制到两边，否则开启音效会让右声道静音。
       pre.channelCount = 2;
@@ -447,8 +448,6 @@ function applyEQ(a: HTMLAudioElement) {
       });
       const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
       const ga = [ctx.createGain(), ctx.createGain()], gb = [ctx.createGain(), ctx.createGain()];
-      const input = ctx.createGain();
-      src.connect(input).connect(pre);
       bands.reduce<AudioNode>((from, b) => { from.connect(b); return b; }, pre).connect(split);
       // L' = a·L + b·R and R' = a·R + b·L
       split.connect(ga[0], 0); ga[0].connect(merge, 0, 0);
@@ -457,7 +456,7 @@ function applyEQ(a: HTMLAudioElement) {
       split.connect(gb[1], 0); gb[1].connect(merge, 0, 1);
       const lvl = ctx.createGain();
       merge.connect(lvl).connect(ctx.destination);
-      graph = { ctx, input, pre, bands, a: ga, b: gb, level: lvl };
+      graph = { ctx, voice: connectVoice(ctx, a, pre), pre, bands, a: ga, b: gb, level: lvl };
       applyLevel(a);
       // Android suspends the route when the phone locks, iOS marks it interrupted: the element
       // would go on and nothing be heard. While the music should play, the route comes back.
@@ -479,7 +478,7 @@ let gainQuery: AbortController | undefined;
 function applyReplayGain(reset = false) {
   gainQuery?.abort();
   if (!graph) return;
-  const { input, ctx } = graph;
+  const { voice: { input }, ctx } = graph;
   const adjust = (level: number) => {
     input.gain.cancelScheduledValues(ctx.currentTime);
     if (reset) input.gain.setValueAtTime(1, ctx.currentTime);
@@ -519,7 +518,7 @@ export function cancelPendingPlay() {
   mark({ at: recovery.at, on: false, waiting: false, reconnecting: false, seeking: null, seekable: [], buffered: [] });
   if (line?.owns(recovery.session) && activeTab() === tab) report(); else keep();
 }
-function cancelRetry() { checkingWMA?.abort(); cancelPendingPlay(); }
+function cancelRetry() { stopBlend(); checkingWMA?.abort(); cancelPendingPlay(); }
 let pendingList = 0;
 let loadID = 0;
 let failingLoad = 0;
@@ -600,6 +599,7 @@ function yieldNetwork() {
   cache.interrupt();
 }
 function discardNext() {
+  stopBlend();
   stableAt = undefined;
   cache.reconcile();
 }
@@ -634,7 +634,10 @@ function applyPrefs(next: PreloadPrefs) {
   prefs = next;
   // 只约束后续传输。已取全且放得下的下一首，断网也能切过去。
   if (next.network === 'off' && (status.ready || status.pending)) discardNext();
-  else if (next.mb < previous.mb) cache.trim(next.mb * MB);
+  else if (next.mb < previous.mb) {
+    cache.trim(next.mb * MB);
+    if (!cache.usage.ready) stopBlend();
+  }
   if (status.pending && (network() !== 'allowed' ||
       !hasRoom(next.profile, where(), s.total, s.buffered, connection))) yieldNetwork();
   notifyPreload();
@@ -704,8 +707,41 @@ function prediction() {
   return { key, owner, path, song, wma };
 }
 function reconcileNext() {
-  if (status.pending || status.ready) cache.reconcile(prediction()?.key);
+  const key = status.pending || status.ready ? prediction()?.key : undefined;
+  if (blend && blend.key !== key) stopBlend();
+  if (status.pending || status.ready) cache.reconcile(key);
 }
+let blend: ReturnType<typeof prepareBlend> | undefined;
+let failedBlend = '';
+function stopBlend() { blend?.cancel(); }
+function mixAhead(a: HTMLAudioElement) {
+  if (!s.fade || !graph || a.ended) return;
+  const left = a.duration - a.currentTime;
+  if (!status.ready || !s.on || s.waiting || s.seeking !== null || a.seeking || a.paused ||
+      a.playbackRate !== 1 || transfers.size || !(left > 0 && left <= s.fade + 3)) return stopBlend();
+  const next = prediction();
+  if (blend && blend.key !== next?.key) stopBlend();
+  if (!next || next.key === failedBlend) return;
+  if (!blend) {
+    const staged = cache.stage(next.key);
+    if (!staged) return;
+    try {
+      const { ctx, pre, voice } = graph;
+      const candidate = blend = prepareBlend(ctx, pre, voice, staged, next.key,
+        () => prediction()?.key === next.key, (failed) => {
+          if (failed) failedBlend = next.key;
+          blend = undefined;
+        });
+      if (s.normalize) {
+        api.tech({ track: next.song.track_id, online: next.song.online, gain: true }, candidate.signal).then((tech) => {
+          if (!candidate.signal.aborted && !tech.source) candidate.next.input.gain.value = replayLevel(tech);
+        }).catch(() => {});
+      }
+    } catch { failedBlend = next.key; staged.cancel(); return; }
+  }
+  blend.run(s.fade);
+}
+
 function ahead(a: HTMLAudioElement) {
   if (typeof URL.createObjectURL !== 'function' || typeof ReadableStream === 'undefined' ||
       typeof AbortController === 'undefined' || typeof Response === 'undefined' || !('body' in Response.prototype)) return;
@@ -721,6 +757,7 @@ function ahead(a: HTMLAudioElement) {
 }
 /** 断流时只放下当前连接，保留重试地址和已取好的下一首。 */
 function unload(a: HTMLAudioElement, retry = false) {
+  stopBlend();
   stopWatch();
   if (!retry) { discardNext(); playingRequest = { path: '' }; }
   loaded = '';
@@ -781,18 +818,49 @@ function element() {
   a.hidden = true;
   (document.body ?? document.documentElement).appendChild(a);
   applyLevel(a);
-  a.addEventListener('play', () => {
+  bindAudio(a);
+  addEventListener('pagehide', () => { pageLeft = true; cancelRetry(); discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
+  addEventListener('pageshow', () => { pageLeft = false; });
+  addEventListener('beforeunload', () => { discardNext(); keep(); savePlaylistPosition(false,true); });
+  document.addEventListener('visibilitychange', () => {
+    const a = audio!;
+    if (checkSleep()) return;
+    if (document.hidden) { hiddenAt = performance.now(); if (hereSong(s)) keep(); return; }
+    checkWait?.();
+    if (s.reconnecting && !canResume()) return;
+    revived = 0;
+    // Back on the screen after the system stopped it there: it starts where it was, once.
+    const was = stolen;
+    stolen = null;
+    if (was && was.intent === intent && was.load === loadID && loaded && a.paused && hereSong(s)) {
+      set({ on: true, waiting: true });
+      a.play().catch(() => { if (was.load === loadID && was.intent === intent) { mark({ on: false, waiting: false }); say('系统停下了播放，点一下继续'); } });
+    }
+    if (s.on && graph && graph.ctx.state !== 'running') void graph.ctx.resume().catch(() => {});
+  });
+  return a;
+}
+
+// 淡化接棒时更换监听对象，旧元素迟到的事件不能再改播放器和历史。
+let audioEvents: AbortController | undefined;
+function bindAudio(a: Picker) {
+  audioEvents?.abort();
+  audioEvents = new AbortController();
+  const { signal } = audioEvents;
+  const on = (name: string, listener: () => void) => a.addEventListener(name, listener, { signal });
+  on('play', () => {
     // A route that the browser stopped (another tab, a call) starts again with the music.
     if (graph && graph.ctx.state !== 'running') void graph.ctx.resume().catch(() => {});
-    else if (!graph && (s.eq !== 'flat' || s.wave || s.normalize) && !applyEQ(a)) set({ eq: 'flat', wave: false, normalize: false }); // a preset kept from before, made inside a tap
+    else if (!graph && (s.eq !== 'flat' || s.wave || s.normalize || s.fade) && !applyEQ(a)) set({ eq: 'flat', wave: false, normalize: false, fade: 0 }); // a preset kept from before, made inside a tap
     if (loaded && s.normalize && !gainQuery) applyReplayGain(true);
     if (loaded && !a.paused) mark({ on: true, waiting: true });
     stolen = null;
   });
-  a.addEventListener('pause', () => {
+  on('pause', () => {
     const asked = pausing;
     pausing = false;
     if (!loaded || !a.paused || a.ended || a.error) { keep(); return; }
+    stopBlend();
     yieldNetwork();
     if (!asked) cancelPendingPlay();
     // Stopped by the system just as the page left the screen (home, lock): carry on. Later pauses
@@ -812,9 +880,9 @@ function element() {
     mark({ on: false, waiting: false });
     report();
   });
-  a.addEventListener('stalled', yieldNetwork);
-  a.addEventListener('waiting', () => { if (loaded && !a.paused) { yieldNetwork(); mark({ waiting: true }); watchStream(a); } });
-  a.addEventListener('playing', () => {
+  on('stalled', yieldNetwork);
+  on('waiting', () => { stopBlend(); if (loaded && !a.paused) { yieldNetwork(); mark({ waiting: true }); watchStream(a); } });
+  const playing = () => {
     checkWait?.();
     if (!loaded || a.paused) return;
     if (checkSleep()) return;
@@ -847,13 +915,15 @@ function element() {
       if (s.normalize && !gainQuery) applyReplayGain();
       report();
     }
-  });
-  a.addEventListener('seeking', () => {
+  };
+  on('playing', playing);
+  on('seeking', () => {
+    stopBlend();
     if (!loaded || !a.seeking) return;
     yieldNetwork();
     if (s.seeking === null) set({ at: lastMediaTime, seeking: nativePosition(a) });
   });
-  a.addEventListener('seeked', () => {
+  on('seeked', () => {
     if (!loaded || a.seeking || wanted !== null) return;
     clearTimeout(seekTimer);
     if (s.reconnecting) { resumeAtPoint(a); return; }
@@ -865,7 +935,7 @@ function element() {
     if (s.waiting) watchStream(a);
     if (listen) savePlaylistPosition(false, true);
   });
-  a.addEventListener('canplay', () => {
+  on('canplay', () => {
     if (!loaded) return;
     syncRanges(a);
     if (s.reconnecting) { resumeAtPoint(a); return; }
@@ -880,18 +950,19 @@ function element() {
       set({ seeking: null, unseekable: true });
     }
   });
-  a.addEventListener('progress', () => { if (loaded) syncRanges(a); });
-  a.addEventListener('loadedmetadata', () => {
+  on('progress', () => { if (loaded) syncRanges(a); });
+  on('loadedmetadata', () => {
     if (!loaded) return;
     if (Number.isFinite(a.duration) && a.duration > 0) set({ total: a.duration * 1000 });
     syncRanges(a);
     mark();
   });
-  a.addEventListener('durationchange', () => { if (loaded && Number.isFinite(a.duration) && a.duration > 0) { set({ total: a.duration * 1000 }); position(); } });
+  on('durationchange', () => { if (loaded && Number.isFinite(a.duration) && a.duration > 0) { set({ total: a.duration * 1000 }); position(); } });
   let last = -1, lastLoad = -1;
-  a.addEventListener('timeupdate', () => {
+  on('timeupdate', () => {
     if (!loaded) return;
     if (checkSleep() || s.reconnecting) return;
+    mixAhead(a);
     const t = a.currentTime;
     // Self-healing: the element plays on from a jump whose end was never told (it happens on
     // iOS); the clock goes by the element again, so the words do not stay stuck or run off.
@@ -911,7 +982,7 @@ function element() {
       savePlaylistPosition();
     }
   });
-  a.addEventListener('ended', () => {
+  on('ended', () => {
     if (!loaded || s.reconnecting || checkSleep()) return;
     yieldNetwork();
     savePlaylistPosition(true, true);
@@ -923,7 +994,7 @@ function element() {
     }
     go(1, false);
   });
-  a.addEventListener('error', () => { void broken(a, a.error?.code); });
+  on('error', () => { stopBlend(); void broken(a, a.error?.code); });
   const remoteChanged = () => {
     if (!wireless(a)) return;
     cancelRetry();
@@ -931,28 +1002,10 @@ function element() {
     // 无线播放端读不到标签页内的地址。
     if (cache.playing) resumeFromServer(a);
   };
-  a.remote?.addEventListener?.('connecting', remoteChanged);
-  a.remote?.addEventListener?.('connect', remoteChanged);
-  a.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', remoteChanged);
-  addEventListener('pagehide', () => { pageLeft = true; cancelRetry(); discardNext(); keep(); line?.flush(); savePlaylistPosition(false,true); });
-  addEventListener('pageshow', () => { pageLeft = false; });
-  addEventListener('beforeunload', () => { discardNext(); keep(); savePlaylistPosition(false,true); });
-  document.addEventListener('visibilitychange', () => {
-    if (checkSleep()) return;
-    if (document.hidden) { hiddenAt = performance.now(); if (hereSong(s)) keep(); return; }
-    checkWait?.();
-    if (s.reconnecting && !canResume()) return;
-    revived = 0;
-    // Back on the screen after the system stopped it there: it starts where it was, once.
-    const was = stolen;
-    stolen = null;
-    if (was && was.intent === intent && was.load === loadID && loaded && a.paused && hereSong(s)) {
-      set({ on: true, waiting: true });
-      a.play().catch(() => { if (was.load === loadID && was.intent === intent) { mark({ on: false, waiting: false }); say('系统停下了播放，点一下继续'); } });
-    }
-    if (s.on && graph && graph.ctx.state !== 'running') void graph.ctx.resume().catch(() => {});
-  });
-  return a;
+  a.remote?.addEventListener?.('connecting', remoteChanged, { signal });
+  a.remote?.addEventListener?.('connect', remoteChanged, { signal });
+  on('webkitcurrentplaybacktargetiswirelesschanged', remoteChanged);
+  return playing;
 }
 
 const intendedPosition = () => s.seeking ?? wanted?.ms ?? Math.max(lastMediaTime, where());
@@ -1189,24 +1242,39 @@ function start(i: number, at = 0, sound = true, automatic = false) {
   stableAt = undefined;
   autoAdvance = automatic;
   claim();
+  const incoming = automatic && next?.song === x && next.key === blend?.key ? blend.take() : undefined;
+  let playing: (() => void) | undefined;
+  if (incoming && graph) {
+    blend = undefined;
+    const old = graph.voice;
+    graph.voice = incoming;
+    audio = incoming.element;
+    playing = bindAudio(audio);
+    old.dispose();
+    pausing = false;
+    document.body.appendChild(audio);
+    at = nativePosition(audio);
+    applyLevel(audio);
+  }
   const a = element();
   cancelRetry();
   loadID++;
   failingLoad = 0;
   clearTimeout(seekTimer);
-  wanted = at > 0 ? { ms: at, reason: 'resume' } : null;
+  wanted = !incoming && at > 0 ? { ms: at, reason: 'resume' } : null;
   lastMediaTime = at;
   lastSaved = Date.now();
   loaded = x.key;
   playingRequest = audioRequest(x, a);
-  cache.replace(a, playingRequest.path, next?.song === x && (x.online || next.path === playingRequest.path) ? next.key : undefined);
-  set({ songs: line.songs, i, count: line.count, mode: line.mode, list: line.list, playlist_id: line.playlist_id, at, since: serverNow(), total: x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], unseekable: false, buffered: [] });
+  if (!incoming) cache.replace(a, playingRequest.path, next?.song === x && (x.online || next.path === playingRequest.path) ? next.key : undefined);
+  set({ songs: line.songs, i, count: line.count, mode: line.mode, list: line.list, playlist_id: line.playlist_id, at, since: serverNow(), total: incoming ? a.duration * 1000 : x.duration_ms, on: sound, waiting: sound, seeking: null, seekable: [], unseekable: false, buffered: [] });
   gainQuery?.abort();
   gainQuery = undefined;
-  if (s.normalize) applyReplayGain(true);
+  if (s.normalize && (!incoming || incoming.input.gain.value === 1)) applyReplayGain(!incoming);
   tell(x);
   position();
-  if (sound) sing(a); else stopWatch();
+  if (playing) { armRecovery(); playing(); }
+  else if (sound) sing(a); else stopWatch();
   lastReport = Date.now();
   line.to(i);
 }
@@ -1385,7 +1453,16 @@ export const here = {
   /** 面板翻到底了，多取一段。 */
   more: () => void line?.more(),
   volume(v: number) { if (!s.canVolume) return; set({ volume: v }); applyLevel(element()); keep(); },
+  fade(seconds: number) {
+    if (!s.canEQ) return;
+    stopBlend();
+    const fade = fadeSeconds(seconds);
+    set({ fade });
+    if (fade && !applyEQ(element())) { set({ fade: 0 }); return; }
+    try { localStorage.setItem(FADE_KEY, String(fade)); } catch { /* 仅本页 */ }
+  },
   normalize(enabled: boolean) {
+    stopBlend();
     if (!s.canEQ) return;
     set({ normalize: enabled });
     if (enabled && !applyEQ(element())) { set({ normalize: false }); return; }

@@ -86,7 +86,7 @@ export function visibleSettingGroups({ admin, alarms, mode, local, eq, timer, or
         ...(!local ? [item('codec', '转码格式', '编码|转成|AAC|MP3')] : []),
         ...(manage ? [item('cast-format', '投屏格式', '电视|投屏|投放|无损转 MP3'), item('online-quality', '在线音质', '省流量'), item('cache-format', '服务器缓存格式', '存到本机的格式')] : []),
       ] }),
-      ...(eq ? [item('eq', '均衡器', '音效|音质与音效|音效预设')] : []),
+      ...(eq ? [item('eq', '均衡器', '音效|音质与音效|音效预设|响度均衡|切歌淡化|实时音波')] : []),
       item('preload', '预加载与缓存', '网络状况|提前准备下一首|临时缓存上限|清理临时缓存', {
         fields: [item('preload-time', '预加载时机', '弱网|常规')],
       }),

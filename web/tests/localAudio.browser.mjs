@@ -49,7 +49,7 @@ try {
       const body = signal(u.searchParams.get('track') === '1' ? 220 : 5000);
       const start = Number(req.headers().range?.match(/bytes=(\d+)/)?.[1] || 0);
       return r.fulfill({ status: 206, contentType: 'audio/wav', body: body.subarray(start),
-        headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${body.length - 1}/${body.length}` } });
+        headers: { 'X-TrackFerry-Preload': '1', 'Content-Length': String(body.length - start), 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${body.length - 1}/${body.length}` } });
     }
     return r.fulfill({ json: {} });
   });
@@ -90,4 +90,33 @@ try {
   await p.evaluate(() => { hide(false); here.next(); });
   await p.waitForFunction(() => peak() > 360 && amplitude() > .007);
   console.log('本机真实音频：频段、暂停、拖动、切歌、隐藏、增益和无标签回退通过');
+  await p.evaluate(async () => {
+    await bindPlayer({ authenticated: true, server_id: 'demo', user: { id: 9 } });
+    setPreload({ network: 'all' });
+    here.normalize(false);
+    here.fade(2);
+    here.mode('loop');
+    window.voices = [];
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      voices.push(this);
+      return play.call(this);
+    };
+    startTest();
+  });
+  p.setDefaultTimeout(16000);
+  await p.waitForFunction(() => voices.length === 2 && voices[1].currentTime > .15);
+  assert.deepEqual(await p.evaluate(() => [hereSong(hereNow()).track_id, voices[0].paused, voices[1].paused]), [1, false, false]);
+  await p.waitForFunction(() => hereSong(hereNow()).track_id === 2);
+  const joined = await p.evaluate(() => [hereNow().at, voices.length, document.querySelector('audio') === voices[1], voices[0].paused]);
+  assert.ok(joined[0] > 800 && joined[0] < 2500, String(joined));
+  assert.deepEqual(joined.slice(1), [2, true, true]);
+  await p.evaluate(() => { here.toggle(); here.seek(4000); });
+  await p.waitForFunction(() => !hereNow().on && !hereNow().seeking && hereNow().at >= 3900);
+  await p.evaluate(() => { here.toggle(); });
+  await p.waitForFunction(() => voices.length === 4 && voices[3].currentTime > .1);
+  await p.evaluate(() => sleepAfter('song'));
+  await p.waitForFunction(() => voices[3].paused && !hereNow().on);
+  assert.deepEqual(await p.evaluate(() => [hereSong(hereNow()).track_id, voices.length]), [2, 4]);
+  console.log('本机切歌淡化：两路交叠，歌词时钟接续，未二次起播，暂停和定位仍生效');
 } finally { await browser.close(); }
