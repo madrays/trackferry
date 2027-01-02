@@ -51,7 +51,7 @@ internal class PlaylistBatch(
             added > 0 -> "changed"
             else -> "unchanged"
         }, failure, added = added + (partial?.added ?: 0), unchanged = existing + (partial?.unchanged ?: 0),
-            failed = if (uncertain) partial?.failed ?: 0 else remaining.size)
+            failed = partial?.let { remaining.size - it.added - it.unchanged } ?: if (uncertain) 0 else remaining.size)
     }
 
     private val distinct by lazy { tracks.distinctBy { checkNotNull(it.libraryNumber()) } }
@@ -108,6 +108,7 @@ internal class PlaylistBatch(
                             it.added >= 0 && it.unchanged >= 0 && it.failed > 0 &&
                             it.added + it.unchanged + it.failed == batch.size }
                         p.failure = reply?.message.orEmpty().ifBlank { "未确认整批结果" }
+                        if (p.partial != null && tail.isNotEmpty()) p.failure += "，另有 ${tail.size} 首未提交"
                     }
                 }
             }

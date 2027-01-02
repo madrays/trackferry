@@ -73,6 +73,7 @@ class SettingsFreshnessTest {
                 path == "/api/takeover/runs" -> """{"stream_ready":true,"runs":[]}"""
                 path.endsWith("/takeover-test") -> { code = 502; """{"message":"音箱没有响应"}""" }
                 path == "/api/acquire" && acquireReady -> """{"status":{"ready":true},"tasks":[]}"""
+                path == "/api/acquire/batches/current" -> """{"batch_id":"current","name":"春游","submitted":2,"imported":2,"finished":true}"""
                 path == "/api/acquire/tasks" -> { release.await(20, TimeUnit.SECONDS); """{"tasks":[{"status":"queued"}]}""" }
                 path == "/api/ai-mode/history" || path.endsWith("/history") -> """{"items":[],"anchor":7,"page":1,"pages":2,"total":7}"""
                 "ai" in path -> """{"config":{"enabled":true,"phrase":"进入问答"},"stream_ready":true}"""
@@ -228,7 +229,8 @@ class SettingsFreshnessTest {
         val song = librarySong
         val output = androidx.compose.runtime.mutableStateOf("remote")
         show {
-            val queue = listOf(song, song.copy(id = "43"))
+            val queue = listOf(song, song.copy(id = "43"), song, song.copy(id = "44", restricted = true),
+                song.copy(id = "45", dead = "失效"), song.copy(id = "online:demo:7", sourceKey = "demo"))
             QueueManager(app, PlaybackSnapshot(queue = queue, outputTargetId = output.value), {}, {})
         }
         rule.onNodeWithTag("queue.manage").assertExists()
@@ -236,11 +238,42 @@ class SettingsFreshnessTest {
         rule.runOnIdle { output.value = "local" }
         checkAction("queue.download").assert(hasText("（2 首）")).performClick()
         rule.onNodeWithTag("downloads.confirm", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("共 2 首", substring = true).assertIsDisplayed()
         // 入口和确认框现在同名，单独核对弹窗标题，避免命中底页的按钮。
         rule.onNode(hasText(FeatureTerms.LOCAL) and hasAnyAncestor(isDialog()), useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithText("开始下载").performClick()
         until { count("GET /api/client/v1/download/42") == 1 && count("GET /api/client/v1/download/43") == 1 }
+        assertEquals(2, calls.count { it.startsWith("GET /api/client/v1/download/") })
         assertEquals(0, count("POST /api/acquire/tasks") + count("POST /api/acquire/batches"))
+    }
+
+    @Test fun finishingFromRecentBatchesDoesNotNotifyAgainAfterClosing() {
+        val transfers = AcquireTransfers(app, app.networkRepository.ListSession()) {}
+        val original = AcquireBatch("current", "春游", 2, "0 / 2", false)
+        transfers.watching = original
+        transfers.recent = listOf(original.copy(progress = "1 / 2"), original.copy(id = "other", name = "秋游"))
+        val foreground = androidx.compose.runtime.mutableStateOf(false)
+        show {
+            CompositionLocalProvider(LocalTransfers provides transfers) {
+                androidx.compose.foundation.layout.Column { RecentTransfers() }
+            }
+            AcquireProgress(transfers, foreground.value)
+        }
+        rule.onNodeWithText("春游", substring = true).performClick()
+        rule.runOnIdle { assertEquals("current", transfers.selected?.id) }
+        rule.runOnIdle { foreground.value = true }
+        until { rule.onAllNodesWithText("已入库 2", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle {
+            transfers.selected = null
+            assertTrue(transfers.recent.first().finished)
+            assertTrue(transfers.recent.last().active)
+        }
+        rule.mainClock.advanceTimeBy(3000)
+        rule.runOnIdle {
+            assertEquals(null, transfers.watching)
+            assertEquals(1, count("GET /api/acquire/batches/current"))
+            assertEquals(null, app.playbackStore.state.value.notice)
+        }
     }
 
     @Test fun featureServerSwitchChangesOnlyTheSelectedServer() {

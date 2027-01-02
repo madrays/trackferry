@@ -11,6 +11,25 @@ class PlaylistBatchTest {
     private val song = SandboxRepository().library.value.tracks.first().copy(sourceKey = "library")
     private val songs = (1..2002).map { song.copy(id = it.toString()) }
 
+    @Test fun partialFirstBatchCountsUnsentSongsAndRetriesOnlyMissingOnes() = runBlocking {
+        val writes = mutableListOf<List<String>>()
+        val batch = PlaylistBatch(songs + songs.first(), { (1L..1999L).toSet() }) { _, tracks ->
+            writes += tracks.map { it.id }
+            WriteResults(listOf(if (writes.size == 1)
+                WriteTarget("a", "", "failed", "写入中断", added = 1997, unchanged = 2, failed = 1)
+            else WriteTarget("a", "", "changed", added = tracks.size)))
+        }
+        val first = batch.submit(listOf("a")).targets.single()
+        assertEquals(3, first.failed)
+        assertEquals(2002, first.added + first.unchanged + first.failed)
+        assertTrue("写入中断" in first.message)
+        val done = batch.submit(listOf("a")).targets.single()
+        assertEquals(listOf("2000", "2001", "2002"), writes.last())
+        assertEquals(2000, done.added)
+        assertEquals(2, done.unchanged)
+        assertFalse(done.incomplete)
+    }
+
     @Test fun onlyMissingTargetsAreReadAndOnlyRemainingSongsAreWritten() = runBlocking {
         val writes = mutableListOf<Pair<List<String>, List<String>>>()
         val reads = mutableListOf<String>()

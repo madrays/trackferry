@@ -84,6 +84,9 @@ internal data class AcquireBatch(
     val issue: String? = null,
 ) {
     val active get() = !finished || retained.any { it.isActive }
+
+    // 同一批的概览和详情会随进度变化。旧服没有批次号，仍按原回执区分。
+    fun sameBatch(other: AcquireBatch?) = if (id.isNotEmpty()) id == other?.id else this == other
 }
 
 private fun progress(imported: Int, pending: Int, failed: Int, total: Int, done: Boolean) =

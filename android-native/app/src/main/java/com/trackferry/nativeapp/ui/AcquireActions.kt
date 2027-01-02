@@ -102,10 +102,10 @@ internal fun AcquireProgress(transfers: AcquireTransfers, foreground: Boolean) {
                 batch = next
                 snapshot = next
                 issue = null
-                if (next.finished && transfers.watching == target) {
+                if (next.finished && target.sameBatch(transfers.watching)) {
                     transfers.watching = null
                     transfers.revision++
-                    transfers.recent = transfers.recent.map { if (it == target) next else it }
+                    transfers.recent = transfers.recent.map { if (target.sameBatch(it)) next else it }
                     if (selected == null && target.issue == null) transfers.show(next, next.progress)
                 }
             }.onFailure {

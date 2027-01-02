@@ -45,17 +45,18 @@ internal fun DownloadCollection(
     val app = LocalContext.current.applicationContext as? TrackFerryApp ?: return
     if (!AdminApiHelper.rememberIsLive(app)) return
     val owner = LocalListSession.current ?: return
-    val total = catalog?.total ?: tracks.size
+    val downloads = if (catalog == null) remember(tracks) {
+        tracks.filter(Track::downloadable).distinctBy(Track::id)
+    } else emptyList()
+    val total = catalog?.total ?: downloads.size
     if (total <= 0 || catalog?.loading == true || catalog?.error != null) return
     var confirm by remember(owner, tracks, total, catalog?.sort) { mutableStateOf(false) }
-    val count = if (catalog != null) total else remember(tracks) { tracks.filter { it.downloadable }.distinctBy { it.id }.size }
-    if (count == 0) return
-    QueueTool("下载到本机", songCount = count) { confirm = true }
+    QueueTool("下载到本机", songCount = total) { confirm = true }
     if (!confirm) return
     val sort = catalog?.sort ?: "added"
     DownloadConfirmation(total, onDismiss = { confirm = false }, read = {
         val songs = when {
-            catalog == null -> tracks
+            catalog == null -> downloads
             catalog.fromServer -> PlaySessions(owner).legacyLibrary(sort, total)
             else -> app.networkRepository.catalogSlice(byName = sort == "name")
         }
