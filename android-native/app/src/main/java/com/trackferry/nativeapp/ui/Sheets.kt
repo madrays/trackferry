@@ -736,7 +736,7 @@ internal fun QueueSongRow(
 
 /** 播放列表顶上的小按钮（网页 `.q-tools button`）。 */
 @Composable
-internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean = true, songCount: Int? = null, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val layout = DesignTokens.Layout
     val layer = when {
@@ -750,8 +750,14 @@ internal fun QueueTool(text: String, pressed: Boolean = false, enabled: Boolean 
             .clip(CircleShape).glass(palette, layer).glassEdge(CircleShape, palette, layer)
             .padding(horizontal = layout.spaceLgDp, vertical = layout.spaceXsDp),
     ) {
-        Text(text, color = if (enabled) palette.ink else palette.ink3, fontSize = DesignTokens.TypeSize.caption,
+        val color = if (enabled) palette.ink else palette.ink3
+        val style = androidx.compose.ui.text.TextStyle(fontSize = DesignTokens.TypeSize.caption,
             lineHeight = DesignTokens.TypeSize.captionLineHeight, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+        if (songCount == null) Text(text, color = color, style = style)
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, color = color, style = style)
+            Text("（$songCount 首）", color = color, style = style)
+        }
     }
 }
 
@@ -916,7 +922,6 @@ internal fun TrackMenuSheetContent(
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val scope = rememberCoroutineScope()
     var acquireNote by remember(track.id) { mutableStateOf<String?>(null) }
-    var acquireBusy by remember(track.id) { mutableStateOf(false) }
     val missing = track.sourceKey == "missing"
     val isOnlineTrack = !missing && (searchOnline ?: if (entryMenu) track.id.toLongOrNull() == null && track.sourceKey != "library"
         else track.sourceKey != "library" && track.sourceKey.isNotBlank())
@@ -925,8 +930,10 @@ internal fun TrackMenuSheetContent(
     val session = LocalListSession.current
     val isLive = AdminApiHelper.rememberIsLive(app)
     val listen = LocalListening.current
-    var acquireReady by remember(app, canAcquire, listen, isLive) { mutableStateOf(!entryMenu && canAcquire && !listen && !isLive) }
-    LaunchedEffect(app, canAcquire, listen, isLive) {
+    val acquire = onAcquireEntry ?: if (app != null && session != null && canAcquire && !listen)
+        rememberEntryAcquire(app, session, LocalTransfers.current) else null
+    var acquireReady by remember(app, canAcquire, session, listen, isLive) { mutableStateOf(!entryMenu && canAcquire && !listen && !isLive) }
+    LaunchedEffect(app, canAcquire, session, listen, isLive) {
         acquireReady = when {
             !canAcquire || listen || app == null -> false
             !isLive -> !entryMenu
@@ -1065,40 +1072,13 @@ internal fun TrackMenuSheetContent(
                     onClick = { onOpenVersions() },
                 )
             }
-            if (entryMenu && canAcquire && !listen && acquireReady && onAcquireEntry != null) {
-                TrackMenuActionRow(icon = TfIcon.Download, label = "转存到曲库", detail = "经${rememberServersSaid(app)}转存进曲库",
-                    onClick = { onAcquireEntry(track); onDismiss() })
-            } else if (!entryMenu && isOnlineTrack && !listen && acquireReady) {
-                TrackMenuActionRow(
-                    icon = TfIcon.Download,
-                    label = acquireNote ?: "转存到曲库",
-                    onClick = {
-                        if (acquireBusy) return@TrackMenuActionRow
-                        if (!AdminApiHelper.isLive(app)) {
-                            acquireNote = "已加入转存队列（演示）"
-                        } else {
-                            acquireBusy = true
-                            acquireNote = "正在提交转存…"
-                            scope.launch {
-                                val cleanKey = track.id.removePrefix("online:").let { raw ->
-                                    if (raw.contains(':')) raw else "${track.sourceKey}:$raw"
-                                }
-                                val songObj = JSONObject()
-                                    .put("key", cleanKey)
-                                    .put("title", track.title)
-                                    .put("artist", track.artist)
-                                    .put("album", track.album)
-                                val body = JSONObject().put("songs", JSONArray().put(songObj))
-                                AdminApiHelper.requestJson(app, "POST", "/api/acquire/tasks", body)
-                                    .onSuccess { res ->
-                                        acquireNote = acquireSubmission(track.title, res.optJSONArray("tasks")?.optJSONObject(0)).second
-                                    }
-                                    .onFailure { acquireNote = it.message ?: "转存提交失败" }
-                                acquireBusy = false
-                            }
-                        }
-                    },
-                )
+            if (canAcquire && !listen && acquireReady && (!isLive || acquire != null)) {
+                TrackMenuActionRow(icon = TfIcon.Download, label = acquireNote ?: "转存到曲库", onClick = {
+                    if (isLive) {
+                        acquire?.invoke(track)
+                        onDismiss()
+                    } else acquireNote = "已加入转存队列（演示）"
+                })
             }
             if (!missing && (if (entryMenu) localSong && track.albumId.isNotBlank() else track.album.isNotBlank())) {
                 TrackMenuActionRow(
@@ -1160,7 +1140,6 @@ internal fun TrackMenuSheetContent(
                     downloading -> "取消下载"
                     downloaded -> if (confirm) "确认移除下载" else "移除下载"
                     failed != null -> "重新下载"
-                    listen -> "下载"
                     else -> "下载到本机"
                 }, detail = failed?.reason, onClick = {
                     when {

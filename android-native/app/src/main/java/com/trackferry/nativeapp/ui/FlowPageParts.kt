@@ -413,7 +413,6 @@ private fun FlowSongActions(record: FlowRecord) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as? com.trackferry.nativeapp.TrackFerryApp ?: return
     val actions = LocalTrackFerryActions.current ?: return
     val session = LocalListSession.current
-    val scope = rememberCoroutineScope()
     val online = record.trackId == 0L
     val id = if (online) record.onlineKey else record.trackId.toString()
     val track = remember(record) {
@@ -423,7 +422,7 @@ private fun FlowSongActions(record: FlowRecord) {
     }
     var favorite by remember { mutableStateOf(false) }
     var canAcquire by remember { mutableStateOf(false) }
-    var queued by remember { mutableStateOf(false) }
+    val transfers = LocalTransfers.current
     var saving by remember { mutableStateOf(false) }
     val playback by rememberPagePlayback(app.playbackStore.state.collectAsState())
     val outputs by app.repository.outputTargets.collectAsState()
@@ -444,13 +443,12 @@ private fun FlowSongActions(record: FlowRecord) {
             small = true, onClick = { actions.toggleFavorite(track.copy(isFavorite = favorite)) })
         PwaButton("加入歌单", small = true, onClick = { actions.openAddToPlaylist(track) })
         if (canAcquire) {
-            if (saving) PlaybackSpinner() else PwaButton(if (queued) "已加入转存队列" else "转存到曲库", small = true, onClick = {
+            if (saving) PlaybackSpinner() else PwaButton("转存到曲库", enabled = !saving, small = true, onClick = {
                 saving = true
-                scope.launch {
-                    app.networkRepository.enqueueAcquire(track).onSuccess {
-                        queued = true
-                        app.playbackStore.showSuccess(if (it == "existed") "《${track.title}》曲库里已经有了" else "《${track.title}》已加入转存队列")
-                    }.onFailure { app.playbackStore.setErrorMessage(it.message ?: "转存失败") }
+                app.writeScope.launch {
+                    playbackResult { submitSingle(checkNotNull(session), AcquireSong(track, "online")) }
+                        .onSuccess { app.singleReceipt(track.title, it, transfers) }
+                        .onFailure { if (session?.current() == true) app.playbackStore.setErrorMessage(it.message ?: "转存失败") }
                     saving = false
                 }
             })

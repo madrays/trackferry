@@ -521,7 +521,15 @@ fun TrackFerryRoot(
         EndTypingWithKeyboard(activeTab, sheetStack.isNotEmpty())
         var backAt by remember(activeTab, currentSheetRoute, isForeground) { mutableStateOf<Long?>(null) }
 
-        val acquireEntry = rememberEntryAcquire(app, listSession)
+        val transfers = if (listen || !currentMe.canSettings || serverConfig.isSandboxMode) null else remember(listSession) {
+            AcquireTransfers(app, listSession) {
+                clearSheets()
+                pendingSetting = "acquire"
+                pendingMoreSubPage = MoreSubPage.Settings
+                activeTab = RootTab.More
+            }
+        }
+        val acquireEntry = rememberEntryAcquire(app, listSession, transfers)
         val entryMenu = (currentSheetRoute as? SheetRoute.TrackMenu)?.takeIf { it.entryStart != null || it.searchOnline != null }
         val favorite = rememberFavoriteAction(app, listSession, currentTrackId = currentTrack?.id,
             place = listOf(activeTab, libraryPage, entryMenu, currentTrack?.id.takeIf { activeTab == RootTab.Home }))
@@ -628,6 +636,7 @@ fun TrackFerryRoot(
         CompositionLocalProvider(
             LocalCoverMotion provides flight,
             LocalListSession provides listSession,
+            LocalTransfers provides transfers,
             LocalSpeakerSleep provides speakerSleep,
             LocalBatchBar provides batchHost,
             LocalTrackFerryActions provides actions,
@@ -1647,6 +1656,7 @@ fun TrackFerryRoot(
                     inPictureInPicture = isInPictureInPicture,
                 )
 
+                transfers?.let { AcquireProgress(it, isForeground) }
                 // 与抽屉同层，按实际测得的底栏高度避开导航、迷你播放器或多选条。
                 playback.notice?.takeIf { it.playlist?.current?.invoke() != false }?.let { notice ->
                     BottomNotice(

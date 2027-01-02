@@ -11,6 +11,8 @@ import com.trackferry.nativeapp.data.NetworkRepository
 import com.trackferry.nativeapp.data.PlaySessions
 import com.trackferry.nativeapp.data.SavedSession
 import com.trackferry.nativeapp.data.playlistSongs
+import com.trackferry.nativeapp.data.libraryNumber
+import com.trackferry.nativeapp.data.PlaylistBatch
 import com.trackferry.nativeapp.design.DesignTokens
 import com.trackferry.nativeapp.design.LocalPalette
 import com.trackferry.nativeapp.design.errorInk
@@ -47,7 +49,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var selection by remember(queue) { mutableStateOf<Set<Int>?>(null) }
-    var pending by remember { mutableStateOf<List<Track>?>(null) }
+    var pending by remember(owner) { mutableStateOf<List<Track>?>(null) }
     var archive by remember { mutableStateOf(false) }
     var castQuery by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf("") }
@@ -134,7 +136,7 @@ internal fun QueueManager(app: TrackFerryApp, playback: PlaybackSnapshot, close:
                         }
                     }
                     if (owner != null) QueueTool("播放存档") { archive = true }
-                    DownloadCollection(queue, label = "下载整份")
+                    DownloadCollection(queue)
                 }
                 if (chosen != null) {
                     QueueTool("全选结果", enabled = !busy && count > 0) {
@@ -268,7 +270,8 @@ private fun SplitQueue(app: TrackFerryApp, owner: NetworkRepository.ListSession,
     val count = (queue.size - 1) / selectionLimit + 1
     var name by remember { mutableStateOf("") }
     var saved by remember { mutableIntStateOf(0) }
-    var created by remember { mutableStateOf<String?>(null) }
+    var created by remember(owner, queue) { mutableStateOf<String?>(null) }
+    var batch by remember(owner, queue) { mutableStateOf<PlaylistBatch?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -290,9 +293,11 @@ private fun SplitQueue(app: TrackFerryApp, owner: NetworkRepository.ListSession,
                                 val part = queue.subList(saved * selectionLimit, minOf(queue.size, (saved + 1) * selectionLimit))
                                 val id = created ?: app.networkRepository.createPlaylistAt(owner, "${name.trim()} · ${saved + 1}", "local")
                                     .guid.also { created = it }
-                                val result = app.networkRepository.addTracksToPlaylists(listOf(id), part, owner)
+                                if (batch == null && part.all { it.libraryNumber() != null }) batch = owner.playlistBatch(part)
+                                val result = batch?.submit(listOf(id)) ?: app.networkRepository.addTracksToPlaylists(listOf(id), part, owner)
                                 check(!result.incomplete) { result.problems }
                                 created = null
+                                batch = null
                                 saved++
                             }
                             app.playbackStore.showSuccess("已保存 $saved 张歌单")

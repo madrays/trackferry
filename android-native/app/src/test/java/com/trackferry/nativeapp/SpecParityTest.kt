@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsSelected
+import com.trackferry.nativeapp.ui.SongFilter
+import com.trackferry.nativeapp.ui.SongFilters
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -132,6 +135,107 @@ class SpecParityTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun collectionActionsKeepBothDestinationsAlignedAndConfirmSeparately() {
+        val song = SandboxRepository().library.value.tracks.first().copy(id = "1", sourceKey = "library")
+        val plan = com.trackferry.nativeapp.ui.planAcquire(listOf(
+            com.trackferry.nativeapp.ui.AcquireSong(song, "library"),
+            com.trackferry.nativeapp.ui.AcquireSong(null, "missing", "晚风"),
+        ), JSONObject("""{"status":{"ready":true}}"""))
+        var local = false
+        var library = false
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.CollectionActions(plan, true, false, { library = true }, {}, { local = true })
+            }
+        }
+        val device = rule.onNodeWithTag("acquire.device").assertIsEnabled()
+        val shared = rule.onNodeWithTag("acquire.library").assertIsEnabled()
+        val top = shared.fetchSemanticsNode().boundsInRoot
+        val bottom = device.fetchSemanticsNode().boundsInRoot
+        assertTrue(top.left == bottom.left && top.right == bottom.right && top.bottom == bottom.top)
+        device.performClick()
+        rule.runOnIdle { assertTrue(local && !library) }
+        shared.performClick()
+        rule.onNodeWithTag("appUpdate.dialog", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle { assertTrue(!library) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun songFiltersShareABaselineAndKeepTheActiveSelection() {
+        val filter = androidx.compose.runtime.mutableStateOf(SongFilter.All)
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                Box(Modifier.width(320.dp)) { SongFilters(filter.value, 18, "全部") { filter.value = it } }
+            }
+        }
+        val row = rule.onNodeWithTag("songs.filter.All").fetchSemanticsNode().boundsInRoot
+        for (option in SongFilter.entries) {
+            val tab = rule.onNodeWithTag("songs.filter.${option.name}")
+            tab.performScrollTo().assertIsDisplayed().performClick()
+            tab.assertIsSelected()
+            assertTrue(tab.fetchSemanticsNode().boundsInRoot.center.y == row.center.y)
+            rule.runOnIdle { assertTrue(filter.value == option) }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun homeSpectrumTracksPlaybackVisibilityAndOutput() {
+        val songs = SandboxRepository().library.value.tracks.take(2)
+        val state = androidx.compose.runtime.mutableStateOf(PlaybackSnapshot(queue = songs, isPlaying = true, currentIndex = 0))
+        val active = androidx.compose.runtime.mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(com.trackferry.nativeapp.ui.LocalTabActive provides active.value) {
+                HomeFixture(false, state.value, listOf(LyricLine(0, 30_000, "港湾")))
+            }
+        }
+        fun checkVisible(expected: Boolean) {
+            rule.mainClock.advanceTimeBy(100)
+            val node = rule.onNodeWithTag("home.spectrum", useUnmergedTree = true)
+            if (expected) {
+                val right = node.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.right
+                val tools = rule.onNodeWithContentDescription("选择歌词来源").fetchSemanticsNode().boundsInRoot
+                assertTrue(right < tools.left)
+            } else node.assertDoesNotExist()
+        }
+        checkVisible(true)
+        state.value = state.value.copy(isPlaying = false)
+        checkVisible(false)
+        state.value = state.value.copy(isPlaying = true, isScrubbing = true)
+        checkVisible(false)
+        state.value = state.value.copy(isScrubbing = false, currentIndex = 1)
+        checkVisible(true)
+        active.value = false
+        checkVisible(false)
+        active.value = true
+        state.value = state.value.copy(outputTargetId = "speaker")
+        checkVisible(false)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun relatedGroupAddsTheWholeSetFromTheCollapsedView() {
+        val songs = SandboxRepository().library.value.tracks.take(5)
+        val group = com.trackferry.nativeapp.ui.RelatedGroup("同张专辑", songs)
+        var selected = emptyList<com.trackferry.nativeapp.model.Track>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                Box(Modifier.width(320.dp)) {
+                    com.trackferry.nativeapp.ui.RelatedList(listOf(group), false, null, {}) { selected = it }
+                }
+            }
+        }
+        rule.onNodeWithTag("related.groups", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("加入队尾", substring = true).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(selected === songs) }
+        rule.onNodeWithText(songs.first().title).performClick()
+        rule.runOnIdle { assertTrue(selected == songs.take(1)) }
+    }
+
     private val spec: JSONObject by lazy {
         val candidates = listOf(
             File("../../design/parity/spec.json"),
@@ -233,9 +337,11 @@ class SpecParityTest {
         assertTrue(attributes.getOrNull(SpecFont) == (14f to 520))
         rule.onNodeWithText("加入歌单").assertIsNotEnabled()
         rule.onNodeWithText("全选本页").assertHeightIsEqualTo(layout.chipHeightDp).performClick()
-        rule.onNodeWithText("已选 2000 首").assertIsDisplayed()
+        // 跨批写入后，全选本页必须包括第 2001 首，原来的单批上限只约束请求。
+        rule.runOnIdle { assertTrue(selection.count == 2001 && selection.ordered().last().id == "2001") }
+        rule.onNodeWithText("已选 2001 首").assertIsDisplayed()
         rule.onNodeWithText("加入歌单").assertIsEnabled().assertIsDisplayed()
-        for (label in listOf("已选 2000 首", "取消全选", "取消", "加入歌单")) {
+        for (label in listOf("已选 2001 首", "取消全选", "取消", "加入歌单")) {
             val results = mutableListOf<TextLayoutResult>()
             rule.onNodeWithText(label, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
             val result = results.single()

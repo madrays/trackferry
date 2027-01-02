@@ -145,20 +145,15 @@ internal fun MusicServerRows(app: TrackFerryApp?, rows: MutableList<SubsonicServ
                 fun prefs(field: String, value: Boolean) = change("PUT", "$path/keep", JSONObject().put(field, value))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("听过的存到本机", color = p.ink)
-                        Text(when {
-                            !srv.keep -> "不再保存，已存的歌可以继续用"
-                            off -> "「缓存与空间」里线上歌留一份关着，打开后才会存"
-                            else -> "听满约 20 秒后，整首存到 TrackFerry 服务器。" +
-                                if (cached != null) "已存 ${cached.optInt("songs")} 首 · ${sizeText(cached.optLong("bytes"))}" else "还没存过"
-                        }, color = p.ink2, fontSize = T.caption)
+                        Text("服务器缓存", color = p.ink)
+                        if (off || cached != null) Text(if (off) "总开关已关" else sizeText(cached!!.optLong("bytes")),
+                            color = p.ink2, fontSize = T.caption)
                     }
                     TfSwitch(srv.keep, { prefs("keep", it) }, enabled = !busy)
                 }
                 if (srv.keep) {
-                    if (place != null) Text("存在" + (if (place.optString("place") == "cache") "缓存目录" else "数据目录") + "，和线上平台的歌共用缓存上限，超了先删最久没听的", color = p.ink2, fontSize = T.caption)
                     if (off || place?.optBoolean("can_cache") == true) PwaButton(if (off) "去打开" else "换位置", small = true, onClick = goStorage)
-                    Text("存成", color = p.ink)
+                    Text("服务器缓存格式", color = p.ink)
                     SegmentedRow(listOf("原文件", "MP3"), if (srv.keepMp3) "MP3" else "原文件", !busy) { prefs("mp3", it == "MP3") }
                 }
                 Text("投屏", color = p.ink)

@@ -406,7 +406,7 @@ class NetworkRepositorySyncTest {
             val songs = org.json.JSONObject(ex.requestBody.bufferedReader().readText()).getJSONArray("songs")
             lengths.add(songs.length())
             if (lengths.size > 1) respond(ex, 409, """{"message":"本地模拟中断"}""")
-            else respond(ex, 202, """{"tasks":[${List(songs.length()) { """{"status":"queued"}""" }.joinToString(",")}]}""")
+            else respond(ex, 202, """{"tasks":[${List(songs.length()) { """{"id":"task-$it","status":"queued"}""" }.joinToString(",")}]}""")
         }
         try {
             repo.awaitMirror()
@@ -422,9 +422,36 @@ class NetworkRepositorySyncTest {
             val retried = report.withRetry(repo.addTracksToPlaylists(report.failedIds, single, single = true))
             assertEquals(listOf(listOf("a", "b"), listOf("b")), requested.toList())
             assertTrue(!retried.incomplete && retried.targets.size == 2)
-            val result = repo.acquireTracks(List(51) { sample.copy(id = "demo:$it", sourceKey = "demo") })
+            val plan = com.trackferry.nativeapp.ui.planAcquire(List(51) {
+                com.trackferry.nativeapp.ui.AcquireSong(sample.copy(id = "demo:$it", title = "歌曲$it", sourceKey = "demo"), "online")
+            }, org.json.JSONObject())
+            val result = com.trackferry.nativeapp.ui.submitAcquire("示例", null, plan, repo.ListSession().acquireWriter())
             assertEquals(listOf(50, 1), lengths.toList())
-            assertTrue(result.exceptionOrNull()?.message?.contains("已确认 50 首") == true)
+            assertTrue(result.issue?.contains("已确认 50 首") == true)
+            assertEquals(50, result.tasks.size)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun switchingServersDuringBatchStopsTheNextChunkAndItsRetry() = runBlocking {
+        val base = "http://127.0.0.1:${server.address.port}"
+        val config = AtomicReference(ServerConfig(lanUrl = base, deviceToken = validToken, serverId = serverId))
+        val api = ClientApiService()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repo = NetworkRepository(filesDir = filesDir, apiService = api, routeSelector = RouteSelector(api),
+            serverConfigProvider = config::get, routeStatusProvider = { RouteStatus(kind = RouteKind.Lan, activeUrl = base, serverId = serverId) }, scope = scope)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        server.createContext("/api/lists/playlist-writes/batch") { ex ->
+            writes.incrementAndGet()
+            config.set(config.get().copy(serverId = "another"))
+            respond(ex, 200, """{"targets":[{"id":"remote","status":"changed","added":2000}]}""")
+        }
+        try {
+            repo.awaitMirror()
+            val sample = SandboxRepository().library.value.tracks.first()
+            val writer = repo.ListSession().playlistBatch(List(2001) { sample.copy(id = (it + 1).toString(), sourceKey = "library") })
+            repeat(2) { assertTrue(writer.submit(listOf("remote")).incomplete) }
+            assertEquals(1, writes.get())
         } finally { scope.cancel() }
     }
 

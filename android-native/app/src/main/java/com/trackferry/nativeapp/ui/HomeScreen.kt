@@ -293,14 +293,16 @@ fun HomeScreen(
     val sourceCatalog by SourceCatalog.state.collectAsState()
     val uiScope = rememberCoroutineScope()
     var songTech by remember(track?.id, playback.qualityTier, activeOutput.id) { mutableStateOf<SongTech?>(null) }
-    var acquireBusy by remember(track?.id) { mutableStateOf(false) }
-    var acquireDone by remember(track?.id) { mutableStateOf(false) }
+    val transfers = LocalTransfers.current
+    var acquireBusy by remember(track?.id, transfers) { mutableStateOf(false) }
+    var acquireDone by remember(track?.id, transfers) { mutableStateOf(false) }
     val isLive = AdminApiHelper.rememberIsLive(app)
-    var acquireReady by remember(app, listen, isLive) { mutableStateOf(!listen && !isLive) }
-    LaunchedEffect(app, listen, isLive) {
+    var acquireReady by remember(app, listen, isLive, transfers) { mutableStateOf(!listen && !isLive) }
+    LaunchedEffect(app, listen, isLive, transfers) {
         acquireReady = when {
             listen || app == null -> false
             !isLive -> true
+            transfers == null -> false
             else -> AdminApiHelper.requestJson(app, "GET", "/api/acquire")
                 .getOrNull()?.optJSONObject("status")?.optBoolean("ready", false) == true
         }
@@ -625,7 +627,6 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (listen) SvgPathIcon(listenContext?.iconPath ?: LISTEN_ICON_SHUFFLE, palette.ink2, size = DesignTokens.Layout.gutterDp)
-                            else if (advancing) MiniWaveBars(isPlaying = true, tint = palette.ink2)
                             else OutputDeviceGlyph(kind = activeOutput.kind, tint = palette.ink2, iconSize = DesignTokens.Layout.deviceIconDp)
                             Spacer(Modifier.width(DesignTokens.Layout.trackCoverRadiusDp))
                             Text(
@@ -1059,20 +1060,10 @@ fun HomeScreen(
                                         return@clickable
                                     }
                                     acquireBusy = true
-                                    uiScope.launch {
-                                        liveApp.networkRepository.enqueueAcquire(track)
-                                            .onSuccess { status ->
-                                                acquireDone = true
-                                                val msg = if (status == "existed") {
-                                                    "《${track.title}》曲库里已经有了"
-                                                } else {
-                                                    "《${track.title}》已加入转存队列"
-                                                }
-                                                liveApp.playbackStore.showSuccess(msg)
-                                            }
-                                            .onFailure { err ->
-                                                liveApp.playbackStore.setErrorMessage(err.message ?: "加入转存队列失败")
-                                            }
+                                    liveApp.writeScope.launch {
+                                        playbackResult { submitSingle(checkNotNull(transfers).session, AcquireSong(track, "online")) }
+                                            .onSuccess { acquireDone = liveApp.singleReceipt(track.title, it, transfers) }
+                                            .onFailure { if (transfers?.session?.current() == true) liveApp.playbackStore.setErrorMessage(it.message ?: "转存失败") }
                                         acquireBusy = false
                                     }
                                 },
@@ -1297,6 +1288,23 @@ fun HomeScreen(
                 }
             }
 
+            @Composable
+            fun StageFooter(modifier: Modifier) {
+                val controls = page == PlayerPage.Lyrics && lyrics.isNotEmpty()
+                Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Box(Modifier.weight(1f)) {
+                        if (app != null && advancing && performanceTier != PerformanceTier.Low &&
+                            playback.outputTargetId == "local" && activeOutput.kind == OutputKind.Local &&
+                            !playback.isBuffering && !playback.isScrubbing && playback.pendingSeekTargetMs == null &&
+                            page != PlayerPage.Details && !toolsVisible && !showLyricPicker && !pager.moving) {
+                            val inset = if (controls) DesignTokens.Layout.spaceXlDp else DesignTokens.Layout.chipHeightDp
+                            com.trackferry.nativeapp.stage.PlayerSpectrum(app.playbackStore, track, Modifier.padding(horizontal = inset))
+                        }
+                    }
+                    LyricToolsAnchor(Modifier)
+                }
+            }
+
             val artistAlbumText = listOf(track.artist, track.album)
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
@@ -1403,7 +1411,7 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                            StageFooter(Modifier.align(Alignment.BottomCenter))
                         }
 
                         Spacer(Modifier.height(DesignTokens.Layout.spaceMdDp))
@@ -1451,7 +1459,7 @@ fun HomeScreen(
                                 .testTag("home.lyricStage"),
                         ) {
                             SongPages(forceStartAlign = true)
-                            LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                            StageFooter(Modifier.align(Alignment.BottomCenter))
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1531,7 +1539,7 @@ fun HomeScreen(
                         .weight(1f),
                 ) {
                     SongPages()
-                    LyricToolsAnchor(modifier = Modifier.align(Alignment.BottomEnd))
+                    StageFooter(Modifier.align(Alignment.BottomCenter))
                 }
 
                 // 4. 小鱼进度条（Canvas 绘制阶段直读时钟插值，零外层重组）

@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.trackferry.nativeapp.player.canStart
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -907,7 +908,7 @@ internal fun NeteasePlaylistDetailScreen(
     val scope = rememberCoroutineScope()
     val bottomClearance = DesignTokens.Layout.dockHeightDp + DesignTokens.Layout.nowBarHeightDp + DesignTokens.Layout.sheetHandleWidthDp + navBarBottom()
     val shuffling = rememberShuffling(app)
-    var onlyLibrary by rememberSaveable(playlist.id) { mutableStateOf(false) }
+    var filter by rememberSaveable(playlist.id) { mutableStateOf(SongFilter.All) }
     var query by rememberSaveable(playlist.id) { mutableStateOf("") }
     var statusNotice by remember(playlist.id) { mutableStateOf<String?>(null) }
     val saveCsv = rememberDocumentSave("text/csv") { result ->
@@ -917,8 +918,9 @@ internal fun NeteasePlaylistDetailScreen(
     var showMissingExpanded by remember(playlist.id) { mutableStateOf(false) }
     var syncNonce by remember(playlist.id) { mutableStateOf(0) }
     var syncing by remember(playlist.id) { mutableStateOf(false) }
-    var remoteEntries by remember(playlist.id) { mutableStateOf<List<SyncedPlaylistEntry>?>(null) }
-    var remoteSummary by remember(playlist.id) { mutableStateOf<SyncedPlaylistSummary?>(null) }
+    var completeEntries by remember(playlist.id, LocalListSession.current) { mutableStateOf(!isLive) }
+    var remoteEntries by remember(playlist.id, LocalListSession.current) { mutableStateOf<List<SyncedPlaylistEntry>?>(null) }
+    var remoteSummary by remember(playlist.id, LocalListSession.current) { mutableStateOf<SyncedPlaylistSummary?>(null) }
     var remoteSyncedAtMs by remember(playlist.id) { mutableStateOf(playlist.syncedAtMs) }
     var canManage by remember(playlist.id, isLive) { mutableStateOf(!isLive) }
     val rules = remember(playlist.id) { LibraryRules() }
@@ -1044,7 +1046,10 @@ internal fun NeteasePlaylistDetailScreen(
                                 sourceKey = if (byName) "" else srcKey,
                                 origin = if (byName) "" else originRaw,
                                 why = e.optString("why").ifBlank { null },
-                                track = builtTrack,
+                                track = builtTrack?.copy(
+                                    restricted = e.optBoolean("restricted") || (onlineObj ?: trackObj)?.optBoolean("restricted") == true,
+                                    dead = e.optString("dead").ifBlank { (onlineObj ?: trackObj)?.optString("dead").orEmpty() },
+                                ),
                             ),
                         )
                     }
@@ -1052,6 +1057,9 @@ internal fun NeteasePlaylistDetailScreen(
             } }
             if (parsedEntries.isNotEmpty() || entriesArr != null) {
                 remoteEntries = parsedEntries
+                completeEntries = entriesArr != null && entriesArr.length() == parsedEntries.size &&
+                    (sumObj?.optInt("total", parsedEntries.size) ?: root.optInt("total", parsedEntries.size)) == parsedEntries.size &&
+                    (0 until entriesArr.length()).all { entriesArr.optJSONObject(it)?.has("state") == true }
             }
             if (sumObj != null) {
                 remoteSummary = SyncedPlaylistSummary(
@@ -1079,22 +1087,21 @@ internal fun NeteasePlaylistDetailScreen(
     val effectiveSummary = remoteSummary ?: playlist.summary
 
     val k = query.trim().lowercase()
-    val filteredEntries = remember(effectiveEntries, onlyLibrary, k, sortByTitle) {
+    val filtered = filter != SongFilter.All || k.isNotEmpty()
+    val filteredEntries = remember(effectiveEntries, filter, k, sortByTitle) {
         val base = effectiveEntries.filter { e ->
-            (!onlyLibrary || e.state == "library") &&
+            filter.accepts(e.state == "library", e.playable()) &&
                 (k.isEmpty() || "${e.title} ${e.artist} ${e.album}".lowercase().contains(k) || PinyinSearch.matches(e.title, k))
         }
         if (sortByTitle) TitleOrder.sorted(base) { it.title } else base
     }
-    val playableEntries = remember(filteredEntries) {
-        filteredEntries.filter { it.state != "missing" || it.why != null }
+    val visibleEntries = remember(filteredEntries, filtered) {
+        if (filtered) filteredEntries else filteredEntries.filter { it.state != "missing" || it.why != null }
     }
-    val missingEntries = remember(filteredEntries) {
-        filteredEntries.filter { it.state == "missing" && it.why == null }
+    val missingEntries = remember(filteredEntries, filtered) {
+        if (filtered) emptyList() else filteredEntries.filter { it.state == "missing" && it.why == null }
     }
-    val playableTracks = remember(playableEntries) {
-        playableEntries.mapNotNull { it.track }
-    }
+    val playableTracks = remember(visibleEntries) { visibleEntries.filter { it.playable() }.mapNotNull { it.track } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -1174,14 +1181,10 @@ internal fun NeteasePlaylistDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (online != null && !onlyLibrary) {
-                            AcquireAll(effectiveEntries.filter { it.state == "online" && it.why.isNullOrBlank() }.mapNotNull { it.track })
-                        }
-                        DownloadCollection(playableTracks, label = "下载曲库歌曲")
-                        val playCount = if (onlyLibrary) effectiveSummary.library else (effectiveSummary.library + effectiveSummary.online)
+                        val playCount = playableTracks.size
                         if (playCount > 0 && playableTracks.isNotEmpty()) {
                             PwaButton(
-                                text = if (onlyLibrary) "播放这 $playCount 首" else "播放全部 $playCount 首",
+                                text = if (filtered) "播放这 $playCount 首" else "播放全部 $playCount 首",
                                 kind = PwaBtnKind.Primary,
                                 icon = TfIcon.Play,
                                 onClick = {
@@ -1190,20 +1193,18 @@ internal fun NeteasePlaylistDetailScreen(
                                 },
                             )
                         }
+                        fun acquireRows(items: List<SyncedPlaylistEntry>) = items.map {
+                            AcquireSong(it.track, it.state, it.title, it.artist, it.album,
+                                !it.why.isNullOrBlank() || it.state == "missing" && it.ref.startsWith("lib:"))
+                        }
+                        CollectionMore(playlist.id, shownName, remember(effectiveEntries) { acquireRows(effectiveEntries) },
+                            if (filtered) remember(filteredEntries) { acquireRows(filteredEntries) } else null, completeEntries)
                         if (shuffling && playCount > 0 && playableTracks.isNotEmpty()) PwaButton(
                             text = if (online?.kind == "artist") "按热度" else "按顺序",
                             kind = PwaBtnKind.Quiet,
                             small = true,
                             onClick = { app?.playbackController?.playInOrder(playableTracks, playlist.id) },
                         )
-                        if (effectiveSummary.library > 0 && effectiveSummary.library < effectiveSummary.library + effectiveSummary.online) {
-                            PwaButton(
-                                text = if (onlyLibrary) "看全部" else "只看曲库有的",
-                                kind = PwaBtnKind.Quiet,
-                                small = true,
-                                onClick = { onlyLibrary = !onlyLibrary },
-                            )
-                        }
                         if (online == null && canSyncNetease) PwaButton(
                             text = if (syncing) "正在刷新…" else "现在刷新",
                             enabled = !syncing,
@@ -1230,7 +1231,7 @@ internal fun NeteasePlaylistDetailScreen(
                             },
                         )
                         if (!LocalListening.current && effectiveSummary.library < effectiveSummary.total) {
-                            PwaButton("导出曲库没有的", kind = PwaBtnKind.Quiet, small = true, onClick = {
+                            PwaButton(if (filtered) "导出整份缺歌" else "导出曲库没有的", kind = PwaBtnKind.Quiet, small = true, onClick = {
                                 saveCsv("$shownName-缺歌.csv") {
                                     val id = URLEncoder.encode(playlist.id, "UTF-8").replace("+", "%20")
                                     AdminApiHelper.requestBytes(app, "GET", "/api/lists/$id/missing.csv").getOrThrow()
@@ -1239,7 +1240,7 @@ internal fun NeteasePlaylistDetailScreen(
                         }
                         if (effectiveSummary.total > 0) {
                             var exporting by remember { mutableStateOf(false) }
-                            PwaButton("导出", kind = PwaBtnKind.Quiet, small = true, onClick = { exporting = true })
+                            PwaButton(if (filtered) "导出整份" else "导出", kind = PwaBtnKind.Quiet, small = true, onClick = { exporting = true })
                             if (exporting) PlaylistExportDialog(app, playlist.id, shownName) { exporting = false }
                         }
                         if (online == null && canSyncNetease) PwaButton(
@@ -1287,25 +1288,24 @@ internal fun NeteasePlaylistDetailScreen(
             syncError?.takeIf { it.isNotBlank() }?.let { error -> item(key = "ne_sync_error") {
                 ListMessage("上次刷新没成，先用着之前同步的", error)
             } }
-            val deadCount = effectiveEntries.count { it.why != null }
-            if (deadCount > 0) {
-                item(key = "ne_dead") {
-                    SkippedSongs(deadCount)
-                }
+            if (effectiveEntries.isNotEmpty()) item(key = "ne_scope") {
+                SongFilters(filter, filteredEntries.size, if (completeEntries) "全部" else "本页") { filter = it }
             }
-
             if (effectiveSummary.total > 30) {
                 item(key = "ne_filter") {
                     CatalogFilterBar(query = query, onQueryChange = { query = it }, placeholder = "在这里面找")
                 }
             }
 
-            keyedItemsIndexed(playableEntries, "ne_e", SyncedPlaylistEntry::ref) { idx, entry ->
+            if (!reading && readError == null && filteredEntries.isEmpty()) item(key = "ne_empty") {
+                EmptyState(filter.empty)
+            }
+            keyedItemsIndexed(visibleEntries, "ne_e", SyncedPlaylistEntry::ref) { idx, entry ->
                 SyncedEntryRow(
                     entry = entry,
                     isCurrent = entry.track?.id != null && entry.track.id == currentTrackId,
                     busy = rowPlayback.waiting == entry.ref,
-                    failed = rowPlayback.failed(entry.ref),
+                    failed = rowPlayback.failed(entry.ref) || !entry.playable(),
                     onClick = {
                         val trackIdx = playableTracks.indexOfFirst { it === entry.track }
                         if (trackIdx >= 0) {
@@ -1488,6 +1488,8 @@ private fun SummaryMeterBar(summary: SyncedPlaylistSummary) {
         }
     }
 }
+
+internal fun SyncedPlaylistEntry.playable() = state != "missing" && why.isNullOrBlank() && track?.canStart() == true
 
 @Composable
 private fun SyncedEntryRow(
@@ -1800,7 +1802,7 @@ internal fun LibraryCatalogScreen(
                 item(key = "cat_songs_download") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
                         if (songs.items.isNotEmpty() && !songs.loading) QueueTool("播放本页") { onPlayQueue(songs.items, -1) }
-                        DownloadCollection(catalog = songs, label = "下载整份曲库")
+                        DownloadCollection(catalog = songs)
                     }
                 }
                 songs.error?.let { item(key = "cat_songs_error") { ListMessage(it, failed = true) { PwaButton("重试", small = true, onClick = songs::retry) } } }
@@ -2303,6 +2305,15 @@ internal fun PlaylistDetailScreen(
                                 },
                             )
                         }
+                        if (!loadingTracks) {
+                            fun acquireRows(items: List<Track>) = items.map {
+                                val entry = rows[it] ?: it.asEntryRow()
+                                AcquireSong(it, entry.state, blocked = entry.why.isNotBlank() ||
+                                    entry.state == "missing" && entry.ref.startsWith("lib:"), byName = entry.byName)
+                            }
+                            CollectionMore(listGuid, displayName, remember(sortedTracks, entriesRevision) { acquireRows(sortedTracks) },
+                                if (query.isBlank()) null else remember(filteredTracks, entriesRevision) { acquireRows(filteredTracks) })
+                        }
                     }
                     if (resumeTrack != null) {
                         FlowRow(
@@ -2387,9 +2398,6 @@ internal fun PlaylistDetailScreen(
                 }
             }
 
-            if (!loadingTracks && filteredTracks.isNotEmpty()) item(key = "pl_download") {
-                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载歌单" else "下载筛选结果")
-            }
             if (failedCount > 0) item(key = "pl_dead") { SkippedSongs(failedCount) }
             if (effectiveTracks.size > 30) {
                 item(key = "pl_filter") {
@@ -3223,7 +3231,7 @@ internal fun ArtistDetailScreen(
                     )
                     BatchSelectButton(selection, filteredTracks)
                 }
-                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载全部" else "下载筛选结果")
+                DownloadCollection(filteredTracks)
                 if (tracks.size > 30) {
                     CatalogFilterBar(
                         query = query,

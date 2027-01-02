@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import com.trackferry.nativeapp.TrackFerryApp
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.design.GlassLayer
 import com.trackferry.nativeapp.design.glass
 import com.trackferry.nativeapp.design.errorInk
@@ -150,21 +151,16 @@ internal fun rememberFavoriteAction(app: TrackFerryApp, session: NetworkReposito
 
 /** 歌曲菜单里的「转存到曲库」。同一首还在提交时不重复发，别的歌照常。 */
 @Composable
-internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository.ListSession): (Track) -> Unit {
-    val sending = remember { mutableSetOf<Any>() }
+internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository.ListSession, transfers: AcquireTransfers? = null): (Track) -> Unit {
+    val sending = remember(session) { mutableSetOf<Any>() }
     return { track ->
         val song = listOf(track.id, track.title, track.artist)
         if (sending.add(song)) app.writeScope.launch {
             try {
                 playbackResult {
-                    val item = JSONObject().put("title", track.title).put("artist", track.artist).put("album", track.album)
-                    if (track.sourceKey != "missing") item.put("key", track.id.removePrefix("online:"))
-                    session.request("POST", "/api/acquire/tasks", JSONObject().put("songs", JSONArray().put(item)))
-                        .getJSONArray("tasks").getJSONObject(0)
+                    submitSingle(session, AcquireSong(track, if (track.sourceKey == "missing") "missing" else "online"))
                 }.onSuccess {
-                    if (!session.current()) return@onSuccess
-                    val (ok, message) = acquireSubmission(track.title, it)
-                    if (ok) app.playbackStore.showSuccess(message) else app.playbackStore.setErrorMessage(message)
+                    if (session.current()) app.singleReceipt(track.title, it, transfers)
                 }.onFailure { if (session.current()) app.playbackStore.setErrorMessage(it.message ?: "转存提交失败") }
             } finally { sending.remove(song) }
         }
@@ -211,10 +207,12 @@ internal class PlaylistWrite(
     private val sources: Map<String, String>,
     private val autoScan: Boolean?,
 ) {
+    private val batch = if (!single && tracks.all { it.libraryNumber() != null }) session.playlistBatch(tracks) else null
+
     suspend fun submit(ids: List<String>, previous: WriteResults? = null): Boolean {
         if (!session.current()) return false
         val reply = playbackResult {
-            app.networkRepository.addTracksToPlaylists(ids, tracks, session, single, sources)
+            batch?.submit(ids) ?: app.networkRepository.addTracksToPlaylists(ids, tracks, session, single, sources)
         }.getOrElse { e ->
             WriteResults(ids.map { WriteTarget(it, "", "unconfirmed", e.message ?: "未收到有效的写入结果") })
         }

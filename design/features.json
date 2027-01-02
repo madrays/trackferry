@@ -44,15 +44,15 @@
     },
     {
       "id": "queue.download", "surface": "queue", "when": "localEligible", "term": "local",
-      "required": [],
+      "required": ["phone"],
       "omit": {"web": "网页只预取，不保存离线副本", "tv": "普通电视不管理离线歌曲"},
-      "gap": {"phone": "已有整份下载，按钮仍叫「下载整份」", "car": "存歌上车还不能选播放队列", "windows": "完整队列只能存歌单或存档"}
+      "gap": {"car": "存歌上车还不能选播放队列", "windows": "完整队列只能存歌单或存档"}
     },
     {
       "id": "server.cache", "surface": "server", "when": "homeAdmin", "term": "server",
-      "required": ["web"],
+      "required": ["web", "phone"],
       "omit": {"tv": "配对端只管理本机缓存", "car": "配对端只管理本机存歌"},
-      "gap": {"phone": "音乐服务器开关仍叫「听过的存到本机」", "windows": "在线音源开关仍叫「听过的歌留一份」"}
+      "gap": {"windows": "在线音源开关仍叫「听过的歌留一份」"}
     }
   ]
 }

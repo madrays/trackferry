@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 import com.trackferry.nativeapp.data.libraryNumber
 import com.trackferry.nativeapp.model.Track
 
-internal const val selectionLimit = 2000
+internal const val selectionLimit = com.trackferry.nativeapp.data.playlistBatchSize
 
 /** 同一首歌可能在歌单里出现多次，加入时只取第一次，顺序跟着当前列表走。 */
 internal fun libraryRows(tracks: List<Track>): Map<Long, Track> = buildMap {
@@ -27,7 +27,7 @@ internal class TrackSelection(restored: LongArray? = null) {
     var paged by mutableStateOf(false)
         private set
     val count get() = selected.size
-    val full get() = count > 0 && count == minOf(total, selectionLimit)
+    val full get() = count > 0 && count == total
 
     fun save() = if (active) selected.toLongArray() else null
     fun contains(id: Long) = id in selected
@@ -66,28 +66,12 @@ internal class TrackSelection(restored: LongArray? = null) {
         total = 0
     }
 
-    /** 返回 false 表示触及上限，调用处按单选或全选提示。 */
-    fun toggle(id: Long): Boolean {
-        if (!active || id !in rows) return true
-        selected = when {
-            id in selected -> selected - id
-            count >= selectionLimit -> return false
-            else -> selected + id
-        }
-        return true
+    fun toggle(id: Long) {
+        if (!active || id !in rows) return
+        selected = if (id in selected) selected - id else selected + id
     }
 
-    fun toggleAll(): Boolean {
-        if (!active || full) {
-            selected = emptySet()
-            return true
-        }
-        val next = selected.toMutableSet()
-        for (id in rows.keys) {
-            if (next.size == selectionLimit) break
-            next.add(id)
-        }
-        selected = next
-        return total <= selectionLimit
+    fun toggleAll() {
+        selected = if (!active || full) emptySet() else rows.keys
     }
 }

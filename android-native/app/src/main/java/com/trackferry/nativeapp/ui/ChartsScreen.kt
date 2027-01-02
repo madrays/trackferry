@@ -99,6 +99,11 @@ import com.trackferry.nativeapp.model.ChartBoard
 import com.trackferry.nativeapp.model.PlayMode
 import com.trackferry.nativeapp.model.Track
 import com.trackferry.nativeapp.model.byName
+import com.trackferry.nativeapp.model.ChartItem
+import com.trackferry.nativeapp.player.canStart
+import com.trackferry.nativeapp.design.spec
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import com.trackferry.nativeapp.stage.CoverArtwork
 
 private data class ChartPlatformSpec(
@@ -115,7 +120,7 @@ private data class ChartPlatformSpec(
  * 3. 统计数字行 `.bd-stats`（在榜 / 曲库有 / 平台有）；
  * 4. 主操作行 `.bd-acts`（主操作「播放全榜 N 首 / 播放这 N 首」与次操作「存成歌单」）；
  * 5. 更新时间与说明 `.bd-when`（含 QQ 音乐提示与存成歌单成功反馈）；
- * 6. 纯文字底划线过滤 Tab `.bd-filter`（「全榜」/「只看曲库有的」）+ 榜单歌曲行 `.bd-row`。
+ * 6. 按曲库归属与播放资格筛选。
  */
 /** 现在选中的设备是不是在随机放。只盯这一样，进度走动时页面不重画。 */
 @Composable
@@ -162,7 +167,7 @@ fun ChartsScreen(
     var selectedPlatformKey by remember(owner) { mutableStateOf(platforms.firstOrNull { it.key == last.substringBefore('/') }?.key ?: platforms.first().key) }
     var selectedKey by remember(owner) { mutableStateOf(last.substringAfter('/', "")) }
     var selectedBoardIdx by remember(owner) { mutableIntStateOf(0) }
-    var onlyLibrary by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(SongFilter.All) }
     val scope = androidx.compose.runtime.key(selectedPlatformKey, selectedBoardIdx, selectedKey, active, session) { rememberCoroutineScope() }
     var savedNotice by remember(scope) { mutableStateOf<String?>(null) }
     var savedList by remember(scope) { mutableStateOf<Pair<String, com.trackferry.nativeapp.model.Playlist>?>(null) }
@@ -298,16 +303,14 @@ fun ChartsScreen(
     val byNameCount = activeBoard?.summary?.byName
         ?: if (!activePlatform.playsDirectly) (totalCount - libraryHitCount).coerceAtLeast(0) else 0
     val missingCount = activeBoard?.summary?.missing ?: 0
-    val visibleItems = remember(activeBoard, onlyLibrary, libraryTrackIds) {
-        val all = activeBoard?.items.orEmpty()
-        if (!onlyLibrary) all
-        else all.filter {
-            it.state != "missing" && (it.state == "library" || it.track.id in libraryTrackIds || it.track.sourceKey == "library")
-        }
+    fun ChartItem.inLibrary() = state == "library" || (activeBoard?.completeEntries == false || !isLive) &&
+        state != "missing" && (track.id in libraryTrackIds || track.sourceKey == "library")
+    val visibleItems = remember(activeBoard, filter, libraryTrackIds) {
+        activeBoard?.items.orEmpty().filter { filter.accepts(it.inLibrary(), it.playable()) }
     }
     val rowPlayback = rememberEntryPlayback("$selectedPlatformKey:$selectedBoardIdx:${activeBoard?.key}", app?.playbackStore?.state)
     val playableVisible = remember(visibleItems) {
-        visibleItems.filterNot { it.state == "missing" || it.track.sourceKey == "missing" }
+        visibleItems.filter { it.playable() }
     }
     val playableTracks = remember(playableVisible) { playableVisible.map { it.track } }
     val dimIconFilter = remember {
@@ -450,7 +453,7 @@ fun ChartsScreen(
                                         selectedPlatformKey = spec.key
                                         selectedKey = ""
                                         selectedBoardIdx = 0
-                                        onlyLibrary = false
+                                        filter = SongFilter.All
                                         savedNotice = null
                                         boardError = null
                                     },
@@ -500,7 +503,7 @@ fun ChartsScreen(
                     if (boardIndex == idx && boardError != null) retryTick++
                     selectedKey = boards.getOrNull(idx)?.key.orEmpty()
                     selectedBoardIdx = idx
-                    onlyLibrary = false
+                    filter = SongFilter.All
                     savedNotice = null
                     boardError = null
                 },
@@ -531,7 +534,6 @@ fun ChartsScreen(
                 Spacer(Modifier.height(DesignTokens.Layout.spaceXlDp))
 
                 // 4. 主操作按钮行 `.bd-acts`，沿用曲库的播放和次要操作。
-                val deadCount = remember(activeBoard) { activeBoard.items.count { !it.why.isNullOrBlank() } }
                 FlowRow(
                     itemVerticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth(),
@@ -539,7 +541,7 @@ fun ChartsScreen(
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                 ) {
                     val playLabel = when {
-                        onlyLibrary -> "播放这 ${playableVisible.size} 首"
+                        filter != SongFilter.All -> "播放这 ${playableVisible.size} 首"
                         playableVisible.size < totalCount -> "播放 ${playableVisible.size} 首"
                         else -> "播放全榜 ${playableVisible.size} 首"
                     }
@@ -564,14 +566,15 @@ fun ChartsScreen(
                         onClick = { app?.playbackController?.playInOrder(playableTracks) },
                     )
 
-                    if (!onlyLibrary) {
-                        AcquireAll(
-                            playableVisible.filter { it.state == "online" && it.why.isNullOrBlank() }.map { it.track },
-                        )
+                    fun acquireRows(items: List<ChartItem>) = items.map {
+                        AcquireSong(it.track, it.state, blocked = !it.why.isNullOrBlank() || it.state == "missing" && it.ref.startsWith("lib:"))
                     }
+                    CollectionMore("chart:$selectedPlatformKey:${activeBoard.key}", activeBoard.boardName,
+                        remember(activeBoard) { acquireRows(activeBoard.items) },
+                        if (filter != SongFilter.All) remember(visibleItems) { acquireRows(visibleItems) } else null, activeBoard.completeEntries)
 
                     PwaButton(
-                        text = if (saving) "正在存…" else "存成歌单",
+                        text = if (saving) "正在存…" else if (filter == SongFilter.All) "存成歌单" else "全榜存成歌单",
                         small = true,
                         enabled = !saving,
                         onClick = {
@@ -615,7 +618,7 @@ fun ChartsScreen(
                     activeBoard.key.isNotBlank() && libraryHitCount < totalCount
                 ChartWhen(
                     text = listOf(activeBoard.platform, activeBoard.updatedLabel).filter { it.isNotBlank() }.joinToString(" · "),
-                    link = if (canExport) "导出曲库没有的" else null,
+                    link = if (canExport) "导出全榜缺歌" else null,
                     onLink = {
                         val id = URLEncoder.encode("chart:$selectedPlatformKey:${activeBoard.key}", "UTF-8").replace("+", "%20")
                         saveCsv("${activeBoard.boardName}-缺歌.csv") {
@@ -630,13 +633,6 @@ fun ChartsScreen(
                 if (!activePlatform.playsDirectly) {
                     ChartWhen("QQ 音乐的歌这里放不了：曲库没有的，按歌名到开着的平台上找。")
                 }
-                if (deadCount > 0) {
-                    ChartWhen("$deadCount 首刚试过放不了（多是会员歌，别家也没有），放的时候自动跳过，半天后再试；点一下去搜别的版本。")
-                }
-                if (missingCount > deadCount) {
-                    ChartWhen("${missingCount - deadCount} 首在开着的音源上都没找到，放的时候跳过；点一下去搜。")
-                }
-
                 if (loadingBoard && activeBoard.items.isEmpty() && boardError.isNullOrBlank()) {
                     LoadingState(title = "正在读取榜单…")
                 } else if (!savedNotice.isNullOrBlank() || !boardError.isNullOrBlank() || loadingBoard) {
@@ -695,23 +691,7 @@ fun ChartsScreen(
 
                 Spacer(Modifier.height(DesignTokens.Layout.spaceLgDp))
 
-                // 6. 纯文字底划线过滤 Tab `.bd-filter`（「全榜」/「只看曲库有的」）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space4xlDp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ChartUnderlineFilterTab(
-                        label = "全榜",
-                        selected = !onlyLibrary,
-                        onClick = { onlyLibrary = false },
-                    )
-                    ChartUnderlineFilterTab(
-                        label = "只看曲库有的",
-                        selected = onlyLibrary,
-                        onClick = { onlyLibrary = true },
-                    )
-                }
+                SongFilters(filter, visibleItems.size, if (activeBoard.completeEntries) "全榜" else "本页") { filter = it }
 
                 Spacer(Modifier.height(DesignTokens.Layout.space2xlDp))
 
@@ -780,7 +760,7 @@ fun ChartsScreen(
             }
 
             if (activeBoard != null) {
-                if (visibleItems.isEmpty()) {
+                if (visibleItems.isEmpty() && !loadingBoard && boardError.isNullOrBlank()) {
                     item(key = "charts_empty") {
                         Box(
                             modifier = Modifier
@@ -789,7 +769,7 @@ fun ChartsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (onlyLibrary) "这张榜上的歌，曲库里一首都还没有。" else "没有。",
+                                text = filter.empty,
                                 color = palette.ink3,
                                 fontSize = DesignTokens.TypeSize.body,
                             )
@@ -802,11 +782,11 @@ fun ChartsScreen(
                         contentType = { _, _ -> "chart_row" },
                     ) { idx, item ->
                                 val isPlaying = item.track.id == currentTrackId
-                                val isMissing = item.state == "missing" || item.track.sourceKey == "missing"
-                                val inLibrary = !isMissing && (item.state == "library" || item.track.id in libraryTrackIds || item.track.sourceKey == "library")
+                                val isMissing = !item.playable()
+                                val inLibrary = item.inLibrary()
                                 val rankText = item.rank.toString().padStart(2, '0')
                                 val rowKey = "${item.rank}:${item.track.id}"
-                                val isFailed = !item.why.isNullOrBlank() || rowPlayback.failed(rowKey)
+                                val isFailed = !item.why.isNullOrBlank() || !item.track.canStart() && item.state != "missing" || rowPlayback.failed(rowKey)
                                 val faded = if (isMissing || isFailed) 0.4f else 1f
                                 val searchText = listOf(item.track.title, item.track.artist).filter { it.isNotBlank() }.joinToString(" ")
                                 val rankColor = when {
@@ -993,10 +973,40 @@ private fun BoardStatItem(
     }
 }
 
+internal enum class SongFilter(val label: String, val empty: String) {
+    All("全部", "没有匹配的歌曲"),
+    Library("在库", "没有曲库歌曲"),
+    Missing("只看缺歌", "没有匹配的缺歌"),
+    Playable("只看可播", "没有可播放的歌曲");
+
+    fun accepts(library: Boolean, playable: Boolean) = when (this) {
+        All -> true
+        Library -> library
+        Missing -> !library
+        Playable -> playable
+    }
+}
+
+internal fun ChartItem.playable() = state != "missing" && why.isNullOrBlank() && track.canStart()
+
+@Composable
+internal fun SongFilters(filter: SongFilter, count: Int, all: String, choose: (SongFilter) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.gutterDp),
+        verticalAlignment = Alignment.CenterVertically) {
+        for (option in SongFilter.entries) {
+            val label = if (option == SongFilter.All) all else option.label
+            ChartUnderlineFilterTab(label, filter == option, option.name) { choose(option) }
+        }
+        Text("$count 首", color = LocalPalette.current.ink2, fontSize = DesignTokens.TypeSize.caption)
+    }
+}
+
 @Composable
 private fun ChartUnderlineFilterTab(
     label: String,
     selected: Boolean,
+    key: String,
     onClick: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -1012,13 +1022,15 @@ private fun ChartUnderlineFilterTab(
         fontSize = DesignTokens.TypeSize.folderNote,
         lineHeight = DesignTokens.TypeSize.folderNote * 1.6f,
         modifier = Modifier
-            .clickable(onClick = onClick)
+            .spec("songs.filter.$key")
+            .semantics { this.selected = selected }
+            .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick)
             .drawBehind {
                 if (!selected) return@drawBehind
                 val h = DesignTokens.Layout.space2xsDp.toPx()
-                drawRect(line, topLeft = Offset(0f, size.height), size = Size(size.width, h))
+                drawRect(line, topLeft = Offset(0f, size.height - h), size = Size(size.width, h))
             }
-            .padding(vertical = DesignTokens.Layout.space2xsDp),
+            .padding(vertical = DesignTokens.Layout.spaceMdDp),
     )
 }
 
