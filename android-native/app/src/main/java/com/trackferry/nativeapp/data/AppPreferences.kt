@@ -218,6 +218,20 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putLong("lyric_offset_ms", offsetMs.coerceIn(-60_000L, 60_000L)).apply()
     }
 
+    val fadeMillis = kotlinx.coroutines.flow.MutableStateFlow(prefs.getInt("song_fade_ms", 0).coerceIn(0, 8000))
+    fun saveFadeMillis(value: Int) {
+        val ms = value.coerceIn(0, 8000)
+        if (ms == fadeMillis.value) return
+        prefs.edit().putInt("song_fade_ms", ms).apply()
+        fadeMillis.value = ms
+    }
+
+    val normalizeVolume = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("normalize_volume", false))
+    fun saveNormalizeVolume(enabled: Boolean) {
+        prefs.edit().putBoolean("normalize_volume", enabled).apply()
+        normalizeVolume.value = enabled
+    }
+
     val keepPlayerAwake = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("player_keep_awake", false))
 
     fun saveKeepPlayerAwake(enabled: Boolean) {

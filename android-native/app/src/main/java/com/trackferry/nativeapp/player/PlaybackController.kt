@@ -21,8 +21,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.trackferry.audio.MusicExtractors
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -91,6 +89,25 @@ class PlaybackController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences by lazy { AppPreferences(context) }
+    internal val normalizeVolume get() = preferences.normalizeVolume
+    internal fun setNormalizeVolume(enabled: Boolean) {
+        preferences.saveNormalizeVolume(enabled)
+        if (enabled) store.state.value.currentTrack?.let { loadGain(player?.currentMediaItem, it) }
+    }
+
+    private fun loadGain(media: MediaItem?, track: Track) {
+        if (!normalizeVolume.value || store.state.value.outputTargetId != "local" || media?.mediaId != track.id) return
+        val item = media.localConfiguration?.tag as? AudioItem ?: return
+        if (item.requested) return
+        val repo = activeNetworkRepository()?.takeUnless { it.isOffline } ?: return
+        val session = repo.ListSession()
+        item.requested = true
+        scope.launch {
+            val tech = repo.fetchSongTech(track, gain = true).getOrNull()
+            if (session.current()) item.serverGain = tech?.replayLevel() ?: 1f
+        }
+    }
+
     internal val listening by lazy { ListeningSession(context.filesDir, this, scope) }
     internal val nextAudio = audioCacheManager?.let {
         NextAudio(scope, store, it, preferences, ::activeNetworkRepository,
@@ -107,7 +124,16 @@ class PlaybackController(
         lastProgressReportWallMs = 0L
     }
 
-    private var player: ExoPlayer? = null
+    @Volatile private var player: ExoPlayer? = null
+    internal var sessionPlayerChanged: ((ExoPlayer) -> Unit)? = null
+    internal val fadeMillis get() = preferences.fadeMillis
+    internal fun setFadeMillis(ms: Int) {
+        if (ms != fadeMillis.value) fadeJob?.cancel()
+        preferences.saveFadeMillis(ms)
+    }
+    private var fadeJob: Job? = null
+    private var triedFade: Any? = null
+    internal var fadePlayer: () -> ExoPlayer = { createPlayer(focus = false) }
     private var preferDownloads = false
     private var catalogJob: Job? = null
     internal val loadingLibrary get() = catalogJob?.isActive == true
@@ -153,6 +179,7 @@ class PlaybackController(
     /** 取流中或等待断线续播时，ExoPlayer 可能还没开始监听拔出事件。 */
     internal fun onAudioOutputRemoved() {
         scope.launch {
+            fadeJob?.cancel()
             nextAudio?.withdraw()
             audioOutputRevision++
             val s = store.state.value
@@ -220,12 +247,14 @@ class PlaybackController(
     }
 
     private fun confirmedHere() {
-        if (heardOccurrence == occurrence || installedOccurrence != occurrence) return
+        if (installedOccurrence != occurrence) return
         val state = store.state.value
         val track = state.currentTrack ?: return
         if (state.outputTargetId != "local" || track.id != activeTrackId || track.id != player?.currentMediaItem?.mediaId) return
+        loadGain(player?.currentMediaItem, track)
+        if (heardOccurrence == occurrence) return
         heardOccurrence = occurrence
-        val token = player?.currentMediaItem?.localConfiguration?.tag as? NextMedia.Token
+        val token = player?.currentMediaItem?.localConfiguration?.tag as? AudioItem
         token?.entry?.let { audioCacheManager?.markPlayed(it) }
         if (listening.active) listening.heard(track, occurrence) else repository.recordPlayHistory(track, "本机")
         confirmedSearch(track)
@@ -233,13 +262,40 @@ class PlaybackController(
     }
 
     // The installed item owns the decision. Repeating the same song creates a new occurrence.
-    private object RejectedOriginal
-    private fun MediaItem?.usesCompatibility() = this?.localConfiguration?.tag === RejectedOriginal
+    private fun MediaItem?.usesCompatibility() = (this?.localConfiguration?.tag as? AudioItem)?.compatible == true
 
     private fun Track.extendedOriginal(): Boolean {
         if (libraryNumber() == null) return false
         val format = qualityLabel.substringBefore(' ').lowercase()
         return format == "wma" || format in LocalFormats.supported
+    }
+
+    private fun adoptNext(nextAudio: NextAudio, exo: ExoPlayer, next: NextMedia) {
+        audioCacheManager?.playingFile(exo, next.file.absolutePath.takeUnless { next.temporary })
+        val file = nextAudio.startPlayback(next.track.takeIf { next.temporary }, next.quality)
+        playRequest++
+        listening.songChanged()
+        occurrence = ++nextOccurrence
+        installedOccurrence = occurrence
+        activeTrackId = next.track.id
+        activeQualityKey = next.quality
+        localCopy.value = next.track.id.takeIf { next.mp3 }
+        preloadedUri = next.item.localConfiguration?.uri.takeIf { next.temporary }
+        networkStream = false
+        interrupted = null
+        listening.saveTransition {
+            store.selectTrackAt(next.index, autoPlay = exo.playWhenReady, autoAdvance = true)
+            if (next.temporary && file != next.file) {
+                prepareAndPlay(next.track, 0L, autoPlay = exo.playWhenReady, retryAfterPreloadError = true)
+                return@saveTransition
+            }
+            store.setBuffering(exo.playbackState == Player.STATE_BUFFERING)
+            val position = exo.currentPosition.coerceAtLeast(0L)
+            store.reconcileClock(position, exo.duration.takeIf { it > 0L }, isPlaying = exo.playWhenReady)
+            if (exo.isPlaying) confirmedHere() else store.holdClock(position)
+            reportPlaylistProgressIfActive(finished = false, force = true)
+        }
+        pushWidgetState(force = true)
     }
 
     private val playerListener = object : Player.Listener {
@@ -254,36 +310,14 @@ class PlaybackController(
                 // 原曲已结束，下一项又被撤销，两项都不能再播。停止后清空，按最新队列和定时处理曲终。
                 exo.stop()
                 exo.clearMediaItems()
+                audioCacheManager?.playingFile(exo, null)
                 if (state.outputTargetId == "local" && state.isPlaying && installedOccurrence == occurrence)
                     handleTrackEnded()
                 return
             }
             // 自动切换通常没有 isPlaying 的边沿。先接管文件和条目，再发布进度、历史和系统媒体信息。
             exo.removeMediaItem(0)
-            val file = nextAudio.startPlayback(next.track.takeIf { next.temporary }, next.quality)
-            playRequest++
-            listening.songChanged()
-            occurrence = ++nextOccurrence
-            installedOccurrence = occurrence
-            activeTrackId = next.track.id
-            activeQualityKey = next.quality
-            localCopy.value = next.track.id.takeIf { next.mp3 }
-            preloadedUri = mediaItem.localConfiguration?.uri.takeIf { next.temporary }
-            networkStream = false
-            interrupted = null
-            listening.saveTransition {
-                store.selectTrackAt(next.index, autoPlay = exo.playWhenReady, autoAdvance = true)
-                if (next.temporary && file != next.file) {
-                    prepareAndPlay(next.track, 0L, autoPlay = exo.playWhenReady, retryAfterPreloadError = true)
-                    return@saveTransition
-                }
-                store.setBuffering(exo.playbackState == Player.STATE_BUFFERING)
-                val position = exo.currentPosition.coerceAtLeast(0L)
-                store.reconcileClock(position, exo.duration.takeIf { it > 0L }, isPlaying = exo.playWhenReady)
-                if (exo.isPlaying) confirmedHere() else store.holdClock(position)
-                reportPlaylistProgressIfActive(finished = false, force = true)
-            }
-            pushWidgetState(force = true)
+            adoptNext(nextAudio, exo, next)
         }
 
         // 旧服务端和升级前的下载有时已经是兼容版本，按实际选中的音轨显示。
@@ -301,7 +335,7 @@ class PlaybackController(
             // 同一轮回调里，先收到通知的监听器可能已经暂停。只认播放器此刻的状态。
             val exo = player ?: return
             if (isPlaying != exo.isPlaying) return
-            if (!isPlaying) nextAudio?.interrupt()
+            if (!isPlaying) { fadeJob?.cancel(); nextAudio?.interrupt() }
             if (store.state.value.outputTargetId != "local") return
             if (isPlaying) {
                 if (listening.checkDeadline() || installedOccurrence != occurrence ||
@@ -320,6 +354,7 @@ class PlaybackController(
             if (store.state.value.outputTargetId != "local") return
             // 耳机拔出、音频焦点丢失或锁屏/通知栏切播控时，同步取消待恢复任务与加载并校正 UI 播放态
             if (!playWhenReady) {
+                fadeJob?.cancel()
                 cancelPendingRecovery()
                 playRequest++
                 loadJob?.cancel()
@@ -378,13 +413,14 @@ class PlaybackController(
                 if (fallback != null) {
                     // 保留同一播放条目和播放意愿。改用单独的键，避免缓存再次送回坏原件。
                     val at = exo.currentPosition.coerceAtLeast(0L)
-                    val copy = item.buildUpon().setUri(audio.url(fallback).toString()).setTag(RejectedOriginal)
+                    val copy = item.buildUpon().setUri(audio.url(fallback).toString()).setTag(AudioItem(compatible = true))
                         .setCustomCacheKey("${item.mediaId}@@${audio.cacheQuality}")
                         .setMimeType(MimeTypes.AUDIO_MPEG).build()
                     preloadedUri = null
                     networkStream = true
                     localCopy.value = item.mediaId
                     exo.setMediaItem(copy, at)
+                    audioCacheManager?.playingFile(exo, null)
                     exo.prepare()
                     return
                 }
@@ -882,6 +918,7 @@ class PlaybackController(
     internal fun getOrCreatePlayer(): ExoPlayer = ensurePlayer()
 
     internal fun onServiceDestroyed() {
+        sessionPlayerChanged = null
         serviceStarted = false
         controllerFuture = null
     }
@@ -917,6 +954,7 @@ class PlaybackController(
 
     /** 供锁屏 / 通知栏 / 蓝牙耳机通过 MediaSession 直接触发暂停（与 App 内按钮同源）。 */
     internal fun pauseFromSession() {
+        fadeJob?.cancel()
         catalogJob?.cancel()
         cancelPendingRecovery()
         playRequest++
@@ -936,6 +974,7 @@ class PlaybackController(
     }
 
     private fun releasePreload() {
+        player?.let { audioCacheManager?.playingFile(it, null) }
         nextAudio?.startPlayback(null, activeQualityKey)
         preloadedUri = null
         networkStream = false
@@ -943,6 +982,7 @@ class PlaybackController(
 
     fun attachExternalPlayer(exoPlayer: ExoPlayer) {
         if (player === exoPlayer) return
+        fadeJob?.cancel()
         nextAudio?.withdraw()
         val oldPlayer = player
         oldPlayer?.let {
@@ -963,23 +1003,38 @@ class PlaybackController(
         dsp.attachToSession(exoPlayer.audioSessionId)
     }
 
-    private fun ensurePlayer(): ExoPlayer {
-        player?.let { return it }
+    private fun ensurePlayer(): ExoPlayer = player ?: createPlayer(focus = true).also { exo ->
+        bindPlayer(exo)
+        applyEffectiveVolume()
+    }
+
+    private fun bindPlayer(exo: ExoPlayer) {
+        player = exo
+        exo.addListener(playerListener)
+        exo.addAnalyticsListener(AudioDiag.analytics)
+        dsp.attachToSession(exo.audioSessionId)
+    }
+
+    private fun createPlayer(focus: Boolean): ExoPlayer {
+        var created: ExoPlayer? = null
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val renderers = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean) =
-                DefaultAudioSink.Builder(context)
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean): SpectrumSink {
+                val processor = TrackFerryPcmProcessor(dsp) { normalizeVolume.value }
+                val output = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
-                    .setAudioProcessors(arrayOf(TrackFerryPcmProcessor(dsp)))
-                    .build().let { SpectrumSink(it, store) }
+                    .setAudioProcessors(arrayOf(processor))
+                    .build()
+                return SpectrumSink(output, store, processor) { created != null && player === created }
+            }
         }
         val builder = ExoPlayer.Builder(context, renderers)
             .setLoadControl(AudioLoadControl { networkStream && nextAudio?.settings?.value?.weakNetwork == true })
-            .setAudioAttributes(audioAttributes, true)
+            .setAudioAttributes(audioAttributes, focus)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
 
@@ -991,21 +1046,13 @@ class PlaybackController(
                 audioCacheManager = audioCacheManager,
                 tokenProvider = tokenProvider,
             )
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
-                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(dsFactory.createDataSource()) }, MusicExtractors()))
+            builder.setMediaSourceFactory(AudioItemSource { LocalFormats.wrap(dsFactory.createDataSource()) })
         } else {
             val plain = androidx.media3.datasource.DefaultDataSource.Factory(context)
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
-                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(plain.createDataSource()) }, MusicExtractors()))
+            builder.setMediaSourceFactory(AudioItemSource { LocalFormats.wrap(plain.createDataSource()) })
         }
 
-        val exo = builder.build()
-        exo.addListener(playerListener)
-        exo.addAnalyticsListener(AudioDiag.analytics)
-        player = exo
-        applyEffectiveVolume()
-        dsp.attachToSession(exo.audioSessionId)
-        return exo
+        return builder.build().also { created = it }
     }
 
     /** 诊断用：音频链路完整快照（输出设备、AudioTrack、均衡器真实参数、系统音效）。 */
@@ -1908,6 +1955,7 @@ class PlaybackController(
     private fun withinTrack(ms: Long, durationMs: Long) = ms.coerceIn(0L, durationMs.coerceAtLeast(100L) - 50L)
 
     fun seekTo(targetMs: Long) {
+        fadeJob?.cancel()
         nextAudio?.withdraw()
         nextAudio?.interrupt()
         store.commitScrub(targetMs)
@@ -2255,7 +2303,7 @@ class PlaybackController(
         }
     }
 
-    // 本机播放音量完全交给系统实体音量键控制（对齐 Web 端 here.ts），ExoPlayer 始终满幅直出
+    // 常态音量交给系统，只有两首重叠时临时改变两路比例。
     private fun effectiveTargetVolume(): Float = 1f
 
     private fun applyEffectiveVolume() {
@@ -2268,6 +2316,7 @@ class PlaybackController(
         compatible: Boolean = takingOverFrom == null && installedOccurrence == occurrence &&
             activeTrackId == track.id && player?.currentMediaItem.usesCompatibility(),
     ) {
+        fadeJob?.cancel()
         nextAudio?.withdraw()
         nextAudio?.interrupt()
         interrupted = null
@@ -2346,7 +2395,7 @@ class PlaybackController(
 
             val mp3 = audio?.wmaMp3 == true || cachedLocal?.quality == LibraryAudio.WMA_MP3_CACHE
             val mediaItem = track.musicItem(mediaUri, cachedLocal?.quality ?: cacheQuality, mp3,
-                if (compatible) RejectedOriginal else null)
+                AudioItem(compatible = compatible))
 
             if (takingOverFrom != null && store.state.value.outputTargetId != takingOverFrom) return@launch
             activeTrackId = if (takingOverFrom == null) track.id else null
@@ -2361,6 +2410,7 @@ class PlaybackController(
             preloadedUri = mediaUri.takeIf { preloaded != null }
             networkStream = mediaUri.scheme == "http" || mediaUri.scheme == "https"
             exo.setMediaItem(mediaItem)
+            audioCacheManager?.playingFile(exo, cachedLocal?.filePath)
             // 仅沙盒合成音用播放器循环。真实音频由自动衔接或列表曲终驱动。
             exo.repeatMode = if (synthMode) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
             exo.prepare()
@@ -2443,6 +2493,75 @@ class PlaybackController(
     private var lastTickWallMs = System.currentTimeMillis()
     private var lastWidgetKey = ""
 
+    /** 只为已经备好的本地文件开启第二路。交接前始终保留 Media3 原来的自动衔接。 */
+    private fun stageFade(next: NextMedia, request: Long) {
+        val audio = nextAudio ?: return
+        val old = next.player
+        val token = next.item.localConfiguration?.tag ?: return
+        val duration = old.duration
+        val window = minOf(fadeMillis.value.toLong(), duration / 2)
+        if (window <= 0 || duration - old.currentPosition > window + 5000L ||
+            fadeJob?.isActive == true || triedFade === token || next.track.id == activeTrackId) return
+        triedFade = token
+        fadeJob = scope.launch {
+            val incoming = try { fadePlayer() } catch (_: Exception) { return@launch }
+            var adopted = false
+            try {
+                // 只有准备好的下一首可以参与混音。准备失败仍走原来的曲终逻辑。
+                val overlap = try {
+                    incoming.volume = 0f
+                    incoming.setMediaItem(next.item)
+                    incoming.prepare()
+                    while (true) {
+                        if (audio.prepared !== next || player !== old || !old.isPlaying || next.entered ||
+                            playRequest != request || installedOccurrence != occurrence || !store.state.value.isPlaying) return@launch
+                        val remaining = duration - old.currentPosition
+                        if (remaining < 150L || incoming.playerError != null ||
+                            listening.sleepPlan.value?.matchesEnd("local", occurrence) == true ||
+                            listening.until.value.let { it > 0L && it <= System.currentTimeMillis() + remaining }) return@launch
+                        if (incoming.playbackState == Player.STATE_READY && incoming.duration > 0 &&
+                            remaining <= minOf(window, incoming.duration / 2)) break
+                        delay((remaining - window).coerceIn(20L, 200L))
+                    }
+                    incoming.play()
+                    if (!incoming.isPlaying || !next.owns(incoming.currentMediaItem)) return@launch
+                    duration - old.currentPosition
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { return@launch }
+                if (!audio.takeForFade(next, occurrence)) return@launch
+
+                // 新曲从此唯一拥有队列、时钟、媒体键和历史，旧曲只剩一段不再接收命令的尾音。
+                adopted = true
+                old.removeListener(playerListener)
+                old.removeAnalyticsListener(AudioDiag.analytics)
+                old.setAudioAttributes(old.audioAttributes, false)
+                incoming.setAudioAttributes(incoming.audioAttributes, true)
+                bindPlayer(incoming)
+                sessionPlayerChanged?.invoke(incoming)
+                adoptNext(audio, incoming, next)
+                val version = playRequest
+                while (player === incoming && playRequest == version && old.isPlaying && incoming.isPlaying &&
+                    store.state.value.isPlaying && store.state.value.outputTargetId == "local") {
+                    // 用两路播放头而非墙钟推进。暂停、拖动或切歌时立即收掉尾音。
+                    val elapsed = maxOf(incoming.currentPosition, old.currentPosition - (duration - overlap))
+                    val fraction = (elapsed.toFloat() / overlap).coerceIn(0f, 1f)
+                    old.volume = 1f - fraction
+                    incoming.volume = fraction
+                    if (fraction >= 1f) break
+                    delay(16L)
+                }
+            } finally {
+                if (adopted) {
+                    old.volume = 0f
+                    if (player === incoming) applyEffectiveVolume()
+                    old.release()
+                    audioCacheManager?.playingFile(old, null)
+                    audioCacheManager?.preloads?.releaseTail()
+                } else incoming.release()
+            }
+        }
+    }
+
     private fun startClockLoop() {
         clockJob?.cancel()
         clockJob = scope.launch {
@@ -2482,6 +2601,10 @@ class PlaybackController(
                             nextAudio?.stage(exo, occurrence, actualDur - nextPos, preferDownloads) {
                                 player === exo && request == playRequest && installedOccurrence == occurrence &&
                                     listening.sleepPlan.value?.matchesEnd("local", occurrence) != true
+                            }
+                            nextAudio?.prepared?.let { next ->
+                                if (normalizeVolume.value) loadGain(next.item, next.track)
+                                if (fadeMillis.value > 0) stageFade(next, request)
                             }
                         }
                     } else {
@@ -2592,6 +2715,7 @@ class PlaybackController(
     }
 
     fun release() {
+        fadeJob?.cancel()
         nextAudio?.withdraw()
         listening.clearPhoneTimer()
         catalogJob?.cancel()
@@ -2605,8 +2729,8 @@ class PlaybackController(
         dsp.release()
         player?.removeListener(playerListener)
         player?.release()
-        player = null
         releasePreload()
+        player = null
     }
 }
 

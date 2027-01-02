@@ -10,6 +10,7 @@ import coil.ImageLoaderFactory
 import com.trackferry.nativeapp.data.AppPreferences
 import com.trackferry.nativeapp.data.AudioCacheManager
 import com.trackferry.nativeapp.data.NetworkRepository
+import com.trackferry.nativeapp.data.localOwner
 import com.trackferry.nativeapp.data.SandboxAudioGenerator
 import com.trackferry.nativeapp.data.SandboxRepository
 import com.trackferry.nativeapp.data.SwitchingRepository
@@ -200,6 +201,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
             else if (previous.isLocalPlayer || restart) networkRepository.resumeHomeControl()
             playbackController.listening.bind(me, base, ::sameAccount)
             if (!sameAccount()) return@withContext false
+            me.localOwner()?.let { avatars.bind(it) }
             _currentMe.value = me
             _identityError.value = me.userId == 0L
             if (me.userId > 0) {
@@ -243,6 +245,8 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     @Volatile
     private var foreground = false
+    internal val avatars by lazy { com.trackferry.nativeapp.data.LocalAvatars(this) }
+    internal val downloadFollows by lazy { com.trackferry.nativeapp.data.DownloadFollows(this) }
 
     /** 封面和接口共用一个客户端，令牌与明文限制才管得到图片请求。 */
     override fun newImageLoader(): ImageLoader =
@@ -443,6 +447,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 }
         }
 
+        downloadFollows.watch(appScope)
         watchNetwork()
         checkRoute(syncAfter = true)
     }
@@ -502,6 +507,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 override fun onAvailable(network: Network) = changed()
                 override fun onLost(network: Network) = changed()
                 private fun changed() {
+                    downloadFollows.refresh()
                     audioCacheManager.preloads.cancelWriter()
                     checkRoute(delayMs = NETWORK_SETTLE_MS)
                 }
@@ -509,7 +515,10 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
                 private var unmetered: Boolean? = null
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     val free = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    if (unmetered != free) audioCacheManager.preloads.cancelWriter()
+                    if (unmetered != free) {
+                        audioCacheManager.preloads.cancelWriter()
+                        downloadFollows.refresh()
+                    }
                     unmetered = free
                 }
             })
@@ -518,6 +527,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
 
     fun setForeground(value: Boolean) {
         foreground = value
+        downloadFollows.foreground(value)
         if (value) checkRoute()
     }
 
@@ -660,6 +670,7 @@ class TrackFerryApp : Application(), ImageLoaderFactory {
         val addressChanged = prev.lanUrl != config.lanUrl || prev.wanUrl != config.wanUrl
         if (accountChanged || modeChanged || addressChanged) audioCacheManager.preloads.clear()
         if (accountChanged || modeChanged) {
+            if (prev.deviceToken.isNotBlank() && config.deviceToken.isBlank()) avatars.forget()
             networkRepository.setHomeControlAllowed(false)
             playbackController.listening.detach()
             _currentMe.value = if (config.isSandboxMode) ClientMeInfo() else ClientMeInfo.Unconfirmed

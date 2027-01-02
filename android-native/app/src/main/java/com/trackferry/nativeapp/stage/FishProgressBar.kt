@@ -2,7 +2,10 @@ package com.trackferry.nativeapp.stage
 
 import android.animation.ValueAnimator
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -202,33 +205,34 @@ fun FishProgressBar(
                 .pointerInput(durationMs, blockedReason, tabActive) {
                     if (!tabActive) return@pointerInput
                     if (blockedReason != null || durationMs <= 0L) return@pointerInput
-                    fun target(x: Float) = ((x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) * durationMs).toLong()
-                    var last: Long? = null
-                    try {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                last = target(offset.x).also { begin(it) }
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                // 起拖时 offset 已含越过阈值的位移，按手指绝对位置定位，避免再加一次。
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                            ?: return@awaitEachGesture
+                        val width = size.width.coerceAtLeast(1).toFloat()
+                        val height = size.height.coerceAtLeast(1).toFloat()
+                        var x = down.position.x
+                        var finger = x
+                        // 只缩放新移动的距离。竖直移开或回到轨道时，已选的时间不变。
+                        fun move(position: Offset): Long {
+                            val distance = kotlin.math.abs(position.y - height / 2) / height
+                            val speed = 1f / (1f + (distance - 0.5f).coerceAtLeast(0f) * 3f).coerceAtMost(16f)
+                            x = (x + (position.x - finger) * speed).coerceIn(0f, width)
+                            finger = position.x
+                            return (x / width * durationMs).toLong()
+                        }
+                        var last = move(first.position)
+                        begin(last)
+                        var finished = false
+                        try {
+                            finished = horizontalDrag(first.id) { change ->
                                 change.consume()
-                                last = target(change.position.x).also { update(it) }
-                            },
-                            onDragEnd = {
-                                val to = last
-                                last = null
-                                if (to != null) commit(to)
-                            },
-                            onDragCancel = {
-                                if (last != null) {
-                                    last = null
-                                    cancelScrub()
-                                }
-                            },
-                        )
-                    } finally {
-                        // 换曲、切换输出或离开页面时，手势协程也可能直接取消。
-                        if (last != null) cancelScrub()
+                                last = move(change.position)
+                                update(last)
+                            }
+                        } finally {
+                            if (finished) commit(last) else cancelScrub()
+                        }
                     }
                 },
             contentAlignment = Alignment.Center,

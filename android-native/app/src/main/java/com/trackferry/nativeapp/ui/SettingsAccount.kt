@@ -155,7 +155,9 @@ internal fun MyAccountCard(
         footer = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp)) {
                 if (known) {
-                    SettingKeyValueRow("显示名", me.displayName + if (me.isAdmin) "" else "（由管理员修改）")
+                    val display = me.displayName + if (me.isAdmin) "" else "（由管理员修改）"
+                    if (app == null) SettingKeyValueRow("显示名", display)
+                    else AccountAvatar(app, me) { Text(display, color = palette.ink, fontSize = DesignTokens.TypeSize.body) }
                     if (me.username.isNotBlank()) SettingKeyValueRow("用户名", me.username)
                 }
                 state.message?.let { (ok, text) ->

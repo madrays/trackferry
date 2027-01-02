@@ -90,6 +90,7 @@ import com.trackferry.nativeapp.ui.RootTab
 import com.trackferry.nativeapp.ui.SearchScreen
 import com.trackferry.nativeapp.ui.UpdateDialog
 import org.json.JSONObject
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -109,6 +110,66 @@ import kotlin.math.abs
 class SpecParityTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cameraDenialLeavesTheAddressEditableAndDoesNotConnect() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<TrackFerryApp>()
+        var requested = false
+        val permissions = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+                override fun <I, O> onLaunch(requestCode: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                    input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                    requested = input == android.Manifest.permission.CAMERA
+                    dispatchResult(requestCode, false)
+                }
+            }
+        }
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides permissions) {
+                    com.trackferry.nativeapp.ui.ConnectScreen(app)
+                }
+            }
+        }
+        val field = rule.onNodeWithContentDescription("服务端地址").performScrollTo()
+        field.performTextInput("127.0.0.1")
+        val scan = rule.onNodeWithTag("connect.scan", true)
+        assertTrue(scan.fetchSemanticsNode().boundsInRoot.bottom <= field.fetchSemanticsNode().boundsInRoot.top)
+        rule.onNodeWithText("扫码填入").performScrollTo().performClick()
+        assertTrue(requested)
+        field.performTextInput(":18561")
+        rule.onNodeWithText("127.0.0.1:18561").assertExists()
+        assertTrue(app.serverConfig.value.deviceToken.isEmpty())
+        assertTrue(app.serverConfig.value.lanUrl.isEmpty())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun localAudioControlsAreIndependentAlignedAndReachable() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<TrackFerryApp>()
+        val controller = app.playbackController
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                com.trackferry.nativeapp.ui.EqSheetContent(app.audioDsp.eqState.value, {}, { _, _ -> })
+            }
+        }
+        assertEquals(0, controller.fadeMillis.value)
+        assertFalse(controller.normalizeVolume.value)
+        val gain = rule.onNodeWithTag("eq.normalize").assertIsDisplayed()
+        val fade = rule.onNodeWithTag("eq.fade", true).assertIsDisplayed()
+        assertTrue(gain.fetchSemanticsNode().boundsInRoot.bottom <= fade.fetchSemanticsNode().boundsInRoot.top)
+        gain.performClick()
+        assertTrue(controller.normalizeVolume.value)
+        val slider = rule.onNodeWithContentDescription("切歌淡化")
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(3251f) }
+        assertEquals(3500, controller.fadeMillis.value)
+        gain.performClick()
+        assertFalse(controller.normalizeVolume.value)
+        assertEquals(3500, controller.fadeMillis.value)
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        assertEquals(0, controller.fadeMillis.value)
+    }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)

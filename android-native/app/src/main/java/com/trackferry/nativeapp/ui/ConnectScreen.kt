@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -109,21 +110,21 @@ fun ConnectScreen(app: TrackFerryApp) {
         error = null
     }
 
-    ConnectShell {
+    ConnectShell(choosing = current == null) {
         notice?.let { ConnectHint(it, bad = true) }
         if (current != null && current.baseUrl.toHttpUrlOrNull()?.let(ServerGate::isPublicCleartext) == true) {
             ConnectHint(PUBLIC_HTTP_WARNING, bad = true)
         }
         when {
             current == null -> {
-                ConnectTitle("连接服务端", "TrackFerry 装在 NAS 或电脑上，手机要先连上它。")
+                ConnectTitle("连接服务端", "")
                 found.forEach { item ->
                     ConnectServerRow(name = item.name, address = item.baseUrl, enabled = !busy) {
                         address = item.baseUrl
                         open(item.baseUrl)
                     }
                 }
-                if (found.isEmpty()) ConnectHint("正在找同一 Wi-Fi 下的服务端，也可以直接填地址。")
+                if (found.isEmpty()) ConnectHint("正在查找同一 Wi-Fi 下的服务端…")
                 ConnectField(
                     label = "服务端地址",
                     value = address,
@@ -131,6 +132,7 @@ fun ConnectScreen(app: TrackFerryApp) {
                     placeholder = "192.168.1.10:18561",
                     keyboardType = KeyboardType.Uri,
                     onDone = { open(address) },
+                    action = { ScanAddress(found, !busy, { address = it; error = null }, { error = it }) },
                 )
                 error?.let { ConnectHint(it, bad = true) }
                 ConnectButton(if (busy) "正在连接…" else "连接", enabled = !busy && address.isNotBlank()) { open(address) }
@@ -259,11 +261,11 @@ private fun phoneName(): String {
 }
 
 @Composable
-private fun ConnectShell(content: @Composable ColumnScope.() -> Unit) {
+private fun ConnectShell(choosing: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalPalette.current
     Box(modifier = Modifier.fillMaxSize().background(
         androidx.compose.ui.graphics.Brush.verticalGradient(listOf(palette.waterTop, palette.bg, palette.waterBot)),
-    ), contentAlignment = Alignment.BottomCenter) {
+    ), contentAlignment = if (choosing) Alignment.Center else Alignment.BottomCenter) {
         Column(
             modifier = Modifier
                 .systemBarsPadding()
@@ -297,7 +299,7 @@ private fun ConnectTitle(title: String, lead: String) {
             lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
             fontWeight = FontWeight.SemiBold,
         )
-        Text(lead, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyLineHeight)
+        if (lead.isNotBlank()) Text(lead, color = palette.ink2, fontSize = DesignTokens.TypeSize.body, lineHeight = DesignTokens.TypeSize.bodyLineHeight)
     }
 }
 
@@ -339,11 +341,15 @@ private fun ConnectField(
     keyboardType: KeyboardType = KeyboardType.Text,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
     onDone: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(DesignTokens.Layout.dockBottomMarginDp)
     Column {
-        Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = palette.ink2, fontSize = DesignTokens.TypeSize.caption, modifier = Modifier.weight(1f))
+            action?.invoke()
+        }
         Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
         Box(
             modifier = Modifier

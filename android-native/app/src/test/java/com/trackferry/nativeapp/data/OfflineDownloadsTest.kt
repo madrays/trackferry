@@ -38,6 +38,21 @@ class OfflineDownloadsTest {
         assertEquals(listOf("2", "6", "2"), attempts)
     }
 
+    @Test fun explicitOriginalKeepsItsQualityOnRetryAndDoesNotChangeTheNextRequest() = runBlocking {
+        val requests = mutableListOf<DownloadRequest>()
+        val work = OfflineDownloads(this) {
+            requests.add(it)
+            if (requests.size == 1) error("断线")
+        }
+        val pinned = setOf("1", "2")
+        assertEquals(1, work.enqueue(listOf(song("1"), song("2")), pinned, setOf("1")))
+        val failure = withTimeout(5000) { work.state.first { it.failed.isNotEmpty() } }.failed.single()
+        assertTrue(failure.original)
+        work.enqueue(listOf(failure.track, song("3")), pinned, setOf(failure.track.id))
+        withTimeout(5000) { work.state.first { it.active == null } }
+        assertEquals(listOf("1" to true, "1" to true, "3" to false), requests.map { it.id to it.original })
+    }
+
     @Test fun sustainedOutageParksRemainingDownloadsUntilRetry() = runBlocking {
         var offline = true
         val completed = mutableListOf<String>()
@@ -54,6 +69,25 @@ class OfflineDownloadsTest {
         withTimeout(5_000) { work.state.first { it.active == null && it.waiting == 0 } }
         assertEquals((1..8).map { it.toString() }.toSet(), completed.toSet())
         assertEquals(8, completed.size)
+    }
+
+    @Test fun stoppingAutomaticWorkDoesNotCancelManualDownloadsOrRetryTheirFailures() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val attempts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val work = OfflineDownloads(this) {
+            attempts += it.id
+            if (it.id == "1") { started.complete(Unit); awaitCancellation() }
+            if (it.id == "3") error("已失败")
+        }
+        val selection = listOf(song("1"), song("2"), song("4"))
+        assertEquals(0, work.enqueue(selection, emptySet(), automatic = { false }))
+        assertEquals(2, work.enqueue(selection, setOf("4"), automatic = { true }))
+        withTimeout(5000) { started.await() }
+        work.enqueue(listOf(song("3")), emptySet())
+        work.cancelAutomatic()
+        withTimeout(5000) { work.state.first { it.active == null } }
+        assertEquals(listOf("1", "3"), attempts.toList())
+        assertEquals(0, work.enqueue(listOf(song("3")), emptySet(), automatic = { true }))
     }
 
     @Test fun cancellingAnAccountDropsPendingWork() = runBlocking {

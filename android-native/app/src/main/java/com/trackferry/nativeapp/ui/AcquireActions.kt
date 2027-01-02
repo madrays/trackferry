@@ -151,12 +151,18 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
     val session = LocalListSession.current ?: return
     val transfers = LocalTransfers.current
     if (all.isEmpty() || !AdminApiHelper.rememberIsLive(app)) return
+    fun range(entire: Boolean) = when {
+        filtered != null && !entire -> if (complete) "筛选结果" else "本页筛选结果"
+        !complete -> "本页"
+        id.startsWith("chart:") -> "全榜"
+        else -> ""
+    }
     if (transfers == null) {
-        DownloadCollection(remember(all, filtered) { (filtered ?: all).mapNotNull { it.track } })
+        DownloadCollection(remember(all, filtered) { collectionDownloads(filtered ?: all) }, range = range(false))
         return
     }
     var open by remember(session, id) { mutableStateOf(false) }
-    var download by remember(session, id) { mutableStateOf<List<Track>?>(null) }
+    var download by remember(session, id) { mutableStateOf<Pair<String, List<Track>>?>(null) }
     PwaButton("更多", { open = true }, PwaBtnKind.Quiet, small = true)
     if (open) {
         var entire by remember { mutableStateOf(false) }
@@ -193,12 +199,12 @@ internal fun CollectionMore(id: String, name: String, all: List<AcquireSong>, fi
                 CollectionActions(plan, allowed, transfers.busy, complete = complete,
                     onAcquire = { open = false; transfers.submit(name, source, plan) },
                     onSettings = { open = false; transfers.settings() },
-                    onDownload = { open = false; download = plan.downloads })
+                    onDownload = { open = false; download = range(entire) to plan.downloads })
             }
         }
     }
-    download?.let { songs ->
-        DownloadConfirmation(songs.size, { download = null }, { songs }) { app.saveOffline(it, session) }
+    download?.let { (label, songs) ->
+        DownloadConfirmation(songs.size, { download = null }, { songs }, range = label) { app.saveOffline(it, session) }
     }
 }
 

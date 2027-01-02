@@ -48,10 +48,11 @@ class AudioSeamTest {
         override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) { packets++ }
     }
 
-    private fun extract(name: String): Audio {
+    private fun extract(name: String, item: AudioItem? = null): Audio {
         val path = generateSequence(File("").absoluteFile) { it.parentFile }
             .map { it.resolve("native-core/testdata/seam/$name") }.first { it.exists() }
-        val extractor = MusicExtractors().createExtractors(Uri.fromFile(path), emptyMap()).first {
+        val factory = if (item == null) MusicExtractors() else ItemExtractors(item)
+        val extractor = factory.createExtractors(Uri.fromFile(path), emptyMap()).first {
             when (path.extension) {
                 "m4a" -> it.underlyingImplementation is Mp4Extractor
                 "mp3" -> it.underlyingImplementation is Mp3Extractor
@@ -71,6 +72,17 @@ class AudioSeamTest {
             extractor.release()
         }
         return audio
+    }
+
+    @Test fun eachDecodedFormatKeepsItsOwnGainWithoutChangingEncoderTrimming() {
+        for (ext in listOf("flac", "mp3", "m4a")) {
+            val item = AudioItem()
+            val raw = extract("0.$ext").format
+            val bound = extract("0.$ext", item).format
+            org.junit.Assert.assertSame(item, bound.customData)
+            assertEquals(raw.encoderDelay, bound.encoderDelay)
+            assertEquals(raw.encoderPadding, bound.encoderPadding)
+        }
     }
 
     // MediaCodec 不在宿主机运行。实际文件交给 Media3 解包，用带已知补白的 PCM 核对它的裁剪器。

@@ -34,6 +34,10 @@ private fun identities(key: String, title: String, artist: String): List<String>
     normalized(title).takeIf(String::isNotEmpty)?.let { "$it\u0000${normalized(artist)}" },
 )
 
+internal fun collectionDownloads(rows: List<AcquireSong>) = rows.mapNotNull { row ->
+    row.track?.takeIf { row.state == "library" && !row.blocked && it.downloadable }
+}.distinctBy { it.id }
+
 internal data class AcquirePlan(
     val songs: List<AcquireSong>, val downloads: List<Track>, val skipped: String,
     val ready: Boolean, val modern: Boolean, val upgrade: Boolean,
@@ -69,7 +73,7 @@ internal fun planAcquire(rows: List<AcquireSong>, overview: JSONObject): Acquire
         if (reason != null) skip[reason] = (skip[reason] ?: 0) + 1
         reason == null
     }
-    val downloads = rows.mapNotNull { row -> row.track?.takeIf { row.state == "library" && !row.blocked && it.downloadable } }.distinctBy { it.id }
+    val downloads = collectionDownloads(rows)
     val settings = overview.optJSONObject("settings")
     val modern = overview.optBoolean("batch_supported")
     return AcquirePlan(songs, downloads,

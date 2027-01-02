@@ -1199,6 +1199,7 @@ internal fun NeteasePlaylistDetailScreen(
                         }
                         CollectionMore(playlist.id, shownName, remember(effectiveEntries) { acquireRows(effectiveEntries) },
                             if (filtered) remember(filteredEntries) { acquireRows(filteredEntries) } else null, completeEntries)
+                        if (online == null) FollowDownloads(playlist.id, shownName)
                         if (shuffling && playCount > 0 && playableTracks.isNotEmpty()) PwaButton(
                             text = if (online?.kind == "artist") "按热度" else "按顺序",
                             kind = PwaBtnKind.Quiet,
@@ -2311,6 +2312,7 @@ internal fun PlaylistDetailScreen(
                                 AcquireSong(it, entry.state, blocked = entry.why.isNotBlank() ||
                                     entry.state == "missing" && entry.ref.startsWith("lib:"), byName = entry.byName)
                             }
+                            FollowDownloads(listGuid, displayName)
                             CollectionMore(listGuid, displayName, remember(sortedTracks, entriesRevision) { acquireRows(sortedTracks) },
                                 if (query.isBlank()) null else remember(filteredTracks, entriesRevision) { acquireRows(filteredTracks) })
                         }
@@ -2583,6 +2585,7 @@ internal fun FavoritesDetailScreen(
                             onClick = { onPlay(null) },
                         )
                     }
+                    FollowDownloads("favorites", "全部收藏")
                     if (tracks.isNotEmpty()) {
                         var favExportOpen by remember { mutableStateOf(false) }
                         val favApp = LocalContext.current.applicationContext as? TrackFerryApp

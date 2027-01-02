@@ -55,6 +55,7 @@ class SettingsFreshnessTest {
     private val release = CountDownLatch(1)
     private val calls = CopyOnWriteArrayList<String>()
     private val writes = CopyOnWriteArrayList<Pair<String, String>>()
+    @Volatile private var followed = """{"entries":[{"state":"library","track":{"id":52,"title":"山雨"}},{"state":"online","track":{"id":55}},{"state":"missing","track":{"id":56}}]}"""
     @Volatile private var acquireReady = false
 
     @Before fun setUp() {
@@ -68,6 +69,8 @@ class SettingsFreshnessTest {
             val body = when {
                 path == "/api/client/v1/ping" -> """{"server_id":"fake"}"""
                 path == "/api/client/v1/me" -> """{"user":{"id":1,"name":"管理员","role":"admin"},"can":{"settings":true},"server_id":"fake"}"""
+                path.startsWith("/api/client/v1/playlists/") -> followed
+                path == "/api/client/v1/download/64" -> { release.await(15, TimeUnit.SECONDS); "fLaC0123456789" }
                 path == "/api/playing" -> """{"single":true,"pool":"library","hours":3}"""
                 path == "/api/config/import" -> """{"applied_settings":3}"""
                 path == "/api/takeover/runs" -> """{"stream_ready":true,"runs":[]}"""
@@ -198,6 +201,91 @@ class SettingsFreshnessTest {
         val title = nodes.singleOrNull()?.config?.get(SemanticsProperties.Text)?.first()?.text
         phoneFeatures().check(id, nodes.size, title)
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test fun localAvatarSelectionDoesNotChangeFamilyBrandAndIsForgottenOnSignOut() {
+        val brand = com.trackferry.nativeapp.core.BrandCatalog.state.value
+        show { AccountAvatar(app, app.currentMe.value) { androidx.compose.material3.Text("管理员") } }
+        rule.onNodeWithTag("account.avatar").performClick()
+        rule.onNodeWithContentDescription("听歌小猫", useUnmergedTree = true).performClick()
+        until { app.avatars.read("fake:1")?.preset == "kitten" }
+        assertEquals(brand, com.trackferry.nativeapp.core.BrandCatalog.state.value)
+        assertEquals(0, count("PUT /api/brand"))
+        rule.runOnIdle { app.signOut() }
+        assertEquals(null, app.avatars.read("fake:1"))
+    }
+
+    @Test fun followChecksOnlyInForegroundAndPreservesOldCopiesWhenMembershipChanges() {
+        val follows = com.trackferry.nativeapp.data.DownloadFollows(app) { com.trackferry.nativeapp.player.PreloadAccess.Unmetered }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val job = follows.watch(scope)
+        try {
+            app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+            follows.set("fake:1", "favorites", "收藏")
+            assertTrue(follows.lists("fake:2").isEmpty() && follows.lists("other:1").isEmpty())
+            assertTrue(follows.lists("fake:1").containsKey("favorites"))
+            assertEquals(0, count("GET /api/client/v1/playlists/favorites"))
+            follows.foreground(true)
+            until { "52" in app.audioCacheManager.getPinnedTrackIds() }
+            followed = """{"entries":[{"state":"library","track":{"id":53,"title":"雨后"}}]}"""
+            follows.refresh()
+            until { "53" in app.audioCacheManager.getPinnedTrackIds() }
+            follows.removed("fake:1", "53")
+            app.audioCacheManager.removePinned("53", "320")
+            val before = count("GET /api/client/v1/playlists/favorites")
+            followed = """{"entries":[{"state":"library","track":{"id":53}},{"state":"library","track":{"id":54}}]}"""
+            follows.refresh()
+            until { count("GET /api/client/v1/playlists/favorites") > before && "54" in app.audioCacheManager.getPinnedTrackIds() }
+            follows.set("fake:1", "favorites", null)
+            assertTrue(follows.lists("fake:1").isEmpty())
+            assertEquals(setOf("52", "54"), app.audioCacheManager.getPinnedTrackIds())
+        } finally { job.cancel() }
+    }
+
+    @Test fun chartDownloadWithoutTransferRightsHonorsFilterAndBlockedEntries() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+        val song = librarySong
+        val selection = listOf(AcquireSong(song, "library"), AcquireSong(song, "library"),
+            AcquireSong(song.copy(id = "44"), "library", blocked = true), AcquireSong(song.copy(id = "45"), "missing"))
+        show { CollectionMore("chart:demo:hot", "示例榜", selection + AcquireSong(song.copy(id = "43"), "library"), selection) }
+        rule.onNodeWithText(FeatureTerms.LOCAL).performClick()
+        rule.onNodeWithTag("downloads.confirm", true).assertExists()
+        rule.onNodeWithText("开始下载", useUnmergedTree = true).performClick()
+        until { count("GET /api/client/v1/download/42") == 1 && app.networkRepository.offlineDownloads.state.value.active == null }
+        assertEquals(1, calls.count { "/download/" in it })
+        assertEquals(0, count("GET /api/acquire"))
+    }
+
+    @Test fun removingTheOldBitrateDoesNotCancelAnOriginalInFlight() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320, wifiOnlyLosslessDownload = false))
+        val repo = app.networkRepository
+        val song = librarySong.copy(id = "64", qualityLabel = "FLAC")
+        val cache = app.audioCacheManager
+        val old = cache.putLocalFile(song.id, ByteArray(16), "192", isPinned = true)
+        kotlinx.coroutines.runBlocking {
+            repo.queueDownloads(listOf(song), repo.ListSession(), setOf(song.id))
+        }
+        until { count("GET /api/client/v1/download/64") == 1 }
+        repo.removeDownload(song.id, "192")
+        until { !old.exists() }
+        assertTrue(repo.offlineDownloads.contains(song.id))
+        release.countDown()
+        until { repo.offlineDownloads.state.value.active == null }
+        assertEquals(mapOf("original" to true), cache.pinnedVersions(song.id, "flac"))
+    }
+
+    @Test fun choosingTheOriginalOnlyOverridesThisDownload() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320, wifiOnlyLosslessDownload = false))
+        show {
+            TrackMenuSheetContent(librarySong, emptyList(), PlaybackSnapshot(), onDismiss = {},
+                onSelectTarget = {}, onPlayNow = {}, onPlayNext = {}, onAddToTail = {}, onAddToPlaylist = {},
+                onViewAlbum = {}, onViewArtist = {})
+        }
+        rule.onNodeWithText("原文件").performScrollTo().performClick()
+        until { calls.any { "/download/42?" in it && "quality=original" in it } }
+        assertEquals(QualityTier.High320, app.serverConfig.value.lanQuality)
+        until { app.networkRepository.offlineDownloads.state.value.failed.singleOrNull()?.original == true }
+        assertTrue("42" !in app.audioCacheManager.getPinnedTrackIds())
     }
 
     @Test fun featureSongActionsSendToDistinctDestinations() {

@@ -183,6 +183,36 @@ class PlaybackInteractionsTest {
         rule.runOnIdle { assertTrue(!requested) }
     }
 
+    @Test fun movingAwayFromTheTrackOnlySlowsNewHorizontalMotion() {
+        val previews = mutableListOf<Long>()
+        val commits = mutableListOf<Long>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Night) {
+                FishProgressBar(0L, 100_000L, false, false, { previews += it }, { previews += it },
+                    { commits += it }, progressLabel = "进度")
+            }
+        }
+        val bar = rule.onNodeWithContentDescription("进度")
+        bar.performTouchInput { down(Offset(width * 0.3f, centerY)) }
+        rule.runOnIdle { assertTrue(previews.isEmpty() && commits.isEmpty()) }
+        bar.performTouchInput { moveTo(center) }
+        val start = rule.runOnIdle { previews.last() }
+        bar.performTouchInput {
+            moveTo(Offset(centerX, centerY - height * 3))
+            moveTo(Offset(width * 0.6f, centerY - height * 3))
+            moveTo(Offset(width * 0.6f, centerY))
+        }
+        val fine = rule.runOnIdle {
+            assertTrue(commits.isEmpty())
+            (previews.last() - start).also { assertTrue(it in 1L..4_000L) }
+        }
+        bar.performTouchInput { moveTo(Offset(width * 0.7f, centerY)); up() }
+        rule.runOnIdle {
+            assertTrue(commits.single() - start - fine > fine * 4)
+            assertEquals(previews.last(), commits.single())
+        }
+    }
+
     @Test fun dragUsesFingerPositionAndCommitsOnlyOnRelease() {
         val commits = mutableListOf<Long>()
         var cancelled = 0

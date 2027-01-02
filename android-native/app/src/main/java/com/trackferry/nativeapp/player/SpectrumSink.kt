@@ -15,13 +15,18 @@ import kotlin.math.sin
 
 /** 只旁读解码器送给原音频链的 PCM。播放线程不做频谱计算，也不改缓冲区位置。 */
 @UnstableApi
-internal class SpectrumSink(sink: AudioSink, private val store: PlaybackStore) : ForwardingAudioSink(sink) {
+internal class SpectrumSink(
+    sink: AudioSink, private val store: PlaybackStore, private val processor: TrackFerryPcmProcessor? = null,
+    private val active: () -> Boolean = { true },
+) : ForwardingAudioSink(sink) {
     private var format: Format? = null
     private var lastPts = C.TIME_UNSET
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
         format = inputFormat.takeIf { it.sampleMimeType == MimeTypes.AUDIO_RAW }
+        processor?.gain = replayGain(format?.metadata)
+        processor?.item = format?.customData as? AudioItem
         clear()
     }
 
@@ -30,20 +35,20 @@ internal class SpectrumSink(sink: AudioSink, private val store: PlaybackStore) :
         if (presentationTimeUs != lastPts) {
             lastPts = presentationTimeUs
             val pcm = format
-            if (pcm != null) store.spectrumWindow?.append(pcm, buffer, presentationTimeUs)
+            if (pcm != null && active()) store.spectrumWindow?.append(pcm, buffer, presentationTimeUs)
         }
         return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
     }
 
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val at = super.getCurrentPositionUs(sourceEnded)
-        if (at != AudioSink.CURRENT_POSITION_NOT_SET) store.spectrumWindow?.playoutUs = at
+        if (at != AudioSink.CURRENT_POSITION_NOT_SET && active()) store.spectrumWindow?.playoutUs = at
         return at
     }
 
     private fun clear() {
         lastPts = C.TIME_UNSET
-        store.spectrumWindow?.clear()
+        if (active()) store.spectrumWindow?.clear()
     }
 
     override fun flush() { clear(); super.flush() }

@@ -57,7 +57,7 @@ internal fun Track.sessionArtworkUri(): Uri {
 
 /**
  * 真实后台媒体播放服务：
- * - Media3 `MediaLibraryService` + 全进程唯一 `ExoPlayer`；
+ * - Media3 `MediaLibraryService` + 当前曲目的 `ExoPlayer`；
  * - 通过 `SessionForwardingPlayer` 完整代理锁屏、通知栏、蓝牙耳机与车载方向盘的「上一首 / 下一首 / 进度拖动 / 播放暂停」；
  * - 通过 `TrackFerryArtworkBitmapLoader` 携带 Bearer Token 加载高清真实封面（无图时自动生成 TrackFerry 水花艺术封面）；
  * - 耳机拔出自动暂停（`setHandleAudioBecomingNoisy(true)`）与音频焦点自动管理；
@@ -74,7 +74,7 @@ class TrackFerryPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as TrackFerryApp
-        // 直接复用 PlaybackController 持有的全进程唯一 ExoPlayer，杜绝双实例幽灵声道
+        // 淡化交接只切换同一媒体会话的控制对象，退场曲目不再接收媒体键。
         val exo = app.playbackController.getOrCreatePlayer()
         player = exo
         val catalog = LibraryCallback(app)
@@ -94,6 +94,10 @@ class TrackFerryPlaybackService : MediaLibraryService() {
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(TrackFerryArtworkBitmapLoader(app, bitmapExecutor))
             .build()
+        app.playbackController.sessionPlayerChanged = { current ->
+            mediaLibrarySession?.setPlayer(SessionForwardingPlayer(current, app, catalog))
+            player = current
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {

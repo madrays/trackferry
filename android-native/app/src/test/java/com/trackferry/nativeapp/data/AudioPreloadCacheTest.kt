@@ -59,6 +59,24 @@ class AudioPreloadCacheTest {
         override fun source(): BufferedSource = bytes
     }
 
+    @Test fun originalChecksTheActualFileAndRemovingItKeepsAnotherQuality() = runBlocking {
+        val previous = cache.putLocalFile("7", "old".toByteArray(), "192", isPinned = true)
+        val url = request.url.newBuilder().setQueryParameter("quality", "original").build().toString()
+        response = { audio(data = "ID3", type = "audio/flac") }
+        assertTrue(cache.downloadTrack("7", url, originalFormat = "flac").isFailure)
+        assertEquals(listOf("192"), cache.pinnedQualities("7"))
+        response = { audio(data = "fLaC0123456789", type = "audio/flac") }
+        val saved = cache.downloadTrack("7", url, originalFormat = "flac").getOrThrow()
+        assertEquals(1, cache.cacheStats.value.pinnedTrackCount)
+        assertEquals(true, cache.pinnedVersions("7", "flac")["original"])
+        assertEquals(false, cache.pinnedVersions("7", "wma")["original"])
+        assertTrue(cache.downloadTrack("7", url, originalFormat = "wma").isFailure)
+        cache.removePinned("7", "original")
+        assertFalse(saved.exists())
+        assertTrue(previous.isFile)
+        assertEquals(setOf("7"), cache.getPinnedTrackIds())
+    }
+
     @Test fun fullFilesAreReusedAndPlayingBytesCountTowardsTheLimit() = runBlocking {
         val pinned = cache.putLocalFile("8", "pinned".toByteArray(), "192", isPinned = true)
         cache.preload(key, request, 10) { true }
@@ -81,6 +99,22 @@ class AudioPreloadCacheTest {
         assertNull(cache.preloads.startPlayback(other))
         assertFalse(playing.exists())
         assertEquals(setOf("8"), cache.getPinnedTrackIds())
+    }
+
+    @Test fun oldPreloadSurvivesClearUntilTheFadeEnds() = runBlocking {
+        cache.preload(key, request, 16) { true }
+        val old = checkNotNull(cache.preloads.startPlayback(key))
+        val next = key.copy(trackId = "8")
+        cache.preload(next, request, 16) { true }
+        cache.preloads.retainTail()
+        val current = checkNotNull(cache.preloads.startPlayback(next))
+        cache.preloads.clear()
+        assertTrue(old.isFile && current.isFile)
+        assertEquals(12L, cache.preloads.usage.value.playingBytes)
+        cache.preloads.releaseTail()
+        assertFalse(old.exists())
+        assertTrue(current.isFile)
+        assertEquals(6L, cache.preloads.usage.value.playingBytes)
     }
 
     @Test fun shortLongUnknownAndUnsupportedBodiesAreNeverPublished() = runBlocking {
