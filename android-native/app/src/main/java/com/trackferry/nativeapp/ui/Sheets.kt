@@ -3278,6 +3278,12 @@ internal fun EqSheetContent(
         (LocalContext.current.applicationContext as? TrackFerryApp)?.playbackController?.let { controller ->
             val normalize by controller.normalizeVolume.collectAsState()
             ListenSwitch("响度均衡", normalize, tag = "eq.normalize", change = controller::setNormalizeVolume)
+            val fade by controller.fadeMillis.collectAsState()
+            Box(Modifier.spec("eq.fade").padding(horizontal = DesignTokens.Layout.gutterDp)) {
+                EqProSliderRow("切歌淡化", if (fade == 0) "关闭" else "${fade / 1000f} 秒",
+                    fade.toFloat(), 0f..8000f, true, { controller.setFadeMillis((it / 500).roundToInt() * 500) },
+                    { controller.setFadeMillis(0) })
+            }
         }
 
         // 2. 12 套专业预设胶囊（含原版 8 套官方预设 + 4 套发烧场景 + 自定义状态）

@@ -88,6 +88,7 @@ internal class NextAudio(
     private val attempted = AtomicReference<PreloadKey?>()
     private var cleared = false
     private var ahead: NextMedia? = null
+    val prepared get() = ahead
     private var lookup: Job? = null
     private var checked: PreloadKey? = null
     private var checkedReady = false
@@ -178,11 +179,23 @@ internal class NextAudio(
         val next = ahead ?: return null
         if (next.player !== player || !next.owns(item) || !next.entered) return null
         ahead = null
+        return next.takeIf { valid(it, occurrence) }
+    }
+
+    fun takeForFade(next: NextMedia, occurrence: Long): Boolean {
+        if (ahead !== next || next.entered || !valid(next, occurrence) || !next.file.isFile) return false
+        next.withdraw()
+        ahead = null
+        cache.preloads.retainTail()
+        return true
+    }
+
+    private fun valid(next: NextMedia, occurrence: Long): Boolean {
         val state = store.state.value
         if (next.occurrence != occurrence || !next.matches(state) || next.index != state.nextKnownIndex() ||
             repository()?.preloadKey(next.track, state.qualityTier.key, owner(), preferences.loadWebCodec()) != next.key)
-            return null
-        return next
+            return false
+        return true
     }
 
     /** 完整下载与预取文件共用同一个待播位置，查索引不占播放器主线程，绝不为衔接额外取流。 */

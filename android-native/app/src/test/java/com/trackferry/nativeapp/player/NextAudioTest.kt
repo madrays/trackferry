@@ -448,6 +448,84 @@ class NextAudioTest {
         assertTrue(player.isPlaying)
     }
 
+    @Test fun fadeFollowsBothPlaybackHeadsAndHandsOffExactlyOnce() = withPair { phone, first ->
+        assertEquals(0, phone.fadeMillis.value)
+        phone.setFadeMillis(4000)
+        assertEquals(4000, AppPreferences(context).fadeMillis.value)
+        val second = PairPlayer(context)
+        var rebound = 0
+        phone.fadePlayer = { second }
+        phone.sessionPlayerChanged = { assertTrue(it === second); rebound++ }
+        cache.putLocalFile("12", ByteArray(64), "320", isPinned = true)
+        phone.playQueue(queue)
+        val prepared = first.waitForNext()
+        val main = shadowOf(Looper.getMainLooper())
+        first.at = 173_000L
+        main.idleFor(Duration.ofMillis(550))
+        assertEquals("11", store.state.value.currentTrack?.id)
+        assertFalse(second.running)
+        first.at = 176_000L
+        main.idleFor(Duration.ofMillis(250))
+        assertEquals(1, rebound)
+        assertEquals(1, first.mediaItemCount)
+        assertTrue(second.isPlaying && first.isPlaying)
+        assertEquals("12", store.state.value.currentTrack?.id)
+        assertEquals(1, store.state.value.currentIndex)
+        assertEquals(0f, second.volume, 0.001f)
+        first.at = 178_000L
+        second.at = 2000L
+        main.idleFor(Duration.ofMillis(550))
+        assertEquals(0.5f, first.volume, 0.01f)
+        assertEquals(0.5f, second.volume, 0.01f)
+        assertTrue(store.currentPositionMs() in 2000L..2600L)
+        first.listener.onMediaItemTransition(prepared, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        phone.pauseFromSession()
+        assertEquals(1f, second.volume, 0.001f)
+        assertFalse(second.isPlaying)
+        assertEquals(1, repo.playHistory.value.count { it.trackId == "12" })
+        assertEquals(1, rebound)
+    }
+
+    @Test fun failedFadePreparationKeepsGaplessAndManualSkipDoesNotPlayTwice() = withPair { phone, first ->
+        phone.setFadeMillis(3000)
+        var attempts = 0
+        phone.fadePlayer = { attempts++; error("第二路不可用") }
+        queue.forEach { cache.putLocalFile(it.id, ByteArray(64), "320", isPinned = true) }
+        phone.playQueue(queue)
+        first.waitForNext()
+        first.at = 178_000L
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1100))
+        assertEquals(1, attempts)
+        assertEquals(2, first.mediaItemCount)
+        assertEquals(1f, first.volume, 0f)
+        first.cross()
+        assertEquals("12", store.state.value.currentTrack?.id)
+        phone.nextTrack()
+        assertEquals("13", store.state.value.currentTrack?.id)
+        assertEquals(1, repo.playHistory.value.count { it.trackId == "12" })
+    }
+
+    @Test fun repeatOneAndSleepPreventTheSecondDecoderFromStarting() = withPair { phone, first ->
+        phone.setFadeMillis(4000)
+        var attempts = 0
+        phone.fadePlayer = { attempts++; error("不能启动第二路") }
+        queue.forEach { cache.putLocalFile(it.id, ByteArray(64), "320", isPinned = true) }
+        phone.playQueue(queue)
+        store.setPlayMode(PlayMode.RepeatOne)
+        assertEquals("11", first.waitForNext().mediaId)
+        first.at = 178_000L
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofMillis(550))
+        store.setPlayMode(PlayMode.Loop)
+        assertEquals("12", first.waitForNext().mediaId)
+        phone.listening.sleep(-1)
+        first.at = 178_000L
+        main.idleFor(Duration.ofMillis(550))
+        assertEquals(0, attempts)
+        assertEquals(1, first.mediaItemCount)
+        assertEquals("11", store.state.value.currentTrack?.id)
+    }
+
     @Test fun oneAutoTransitionEnqueuesOneSnapshotWithHistoryAndRealPosition() = withPair { phone, player ->
         val me = ClientMeInfo(serverId = "demo", experienceMode = "local_player")
         phone.listening.bind(me, base) { true }

@@ -17,6 +17,7 @@ import kotlin.math.sin
 @UnstableApi
 internal class SpectrumSink(
     sink: AudioSink, private val store: PlaybackStore, private val processor: TrackFerryPcmProcessor? = null,
+    private val active: () -> Boolean = { true },
 ) : ForwardingAudioSink(sink) {
     private var format: Format? = null
     private var lastPts = C.TIME_UNSET
@@ -33,20 +34,20 @@ internal class SpectrumSink(
         if (presentationTimeUs != lastPts) {
             lastPts = presentationTimeUs
             val pcm = format
-            if (pcm != null) store.spectrumWindow?.append(pcm, buffer, presentationTimeUs)
+            if (pcm != null && active()) store.spectrumWindow?.append(pcm, buffer, presentationTimeUs)
         }
         return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
     }
 
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val at = super.getCurrentPositionUs(sourceEnded)
-        if (at != AudioSink.CURRENT_POSITION_NOT_SET) store.spectrumWindow?.playoutUs = at
+        if (at != AudioSink.CURRENT_POSITION_NOT_SET && active()) store.spectrumWindow?.playoutUs = at
         return at
     }
 
     private fun clear() {
         lastPts = C.TIME_UNSET
-        store.spectrumWindow?.clear()
+        if (active()) store.spectrumWindow?.clear()
     }
 
     override fun flush() { clear(); super.flush() }

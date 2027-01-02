@@ -99,6 +99,22 @@ class AudioPreloadCacheTest {
         assertEquals(setOf("8"), cache.getPinnedTrackIds())
     }
 
+    @Test fun oldPreloadSurvivesClearUntilTheFadeEnds() = runBlocking {
+        cache.preload(key, request, 16) { true }
+        val old = checkNotNull(cache.preloads.startPlayback(key))
+        val next = key.copy(trackId = "8")
+        cache.preload(next, request, 16) { true }
+        cache.preloads.retainTail()
+        val current = checkNotNull(cache.preloads.startPlayback(next))
+        cache.preloads.clear()
+        assertTrue(old.isFile && current.isFile)
+        assertEquals(12L, cache.preloads.usage.value.playingBytes)
+        cache.preloads.releaseTail()
+        assertFalse(old.exists())
+        assertTrue(current.isFile)
+        assertEquals(6L, cache.preloads.usage.value.playingBytes)
+    }
+
     @Test fun shortLongUnknownAndUnsupportedBodiesAreNeverPublished() = runBlocking {
         var reads = 0
         for (body in listOf(audio(size = -1) { reads++ }, audio(size = Long.MAX_VALUE) { reads++ },

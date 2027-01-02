@@ -66,6 +66,8 @@ internal class AudioPreloadCache(
     }
     private var waiting: Entry? = null
     private var playing: Entry? = null
+    private var fading: Entry? = null
+    private val retainedBytes get() = (playing?.size ?: 0L) + (fading?.size ?: 0L)
     private var writer: Job? = null
     private var written = 0L
     private val _usage = MutableStateFlow(PreloadUsage())
@@ -77,13 +79,13 @@ internal class AudioPreloadCache(
     }
 
     private fun updateUsage() {
-        _usage.value = PreloadUsage(waiting?.size ?: written, playing?.size ?: 0L, writer != null)
+        _usage.value = PreloadUsage(waiting?.size ?: written, retainedBytes, writer != null)
     }
 
     @Synchronized
     fun trim(limit: Long) {
         val entry = waiting ?: return
-        if (entry.size + (playing?.size ?: 0L) > limit || !entry.intact ||
+        if (entry.size + retainedBytes > limit || !entry.intact ||
             clock() - entry.time !in 0L..MAX_AGE_MS) {
             entry.file.delete()
             waiting = null
@@ -96,7 +98,7 @@ internal class AudioPreloadCache(
         job.ensureActive()
         if (writer != null) return false
         trim(limit)
-        if (waiting?.key == key || (playing?.size ?: 0L) >= limit) return false
+        if (waiting?.key == key || retainedBytes >= limit) return false
         waiting?.file?.delete()
         waiting = null
         writer = job
@@ -168,6 +170,18 @@ internal class AudioPreloadCache(
         trim(Long.MAX_VALUE)
         return (playing?.takeIf { it.key == key && it.reusable && it.intact }
             ?: waiting?.takeIf { it.key == key })?.file
+    }
+
+    /** 两首重叠时旧文件仍在使用，但不能再被选作下一首。 */
+    @Synchronized fun retainTail() {
+        fading = playing
+        playing = null
+    }
+
+    @Synchronized fun releaseTail() {
+        fading?.file?.delete()
+        fading = null
+        updateUsage()
     }
 
     /** 重选当前曲也会重建播放项。先核对在播文件，再释放没有移交给新播放项的文件。 */
