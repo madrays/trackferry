@@ -47,7 +47,6 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
     private List<ArtistItem> _cachedArtists = new();
     private HashSet<string> _favoriteTrackIds = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _confirmedFavorites = new(StringComparer.OrdinalIgnoreCase);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<FavoriteLocation>> _favoriteLocations = new(StringComparer.OrdinalIgnoreCase);
     private string? _deviceToken;
     private int _revocationNotified;
     private bool _snapshotLoaded;
@@ -153,7 +152,6 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             PlaybackCache.Bind("");
             _favoriteTrackIds.Clear();
             _confirmedFavorites.Clear();
-            _favoriteLocations.Clear();
         }
         else if (_serverConfig != config) PlaybackCache.Reset(routeChanged: true);
         _serverConfig = config;
@@ -175,7 +173,6 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             _cachedArtists = new List<ArtistItem>();
             _favoriteTrackIds.Clear();
             _confirmedFavorites.Clear();
-            _favoriteLocations.Clear();
             _cachedPlaylists = null;
             _snapshotLoaded = false;
             StartSnapshotLoad(nextServerKey);
@@ -816,27 +813,20 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return _cachedTracks.ToList();
     }
 
-    private async Task<(IReadOnlyList<TrackItem> Tracks, int Total)> ReadFavoritePageAsync(
-        int offset, int limit, string session, CancellationToken ct, Action<string, IReadOnlyList<FavoriteLocation>>? verify = null)
+    private async Task<JsonDocument> FetchFavoritePageAsync(int offset, int limit, string session, CancellationToken ct)
     {
-        using var doc = await GetRequiredObjectAsync($"/api/client/v1/favorites?from={offset}&limit={limit}", ct).ConfigureAwait(false);
-        if (session != SessionKey) throw new InvalidOperationException("已切换服务器，请重新加载");
-        var root = doc.RootElement;
-        var total = GetInt(root, "total", -1);
-        var unavailable = root.TryGetProperty("unavailable", out var u) && u.ValueKind != JsonValueKind.Null &&
-            (u.ValueKind != JsonValueKind.Array || u.GetArrayLength() > 0);
-        // 浏览时仍展示可用曲库。复核只收集这次读到的位置，整份读完才能替换原记录。
-        if (verify != null && (unavailable || total < 0))
-            throw new InvalidOperationException("无法读全收藏位置，请稍后再试");
-        var page = ParseCollection(root, verify ?? ((id, locations) =>
-        {
-            if (session != SessionKey) return;
-            var key = StripOnlinePrefix(id);
-            if (unavailable) _favoriteLocations.TryAdd(key, []);
-            // 浏览时可能只读到一页。先记下新位置，旧位置只在完整复核或写入确认后移除。
-            else if (locations.Count > 0)
-                _favoriteLocations.AddOrUpdate(key, locations, (_, old) => locations.UnionBy(old, l => l.Id).ToArray());
-        }));
+        var doc = await GetRequiredObjectAsync($"/api/client/v1/favorites?from={offset}&limit={limit}", ct).ConfigureAwait(false);
+        if (session == SessionKey) return doc;
+        doc.Dispose();
+        throw new InvalidOperationException("已切换服务器，请重新加载");
+    }
+
+    private async Task<(IReadOnlyList<TrackItem> Tracks, int Total)> ReadFavoritePageAsync(
+        int offset, int limit, string session, CancellationToken ct)
+    {
+        using var doc = await FetchFavoritePageAsync(offset, limit, session, ct).ConfigureAwait(false);
+        var total = GetInt(doc.RootElement, "total", -1);
+        var page = ParseCollection(doc.RootElement);
         return (page.Select(t => t with { IsFavorite = true }).ToArray(), total < 0 ? offset + page.Count : total);
     }
 
@@ -1093,10 +1083,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return (-1, TimeSpan.Zero);
     }
 
-    private List<TrackItem> ParseCollection(JsonElement root, Action<string, IReadOnlyList<FavoriteLocation>>? onLocations = null)
+    private List<TrackItem> ParseCollection(JsonElement root)
     {
         if (root.TryGetProperty("entries", out var entries) && entries.ValueKind == JsonValueKind.Array)
-            return ParseListEntries(entries, onLocations);
+            return ParseListEntries(entries);
         if (root.TryGetProperty("tracks", out var tracks) && tracks.ValueKind == JsonValueKind.Array)
             return ParseClientTracks(tracks);
         throw new InvalidOperationException("服务器未返回曲目清单");
@@ -1215,57 +1205,77 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return track.IsFavorite;
     }
 
-    public async Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default)
+    public Task<FavoriteState> GetFavoriteStateAsync(TrackItem track, CancellationToken ct = default) =>
+        IsSandboxMode ? _fallback.GetFavoriteStateAsync(track, ct) : ReadFavoriteStateAsync(track.Id, SessionKey, ct);
+
+    private async Task<FavoriteState> ReadFavoriteStateAsync(string trackId, string session, CancellationToken ct)
     {
-        if (IsSandboxMode) return await _fallback.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
-        var session = SessionKey;
         var key = CurrentServerKey();
-        var path = long.TryParse(track.Id, out var numericId) && numericId > 0
+        var favKey = StripOnlinePrefix(trackId);
+        var path = long.TryParse(trackId, out var numericId) && numericId > 0
             ? $"/api/library/tracks/{numericId}/favorite"
-            : $"/api/library/online/favorite?key={Uri.EscapeDataString(StripOnlinePrefix(track.Id))}";
+            : $"/api/library/online/favorite?key={Uri.EscapeDataString(favKey)}";
         using var doc = await GetRequiredObjectAsync(path, ct).ConfigureAwait(false);
         if (session != SessionKey) throw new InvalidOperationException("服务器已切换，请重新加载");
         var state = FavoriteWriteOutcome.ParseState(doc.RootElement);
-        var favKey = StripOnlinePrefix(track.Id);
-        _favoriteLocations.TryGetValue(favKey, out var known);
-        if ((!state.IsFavorite && (track.IsFavorite || IsTrackFavorited(track))) ||
-            known != null && (known.Count == 0 || known.Any(k => state.Locations.All(l => l.Id != k.Id))))
-        {
-            var live = await VerifyLiveFavoriteLocationsAsync(session, favKey, ct).ConfigureAwait(false);
-            if (live.Count > 0) state = new(true, state.Locations.UnionBy(live, l => l.Id).ToArray());
-        }
-        await RecordConfirmedFavoriteAsync(session, key, track.Id, state, ct).ConfigureAwait(false);
+        // 单曲能识别同一录音的其他版本，只有从首页读收藏才能看到尚未扫入的远端变更。
+        var legacy = !doc.RootElement.TryGetProperty("locations", out _);
+        var live = await ReadLiveFavoriteAsync(session, favKey, ct, legacy).ConfigureAwait(false);
+        if (live.IsFavorite) state = new(true, state.Locations.UnionBy(live.Locations, l => l.Id).ToArray());
+        if (!legacy && state.IsFavorite && state.Locations.Count == 0) throw new InvalidOperationException("无法确认收藏位置");
+        await RecordConfirmedFavoriteAsync(session, key, trackId, state.IsFavorite, ct).ConfigureAwait(false);
         return state;
     }
 
-    private async Task<IReadOnlyList<FavoriteLocation>> VerifyLiveFavoriteLocationsAsync(string session, string favKey, CancellationToken ct)
+    // 写入前要读完所有分页。只核对编号、在线键和位置，不为整份收藏构造播放对象。
+    private async Task<FavoriteState> ReadLiveFavoriteAsync(string session, string favKey, CancellationToken ct, bool legacy = false)
     {
-        bool Matches(string id) => string.Equals(StripOnlinePrefix(id), favKey, StringComparison.OrdinalIgnoreCase);
-        var found = new List<FavoriteLocation>();
+        bool Matches(string? id) => id != null && string.Equals(StripOnlinePrefix(id), favKey, StringComparison.OrdinalIgnoreCase);
+        var locations = new List<FavoriteLocation>();
+        var found = false;
         var offset = 0;
         int? expected = null;
         do
         {
-            var (page, total) = await ReadFavoritePageAsync(offset, 200, session, ct, (id, locs) =>
-            {
-                if (Matches(id)) found.AddRange(locs);
-            }).ConfigureAwait(false);
+            using var doc = await FetchFavoritePageAsync(offset, 200, session, ct).ConfigureAwait(false);
+            var root = doc.RootElement;
+            var total = GetInt(root, "total", -1);
             expected ??= total;
-            offset += page.Count;
-            if (total != expected || offset > total || (page.Count == 0 && offset < total) ||
-                (found.Count == 0 && page.Any(t => Matches(t.Id))))
+            if (root.TryGetProperty("unavailable", out var u) && u.ValueKind != JsonValueKind.Null &&
+                (u.ValueKind != JsonValueKind.Array || u.GetArrayLength() > 0))
+                throw new InvalidOperationException("无法读全收藏位置，请稍后再试");
+            if (!root.TryGetProperty("entries", out var rows) && legacy) root.TryGetProperty("tracks", out rows);
+            var count = rows.ValueKind == JsonValueKind.Array ? rows.GetArrayLength() : -1;
+            if (total < 0 || total != expected || count < 0 || count > total - offset || (count == 0 && offset < total))
                 throw new InvalidOperationException("收藏列表不完整，请刷新");
+            foreach (var row in rows.EnumerateArray())
+            {
+                var track = row.TryGetProperty("track", out var t) && t.ValueKind == JsonValueKind.Object ? t : row;
+                var id = track.TryGetProperty("id", out var value) ? value.ToString() : null;
+                var online = ListEntryKey(row, GetStr(row, "ref") ?? "");
+                if (string.IsNullOrWhiteSpace(id) && online.Length == 0 && GetStr(row, "state") != "missing")
+                    throw new InvalidOperationException("收藏列表不完整，请刷新");
+                if (!Matches(id) && !Matches(online)) continue;
+                var rowLocations = FavoriteWriteOutcome.ParseLocations(row);
+                if (!legacy && rowLocations.Count == 0) throw new InvalidOperationException("无法确认收藏位置");
+                found = true;
+                locations.AddRange(rowLocations);
+            }
+            offset += count;
         } while (offset < expected);
-        return found;
+        return new(found, locations);
     }
 
     public async Task<bool> ToggleFavoriteAsync(string trackId, CancellationToken ct = default)
     {
         if (IsSandboxMode) return await _fallback.ToggleFavoriteAsync(trackId, ct).ConfigureAwait(false);
+        var session = SessionKey;
+        var state = await ReadFavoriteStateAsync(trackId, session, ct).ConfigureAwait(false);
+        if (state.NeedsConfirm) return true;
         var slot = await GetLocalTrackAsync(trackId, ct).ConfigureAwait(false);
-        var currentlyFav = _confirmedFavorites.TryGetValue(trackId, out var confirmed) ? confirmed : slot?.IsFavorite ?? _favoriteTrackIds.Contains(trackId);
-        var outcome = await WriteFavoriteCoreAsync(trackId, slot?.Title, slot?.ArtistName, !currentlyFav, null, null, ct).ConfigureAwait(false);
-        return outcome.Confirmed && !outcome.Incomplete ? outcome.IsFavorite : currentlyFav;
+        var outcome = await WriteFavoriteCoreAsync(trackId, slot?.Title, slot?.ArtistName, !state.IsFavorite,
+            state.Locations.Select(l => l.Id).ToArray(), session, state, ct).ConfigureAwait(false);
+        return outcome.Confirmed && !outcome.Incomplete ? outcome.IsFavorite : state.IsFavorite;
     }
 
     public async Task<string?> SetFavoriteAsync(TrackItem track, bool favorite, CancellationToken ct = default)
@@ -1274,29 +1284,40 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return !outcome.Confirmed ? outcome.Error ?? "收藏没改成，再试一次" : outcome.Incomplete ? $"收藏未完全同步。{outcome.Problems}" : null;
     }
 
-    public Task<FavoriteWriteOutcome> WriteFavoriteAsync(
+    public async Task<FavoriteWriteOutcome> WriteFavoriteAsync(
         TrackItem track, bool favorite, IReadOnlyList<string>? targets = null, string? expectedSession = null, CancellationToken ct = default)
     {
         if (FavoriteRules.BlockReason(track) is { } reason)
-            return Task.FromResult(new FavoriteWriteOutcome(false, IsTrackFavorited(track), [], Error: reason));
-        return IsSandboxMode
-            ? _fallback.WriteFavoriteAsync(track, favorite, targets, expectedSession, ct)
-            : WriteFavoriteCoreAsync(track.Id, track.Title, track.ArtistName, favorite, targets, expectedSession, ct);
+            return new(false, IsTrackFavorited(track), [], Error: reason);
+        if (IsSandboxMode) return await _fallback.WriteFavoriteAsync(track, favorite, targets, expectedSession, ct).ConfigureAwait(false);
+        var session = expectedSession ?? SessionKey;
+        if (session != SessionKey) return new(false, !favorite, [], Error: "服务器已切换，请重新操作");
+        FavoriteState before;
+        try { before = await ReadFavoriteStateAsync(track.Id, session, ct).ConfigureAwait(false); }
+        catch (InvalidOperationException e) { return new(false, IsTrackFavorited(track), [], e.Message); }
+        catch (JsonException) { return new(false, IsTrackFavorited(track), [], "无法确认收藏状态"); }
+        return await ApplyFavoriteAsync(track, favorite, targets, session, before, ct).ConfigureAwait(false);
     }
 
+    internal Task<FavoriteWriteOutcome> ApplyFavoriteAsync(TrackItem track, bool favorite, IReadOnlyList<string>? targets,
+        string session, FavoriteState before, CancellationToken ct) =>
+        WriteFavoriteCoreAsync(track.Id, track.Title, track.ArtistName, favorite, targets, session, before, ct);
+
     private async Task<FavoriteWriteOutcome> WriteFavoriteCoreAsync(
-        string trackId, string? title, string? artist, bool favorite, IReadOnlyList<string>? targets, string? expectedSession, CancellationToken ct)
+        string trackId, string? title, string? artist, bool favorite, IReadOnlyList<string>? targets, string session, FavoriteState before, CancellationToken ct)
     {
-        var session = SessionKey;
-        if (!string.IsNullOrEmpty(expectedSession) && expectedSession != session)
+        if (session != SessionKey)
             return new(false, !favorite, [], Error: "服务器已切换，请重新操作");
+        if (!favorite && !before.IsFavorite) return new(true, false, []);
+        var reqTargets = targets?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
+        if (reqTargets.Any(string.IsNullOrWhiteSpace) || (!favorite &&
+            (targets is { Count: 0 } || reqTargets.Except(before.Locations.Select(l => l.Id)).Any())))
+            return new(false, before.IsFavorite, [], "收藏位置已变化，请重新选择");
         var key = CurrentServerKey();
-        var reqTargets = targets?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray() ?? [];
         var isLib = long.TryParse(trackId, out var numId) && numId > 0;
         var favKey = StripOnlinePrefix(trackId);
-        _favoriteLocations.TryGetValue(favKey, out var known);
         // v1.21.0～1.21.2 的 DELETE 可能漏报部分失败。有位置时全撤也走逐项回执的 PUT。
-        var usePut = reqTargets.Length > 0 || (!favorite && known is { Count: > 0 });
+        var usePut = reqTargets.Length > 0 || (!favorite && before.Locations.Count > 0);
         var body = new Dictionary<string, object?>();
         if (usePut)
         {
@@ -1318,28 +1339,22 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         if (!outcome.Confirmed) return outcome;
         if (usePut && outcome.Targets.Count == 0) return new(false, !favorite, [], "未收到收藏位置的更新结果");
 
-        var applied = outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => new FavoriteLocation(t.Id, t.Name));
-        IReadOnlyList<FavoriteLocation> locations = favorite
-            ? applied.UnionBy(known ?? [], l => l.Id).ToArray()
-            : (known ?? []).ExceptBy(applied.Select(t => t.Id), l => l.Id).ToArray();
-        // 尚未扫入曲库的远端收藏不会计入总红心。只有实时列表也确认空了才熄心。
-        if (!outcome.IsFavorite && locations.Count > 0)
+        // 添加只看回执。移除后总红心可能漏掉尚未扫入的远端，读不全时保留未撤的位置。
+        if (!favorite && !outcome.IsFavorite && before.Locations.ExceptBy(
+            outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => t.Id), l => l.Id).Any())
         {
-            try { locations = await VerifyLiveFavoriteLocationsAsync(session, favKey, ct).ConfigureAwait(false); }
-            catch (InvalidOperationException) when (session == SessionKey) { /* 暂时读不全，保留未移除的位置。 */ }
-            outcome = outcome with { IsFavorite = locations.Count > 0 };
+            bool remains;
+            try { remains = (await ReadLiveFavoriteAsync(session, favKey, ct).ConfigureAwait(false)).IsFavorite; }
+            catch (InvalidOperationException) when (session == SessionKey) { remains = true; }
+            outcome = outcome with { IsFavorite = remains };
         }
-        await RecordConfirmedFavoriteAsync(session, key, trackId, new(outcome.IsFavorite, locations), ct).ConfigureAwait(false);
+        await RecordConfirmedFavoriteAsync(session, key, trackId, outcome.IsFavorite, ct).ConfigureAwait(false);
         return outcome;
     }
 
-    private async Task RecordConfirmedFavoriteAsync(string session, string serverKey, string trackId, FavoriteState state, CancellationToken ct)
+    private async Task RecordConfirmedFavoriteAsync(string session, string serverKey, string trackId, bool actualFavorite, CancellationToken ct)
     {
         if (session != SessionKey) return;
-        var actualFavorite = state.IsFavorite;
-        var favKey = StripOnlinePrefix(trackId);
-        if (actualFavorite && state.Locations.Count > 0) _favoriteLocations[favKey] = state.Locations;
-        else _favoriteLocations.TryRemove(favKey, out _);
         _confirmedFavorites[trackId] = actualFavorite;
         if (actualFavorite) _favoriteTrackIds.Add(trackId);
         else _favoriteTrackIds.Remove(trackId);
@@ -2456,7 +2471,10 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         return list;
     }
 
-    private List<TrackItem> ParseListEntries(JsonElement arr, Action<string, IReadOnlyList<FavoriteLocation>>? onLocations = null)
+    private static string ListEntryKey(JsonElement entry, string entryRef) =>
+        GetStr(entry, "key") ?? GetStr(entry, "online") ?? (entryRef.StartsWith("on:", StringComparison.Ordinal) ? entryRef[3..] : "");
+
+    private List<TrackItem> ParseListEntries(JsonElement arr)
     {
         var list = new List<TrackItem>();
         foreach (var el in arr.EnumerateArray())
@@ -2469,7 +2487,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             else
             {
                 var entryRef = GetStr(el, "ref") ?? "";
-                var key = GetStr(el, "key") ?? GetStr(el, "online") ?? (entryRef.StartsWith("on:") ? entryRef[3..] : "");
+                var key = ListEntryKey(el, entryRef);
                 var missing = GetStr(el, "state") == "missing" || key.Length == 0;
                 var title = GetStr(el, "title") ?? "未知曲目";
                 var artist = GetStr(el, "artist") ?? "未知歌手";
@@ -2485,7 +2503,6 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
                     0x1A4E5E, 0xF4C95D, false, false, false, srcLabel, title, IsMissing: missing, EntryRef: entryRef,
                     SourceKey: missing ? "" : rawSrc, Origin: rawOrigin);
             }
-            if (!item.IsMissing) onLocations?.Invoke(item.Id, FavoriteWriteOutcome.ParseLocations(el));
             list.Add(item);
         }
         return list;

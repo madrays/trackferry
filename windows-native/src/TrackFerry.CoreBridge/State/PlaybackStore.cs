@@ -2196,12 +2196,13 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         }
         try
         {
+            // 确认框和重试都可能隔了很久。每次提交只用本次读全的位置。
+            var state = await repo.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
+            if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+            actual = state.IsFavorite;
+            if (!on && !actual) return new(FavoriteStepKind.Completed, false, $"《{track.Title}》已不在收藏中");
             if (toggle && !on)
             {
-                var state = await repo.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
-                if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
-                actual = state.IsFavorite;
-                if (!actual) return new(FavoriteStepKind.Completed, false, $"《{track.Title}》已不在收藏中");
                 if (state.NeedsConfirm)
                     return new(FavoriteStepKind.NeedsChoice, true,
                         state.Locations.Count > 0 ? $"《{track.Title}》收藏在多个位置，请选择要移除的位置" : "服务端未提供收藏位置，请确认是否全部移除",
@@ -2210,7 +2211,10 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 targets = [single.Id];
                 pickedName = single.Name;
             }
-            var outcome = await repo.WriteFavoriteAsync(track, on, targets, session, ct).ConfigureAwait(false);
+            // 连服时沿用这一轮的核对结果，避免在决定位置后再读一次。
+            var outcome = await (repo is CoreMusicRepository core
+                ? core.ApplyFavoriteAsync(track, on, targets, session, state, ct)
+                : repo.WriteFavoriteAsync(track, on, targets, session, ct)).ConfigureAwait(false);
             if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
             if (!outcome.Confirmed) return Fail(outcome.Error ?? "收藏没改成，再试一次");
             if (previous != null) outcome = previous.WithRetry(outcome);

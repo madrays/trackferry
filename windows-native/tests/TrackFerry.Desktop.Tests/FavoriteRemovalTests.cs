@@ -21,6 +21,22 @@ public sealed partial class WindowsPlaybackRegressionTests
             SourceTag = sourceKey == "library" ? "曲库" : sourceKey,
         };
 
+    private bool ReadingFavorite => _calls.Last().StartsWith("GET ");
+
+    // 同一首歌的单曲状态和实时收藏页。需要模拟扫库延迟、断页或离线的用例分别提供两份响应。
+    private static (int, string) FavoriteRead(string path, TrackItem song, params string[] ids)
+    {
+        var library = long.TryParse(song.Id, out var id);
+        var locations = ids.Select(id => new { id, name = id switch
+            { "local" => "TrackFerry 本地", "feiniu" => "飞牛音乐", _ => id } }).ToArray();
+        if (path == (library ? $"/api/library/tracks/{id}/favorite" : "/api/library/online/favorite"))
+            return (200, JsonSerializer.Serialize(new { favorite = ids.Length > 0, locations }));
+        if (path != "/api/client/v1/favorites") return (404, "{}");
+        if (ids.Length == 0) return (200, EmptyFavorites);
+        var entry = new { track = library ? new { id } : null, key = library ? null : song.Id.Replace("online:", ""), locations };
+        return (200, JsonSerializer.Serialize(new { total = 1, entries = new[] { entry } }));
+    }
+
     [Fact]
     public async Task SingleLocationFavoriteRemovesImmediatelyWithPutTarget()
     {
@@ -29,14 +45,8 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         await store.PrepareQueueAsync([track]);
 
-        _reply = path => path switch
-        {
-            "/api/library/tracks/42/favorite" when _calls.Last().StartsWith("GET ") =>
-                (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"}]}"""),
-            "/api/library/tracks/42/favorite" =>
-                (200, """{"favorite":false,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}"""),
-            _ => (404, "{}")
-        };
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track, "local") :
+            (200, """{"favorite":false,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
 
         var step = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.Completed, step.Kind);
@@ -62,14 +72,8 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         await store.PrepareQueueAsync([track]);
 
-        _reply = path => path switch
-        {
-            "/api/library/tracks/42/favorite" when _calls.Last().StartsWith("GET ") =>
-                (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}"""),
-            "/api/library/tracks/42/favorite" =>
-                (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}"""),
-            _ => (404, "{}")
-        };
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track, "local", "feiniu") :
+            (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
 
         var step = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.NeedsChoice, step.Kind);
@@ -106,14 +110,8 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         await store.PrepareQueueAsync([track]);
 
-        _reply = path => path switch
-        {
-            "/api/library/online/favorite" when _calls.Last().StartsWith("GET ") =>
-                (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}"""),
-            "/api/library/online/favorite" =>
-                (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}"""),
-            _ => (404, "{}")
-        };
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track, "local", "feiniu") :
+            (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
 
         var ask = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
@@ -142,10 +140,9 @@ public sealed partial class WindowsPlaybackRegressionTests
         await store.PrepareQueueAsync([track]);
 
         var puts = 0;
-        _reply = path => path != endpoint ? (404, "{}") : _calls.Last().Split(' ')[0] switch
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track, puts == 0 ? ["local", "feiniu"] : ["feiniu"])
+            : path != endpoint ? (404, "{}") : _calls.Last().Split(' ')[0] switch
         {
-            "GET" =>
-                (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}"""),
             "PUT" when ++puts == 1 =>
                 (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"},{"id":"feiniu","name":"飞牛音乐","status":"failed","message":"连不上飞牛"}]}"""),
             "PUT" =>
@@ -193,6 +190,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         var puts = 0;
         _reply = path =>
         {
+            if (ReadingFavorite) return FavoriteRead(path, track, "feiniu");
             if (path == "/api/library/tracks/42/favorite")
             {
                 puts++;
@@ -228,6 +226,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         _reply = path => path switch
         {
             "/api/library/tracks/42/favorite" => (200, """{"favorite":true}"""),
+            "/api/client/v1/favorites" when ReadingFavorite => (200, """{"total":1,"tracks":[{"id":42}]}"""),
             "/api/client/v1/favorites" => (200, """{"favorite":false}"""),
             _ => (404, "{}")
         };
@@ -297,9 +296,11 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal("", kept.Targets[0].FailureDetail);
 
         var track = await SampleTrackAsync("42", favorite: false);
-        _reply = _ => (200, """{"favorite":false,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track) :
+            (200, """{"favorite":false,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
         var err = await _repository.SetFavoriteAsync(track, true);
         Assert.NotNull(err);
+        Assert.Equal("POST /api/client/v1/favorites", _calls.Last());
     }
 
     [Fact]
@@ -309,7 +310,13 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var audio = new SynthFallbackAudioEngine();
         using var store = new PlaybackStore(audio, _repository, _route);
 
-        _reply = _ => (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
+        var saved = false;
+        _reply = path =>
+        {
+            if (ReadingFavorite) return FavoriteRead(path, staleTrack, saved ? ["local"] : []);
+            saved = true;
+            return (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"}]}""");
+        };
         var added = await store.ToggleTrackFavoriteAsync(staleTrack);
         Assert.Equal(FavoriteStepKind.Completed, added.Kind);
         Assert.True(_repository.IsTrackFavorited(staleTrack));
@@ -376,6 +383,111 @@ public sealed partial class WindowsPlaybackRegressionTests
 
     private const string BothLocations = """{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}]}""";
     private const string LocalOnly = """{"favorite":true,"locations":[{"id":"local"}]}""";
+    private const string EmptyFavorites = """{"total":0,"entries":[]}""";
+    private const string OfflineFavorites = """{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}],"unavailable":[{"id":"feiniu"}]}""";
+
+    [Theory]
+    [InlineData(false, FavoriteStepKind.NeedsRetry)]
+    [InlineData(true, FavoriteStepKind.Queued)]
+    public async Task FailedOrQueuedAddCannotReviveAFavoriteRemovedElsewhere(bool online, FavoriteStepKind expected)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync(online ? "online:demo:7" : "42", false, online ? "demo" : "library");
+        _reply = path => FavoriteRead(path, track, "local");
+        Assert.Single(await _repository.GetFavoriteTracksAsync());
+        _reply = _ => (200, EmptyFavorites);
+        Assert.Empty(await _repository.GetFavoriteTracksAsync());
+        await store.PrepareQueueAsync([track]);
+        Assert.False(store.CurrentTrack!.IsFavorite);
+
+        _calls.Clear();
+        _reply = path => !ReadingFavorite
+            ? (200, online ? """{"favorite":false,"targets":[{"id":"emby","status":"queued"}]}"""
+                          : """{"favorite":false,"targets":[{"id":"local","status":"failed"}]}""")
+            : _calls.Any(c => c.StartsWith("POST ")) ? (200, OfflineFavorites) : FavoriteRead(path, track);
+
+        var result = await store.ToggleTrackFavoriteAsync(store.CurrentTrack);
+        Assert.Equal(expected, result.Kind);
+        Assert.False(result.IsFavorite);
+        Assert.False(store.CurrentTrack.IsFavorite);
+        Assert.False(store.Queue.Single().IsFavorite);
+        Assert.False(_repository.IsTrackFavorited(track));
+        Assert.Equal("POST /api/client/v1/favorites", _calls.Last());
+    }
+
+    [Fact]
+    public async Task UnavailablePageAfterLocalFavoriteCannotTriggerSingleLocationRemoval()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        _reply = _ => (200, """{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}""");
+        Assert.Single(await _repository.GetFavoriteTracksAsync());
+        _reply = path => path.EndsWith("/favorites") ? (200, OfflineFavorites)
+            : ReadingFavorite ? (200, LocalOnly)
+            : (200, """{"favorite":false,"targets":[{"id":"local","status":"changed"}]}""");
+        var track = Assert.Single((await _repository.GetFavoritePageAsync(0, 200)).Tracks);
+        await store.PrepareQueueAsync([track]);
+        _calls.Clear();
+        var result = await store.ToggleTrackFavoriteAsync(track);
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+        Assert.Equal(FavoriteStepKind.Failed, result.Kind);
+        Assert.True(store.CurrentTrack!.IsFavorite);
+
+        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly : BothLocations);
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        Assert.Equal(["local", "emby"], ask.Choices!.Select(l => l.Id));
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LastPageUnavailableBlocksAddingAndConfirmingRemoval(bool add)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("42", !add);
+        await store.PrepareQueueAsync([track]);
+        var page = 0;
+        _reply = path => path.EndsWith("/favorite") ? FavoriteRead(path, track, add ? [] : ["local", "emby"])
+            : (200, ++page == 1 ? """{"total":2,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}"""
+                                : """{"total":2,"entries":[{"track":{"id":43},"locations":[{"id":"local"}]}],"unavailable":[{"id":"emby"}]}""");
+        var result = add ? await store.ToggleTrackFavoriteAsync(track) : await store.SubmitFavoriteWriteAsync(track, false);
+        Assert.Equal(FavoriteStepKind.Failed, result.Kind);
+        Assert.Equal(!add, store.CurrentTrack!.IsFavorite);
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
+
+    [Fact]
+    public async Task ConvertedOnlineFavoriteRechecksThePickedLocationBeforeWriting()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly :
+            """{"total":1,"entries":[{"ref":"on:demo:7","track":{"id":42},"locations":[{"id":"local"},{"id":"emby"}]}]}""");
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        Assert.Equal(["local", "emby"], ask.Choices!.Select(l => l.Id));
+
+        // 对话框打开后，另一端已经移除了本地。旧选择不能改到仍保留的曲库。
+        _reply = path => FavoriteRead(path, track, "emby");
+        var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], expectedSession: ask.SessionKey);
+        Assert.Equal(FavoriteStepKind.Failed, result.Kind);
+        Assert.True(result.IsFavorite);
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
+
+    [Fact]
+    public async Task DirectWriteCannotTreatIncompleteLocationsAsLegacyConfirmation()
+    {
+        var track = await SampleTrackAsync("42");
+        _reply = path => (200, path.EndsWith("/favorite") ? """{"favorite":true,"locations":null}""" : EmptyFavorites);
+        Assert.NotNull(await _repository.SetFavoriteAsync(track, false));
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+    }
 
     [Theory]
     [InlineData(true)]
@@ -386,8 +498,10 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         if (fromAdd)
         {
-            _reply = _ => (200, """{"favorite":true,"targets":[{"id":"local","status":"changed"},{"id":"emby","status":"changed"}]}""");
-            Assert.True((await store.ToggleTrackFavoriteAsync(await SampleTrackAsync("42", false))).IsFavorite);
+            var track = await SampleTrackAsync("42", false);
+            _reply = path => ReadingFavorite ? FavoriteRead(path, track) :
+                (200, """{"favorite":true,"targets":[{"id":"local","status":"changed"},{"id":"emby","status":"changed"}]}""");
+            Assert.True((await store.ToggleTrackFavoriteAsync(track)).IsFavorite);
         }
         else
         {
@@ -411,6 +525,8 @@ public sealed partial class WindowsPlaybackRegressionTests
     [InlineData("""{"total":2,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}""")]
     [InlineData("""{"total":2,"entries":[{"track":{"id":43},"locations":[{"id":"local"}]}]}""")]
     [InlineData("""{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"local"},{}]}]}""")]
+    [InlineData("""{"total":1,"entries":[{"track":{"id":42}}]}""")]
+    [InlineData("""{"total":1,"entries":[{"track":{},"locations":[{"id":"emby"}]}]}""")]
     [InlineData("""{"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}""")]
     public async Task IncompleteRecheckNeverDeletesOrReplacesKnownLocations(string firstPage)
     {
@@ -446,14 +562,17 @@ public sealed partial class WindowsPlaybackRegressionTests
         Assert.Equal(FavoriteStepKind.NeedsChoice, (await store.ToggleTrackFavoriteAsync(track)).Kind);
         var remote = """{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"emby"}]}]}""";
         _calls.Clear();
-        _reply = path => path.EndsWith("/favorite")
-            ? (200, """{"favorite":false,"targets":[{"id":"local","status":"changed"}]}""") : (status, remote);
+        _reply = path => !ReadingFavorite
+            ? (200, """{"favorite":false,"targets":[{"id":"local","status":"changed"}]}""")
+            : _calls.Any(c => c.StartsWith("PUT ")) ? (status, remote)
+            : (200, path.EndsWith("/favorite") ? LocalOnly : BothLocations);
         var result = await store.SubmitFavoriteWriteAsync(track, false, ["local"], pickedName: "本地");
         Assert.Equal(FavoriteStepKind.Completed, result.Kind);
         Assert.True(result.IsFavorite);
         Assert.True(store.Queue.Single().IsFavorite);
         Assert.True(_repository.IsTrackFavorited(track));
-        Assert.Equal(["PUT /api/library/tracks/42/favorite", "GET /api/client/v1/favorites"], _calls);
+        Assert.Equal(["GET /api/library/tracks/42/favorite", "GET /api/client/v1/favorites",
+            "PUT /api/library/tracks/42/favorite", "GET /api/client/v1/favorites"], _calls);
         _reply = path => (200, path.EndsWith("/favorite") ? """{"favorite":false}""" : remote);
         Assert.Equal("emby", Assert.Single((await _repository.GetFavoriteStateAsync(track)).Locations).Id);
     }
@@ -465,7 +584,8 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         var track = await SampleTrackAsync("online:demo:7", false, "demo");
         await store.PrepareQueueAsync([track]);
-        _reply = _ => (200, """{"favorite":false,"targets":[{"id":"emby","status":"queued"}]}""");
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track) :
+            (200, """{"favorite":false,"targets":[{"id":"emby","status":"queued"}]}""");
         var result = await store.ToggleTrackFavoriteAsync(track);
         Assert.True(result.Outcome!.Queued);
         Assert.False(store.CurrentTrack!.IsFavorite);
@@ -480,7 +600,8 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route, api);
         await store.SelectOutputTargetAsync(new("speaker", "音箱", OutputTargetKind.XiaoAiSpeaker, "", true, false));
         var revision = store.QueueRevision;
-        _reply = _ => (200, """{"favorite":true,"targets":[{"id":"local","status":"changed"}]}""");
+        _reply = path => ReadingFavorite ? FavoriteRead(path, store.CurrentTrack!) :
+            (200, """{"favorite":true,"targets":[{"id":"local","status":"changed"}]}""");
         Assert.True((await store.ToggleTrackFavoriteAsync(store.CurrentTrack!)).IsFavorite);
         for (int i = 0; i < 3; i++) await store.RefreshActiveRemoteSnapshotAsync();
         Assert.Equal(revision, store.QueueRevision);
@@ -500,9 +621,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         await store.PrepareQueueAsync([track]);
 
-        _reply = path => path == "/api/library/tracks/42/favorite"
-            ? (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}""")
-            : (200, """{"favorite":false}""");
+        _reply = path => FavoriteRead(path, track, "local", "feiniu");
 
         var ask = await store.ToggleTrackFavoriteAsync(track);
         Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
@@ -541,6 +660,7 @@ public sealed partial class WindowsPlaybackRegressionTests
             _reply = path =>
             {
                 if (!path.Contains("favorite")) return (404, "{}");
+                if (ReadingFavorite) return FavoriteRead(path, track);
                 entered.Set();
                 gate.Wait(TimeSpan.FromSeconds(5));
                 return (500, """{"message":"服务器忙"}""");
@@ -553,12 +673,15 @@ public sealed partial class WindowsPlaybackRegressionTests
 
             gate.Set();
             var failed = await addTask;
+            Assert.Equal("POST /api/client/v1/favorites", _calls.Last());
             Assert.Equal(FavoriteStepKind.Failed, failed.Kind);
             Assert.False(store.CurrentTrack!.IsFavorite);
             Assert.Equal([true, false], events);
 
             // 多处收藏取消：先即时熄灭，读到多处后立即回滚点亮并要求选位置。
             var starred = track with { IsFavorite = true };
+            _reply = path => FavoriteRead(path, starred, "local", "feiniu");
+            await _repository.GetFavoriteTracksAsync();
             await store.PrepareQueueAsync([starred]);
             events.Clear();
             gate.Reset();
@@ -568,7 +691,7 @@ public sealed partial class WindowsPlaybackRegressionTests
                 if (!path.Contains("favorite")) return (404, "{}");
                 entered.Set();
                 gate.Wait(TimeSpan.FromSeconds(5));
-                return (200, """{"favorite":true,"locations":[{"id":"local","name":"TrackFerry 本地"},{"id":"feiniu","name":"飞牛音乐"}]}""");
+                return FavoriteRead(path, track, "local", "feiniu");
             };
             var cancelTask = Task.Run(() => store.ToggleTrackFavoriteAsync(store.CurrentTrack!));
             Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
@@ -590,7 +713,7 @@ public sealed partial class WindowsPlaybackRegressionTests
         using var store = new PlaybackStore(audio, _repository, _route);
         await store.PrepareQueueAsync([track]);
 
-        _reply = path => path switch
+        _reply = path => ReadingFavorite ? FavoriteRead(path, track, _calls.Any(c => c.StartsWith("POST ")) ? ["local"] : []) : path switch
         {
             "/api/client/v1/favorites" =>
                 (200, """{"favorite":true,"targets":[{"id":"local","name":"TrackFerry 本地","status":"changed"},{"id":"feiniu","name":"飞牛音乐","status":"failed","message":"飞牛离线"}]}"""),

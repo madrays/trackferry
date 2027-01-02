@@ -796,6 +796,9 @@ public sealed class TrackFerryApiClientTests
                         ("GET", var p) when p.StartsWith("/api/library/online?") => """{"songs":[{"key":"netease:123","source":"netease","title":"晴天","artist":"周杰伦","duration_ms":269000}],"sources":[]}""",
                         ("POST", "/api/client/v1/handoff") when body.Contains("\"target_id\":\"unconfirmed\"") => "{\"command\":{\"state\":\"pending\"}}",
                         ("POST", "/api/client/v1/handoff") => "{\"confirmed\":true}",
+                        ("GET", "/api/library/tracks/1/favorite") => """{"favorite":true}""",
+                        ("GET", "/api/client/v1/favorites?from=0&limit=200") when !recorded.Any(r => r.Method == "DELETE") =>
+                            """{"total":1,"tracks":[{"id":1}]}""",
                         ("DELETE", "/api/client/v1/favorites") => "{\"favorite\":false}",
                         ("GET", "/api/client/v1/favorites?from=0&limit=200") => """{"total":3,"tracks":[{"id":2}],"entries":[{"track":{"id":2}},{"key":"demo:3","state":"online"}]}""",
                         ("GET", "/api/client/v1/favorites?from=2&limit=200") => """{"total":3,"entries":[{"track":{"id":4}}]}""",
@@ -863,9 +866,12 @@ public sealed class TrackFerryApiClientTests
         Assert.Equal("太好听了", cmt.Items[0].Content);
         var onlineCmt = await repo.GetCommentsAsync("online:netease:123", "晴天", "周杰伦", "hot", 0);
         Assert.Single(onlineCmt.Items);
-        // P5: 已收藏曲目取消收藏发 DELETE
-        var favAfter = await repo.ToggleFavoriteAsync("1");
-        Assert.False(favAfter);
+        // P5: 旧服没有位置，单纯翻转不能代替确认。明确要求全部移除后仍走 DELETE。
+        Assert.True(await repo.ToggleFavoriteAsync("1"));
+        Assert.DoesNotContain(recorded, r => r.Method is "PUT" or "DELETE");
+        var first = tracks.Single(t => t.Id == "1");
+        Assert.Null(await repo.SetFavoriteAsync(first, false));
+        Assert.False(repo.IsTrackFavorited(first));
         // 曲库和在线搜索结果一起展示
         var srch = await repo.SearchAsync("晴天");
         Assert.Single(srch.OnlineTracks);
