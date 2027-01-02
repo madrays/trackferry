@@ -138,7 +138,7 @@ internal fun CarBatchDownload(nas: NasConnection, title: String, count: Int, rea
 }
 
 @Composable
-internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common.Player) {
+internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common.Player, compact: Boolean = false) {
     if (LocalCarFrame.current == null) return
     val context = LocalContext.current
     val now = rememberPlayback(player)
@@ -146,9 +146,9 @@ internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common
     val busy by CarPicks.busy.collectAsState()
     val ids = remember(now.items) { now.items.map { it.identity?.toLongOrNull() ?: 0L } }
     if (ids.none { it > 0 }) return
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FitText("当前队列 · ${ids.size} 首", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        TvButton("下载到本机", enabled = !offline && CarPicks.BATCH !in busy, glyph = TvGlyph.Download) {
+    val button: @Composable () -> Unit = {
+        TvButton("下载到本机", enabled = !offline && CarPicks.BATCH !in busy, glyph = TvGlyph.Download,
+            trailing = if (compact) "当前队列" else "") {
             CarPicks.batch(context, nas, "当前队列", valid = { player.matches(now) }) {
                 withContext(Dispatchers.IO) {
                     val refs = org.json.JSONArray()
@@ -158,6 +158,10 @@ internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common
                 }
             }
         }
+    }
+    if (compact) button() else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FitText("当前队列 · ${ids.size} 首", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        button()
     }
 }
 
@@ -199,7 +203,7 @@ internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gut
             contentPadding = dockPadding(vertical = 4.dp, horizontal = 2.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             val whole: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
             item("state", whole) {
-                KeepStatePanel(summary, notice, first, short, back) { act ->
+                KeepStatePanel(summary, notice, first, short, back, queue = { CarQueueDownload(nas, player, compact = true) }) { act ->
                     when (act) {
                         KeepAct.Songs -> songs()
                         KeepAct.Clean -> clean()
@@ -208,7 +212,7 @@ internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gut
                     }
                 }
             }
-            item("queue", whole) { CarQueueDownload(nas, player) }
+            if (!short) item("queue", whole) { CarQueueDownload(nas, player) }
             val (lists, others) = rows ?: return@LazyVerticalGrid
             if (!short || lists.isEmpty()) item("lists", whole) { PartTitle("歌单", if (lists.isNotEmpty()) "勾上就开始存" + room?.let { "，车机还能放 ${size(it)}" }.orEmpty() else if (busy) "正在读取…" else if (shelf == null) "连上后显示" else "还没有歌单") }
             keyedItemsIndexed(lists, key = { _, it -> it.pick.key.toString() }, contentType = { _, _ -> "source" }) { _, row -> SourceTile(nas, row) }
@@ -230,13 +234,13 @@ internal fun PartTitle(title: String, note: String) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeepStatePanel(summary: KeepSummary, notice: KeepNotice, first: FocusRequester, short: Boolean, back: () -> Unit, act: (KeepAct) -> Unit) {
+private fun KeepStatePanel(summary: KeepSummary, notice: KeepNotice, first: FocusRequester, short: Boolean, back: () -> Unit, queue: @Composable () -> Unit, act: (KeepAct) -> Unit) {
     val acts: @Composable () -> Unit = {
         notice.acts.forEachIndexed { i, it ->
             TvButton(it.label, if (i == 0) Modifier.focusRequester(first) else Modifier, primary = i == 0) { act(it) }
         }
     }
-    if (short) { CarShortHead(notice.title, notice.detail, back, alert = notice.alert, tools = acts); return }
+    if (short) { CarShortHead(notice.title, notice.detail, back, alert = notice.alert) { acts(); queue() }; return }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TvButton("返回", Modifier.hang(), glyph = TvGlyph.Back, onClick = back)
@@ -327,7 +331,7 @@ private fun KeepMark(state: KeepListState?) {
 
 /** 歌单、收藏、专辑、歌手页工具栏上的「存到车里」。 */
 @Composable
-internal fun CarKeepButton(item: Collection, tracks: List<NasTrack>?) {
+internal fun CarKeepButton(item: Collection, tracks: List<NasTrack>?, filtered: Boolean = false) {
     val pick = remember(item) { CarPick.of(item) } ?: return
     val context = LocalContext.current
     val size = rememberSize()
@@ -338,7 +342,7 @@ internal fun CarKeepButton(item: Collection, tracks: List<NasTrack>?) {
     val all = state?.list?.ids?.size ?: 0
     TvButton(when {
         pick.key in busy -> "正在处理…"
-        state == null -> "存到车里"
+        state == null -> if (filtered) "存整张歌单" else "存到车里"
         state.stored == all -> "已存到车里"
         else -> "车里 ${state.stored} / $all 首"
     }, enabled = pick.key in busy || state != null || !tracks.isNullOrEmpty(), selected = state != null, glyph = TvGlyph.Download,
@@ -381,9 +385,13 @@ internal fun CarPickHost(modifier: Modifier) {
         null -> Unit
         is CarAsk.Batch -> CarSheet(it.title, CarPicks::dismiss) { first ->
             FitText("可存 ${it.eligible} 首 · 已存 ${it.stored} 首 · 跳过 ${it.skipped} 首", color = Ink, fontSize = 17.sp)
-            val need = if (it.estimate.unknownSongs > 0) "大小待确认" else "约 ${size(it.estimate.bytes)}"
+            val need = when {
+                it.estimate.unknownSongs == 0 -> "约需 ${size(it.estimate.bytes)}"
+                it.estimate.bytes > 0 -> "至少 ${size(it.estimate.bytes)}"
+                else -> "用量未知"
+            }
             val net = if (it.away) "在外网络" else "当前网络"
-            FitText("$net · 流量和空间$need · 可用 ${size(it.room)}", color = Muted, fontSize = 16.sp)
+            FitText("$net · 流量$need · 可用空间 ${size(it.room)}", color = Muted, fontSize = 16.sp)
             Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton("取消", Modifier.focusRequester(first), onClick = CarPicks::dismiss)
                 TvButton(if (it.estimate.bytes > it.room) "存放得下的" else "确认下载", primary = true) { CarPicks.answer(true) }

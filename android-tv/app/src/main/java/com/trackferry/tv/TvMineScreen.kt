@@ -652,7 +652,16 @@ private fun QualityPane(title: String, away: Boolean, chosen: Int, short: Boolea
 internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, onChoose: (Boolean) -> Unit) {
     val context = LocalContext.current
     val mode by ScreenSettings.motion.collectAsState()
-    PaneTitle("屏保", short, "暂停后始终按系统时间进入屏保")
+    val theme = remember { FocusRequester() }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PaneTitle("屏保", short, "") }
+        Row(Modifier.focusProperties { onEnter = { theme.take() } }.focusGroup()) {
+            TvButton("深色", if (!ScreenSettings.day) Modifier.focusRequester(theme) else Modifier,
+                selected = !ScreenSettings.day) { ScreenSettings.chooseLight(context, false) }
+            TvButton("浅色", if (ScreenSettings.day) Modifier.focusRequester(theme) else Modifier,
+                selected = ScreenSettings.day) { ScreenSettings.chooseLight(context, true) }
+        }
+    }
     Column {
         OptionRow(
             label = "播放时不进屏保",
@@ -670,11 +679,6 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
             modifier = if (!awake) Modifier.focusRequester(focus) else Modifier,
             onClick = { onChoose(false) },
         )
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        FitText("外观", Modifier.weight(1f), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        TvButton("深色", selected = !ScreenSettings.day) { ScreenSettings.chooseLight(context, false) }
-        TvButton("浅色", selected = ScreenSettings.day) { ScreenSettings.chooseLight(context, true) }
     }
     PaneTitle("画面动效", short, LocalFrames.current?.motion?.status ?: "系统关闭动画时，动效会简化")
     Column {
@@ -702,6 +706,7 @@ internal fun ScreenPane(awake: Boolean, short: Boolean, focus: FocusRequester, o
             }
         }
     }
+
 }
 
 @Composable

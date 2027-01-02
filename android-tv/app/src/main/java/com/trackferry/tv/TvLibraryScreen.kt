@@ -1802,7 +1802,7 @@ private fun TrackBrowser(
             FerryCover(selected.title, art, Modifier.size(86.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FitText(selected.title, color = Ink, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                FitText(listOf(selected.artist, tracks?.let { if (selected.onlineList) "${if (pageOnly) "本页 " else ""}${it.size} 首 · 可播 ${playable.size} 首" else "$total 首" }.orEmpty(), if (!tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
+                FitText(listOf(selected.artist, tracks?.let { if (selected.onlineList) "${if (pageOnly) "本页 " else ""}${it.size} 首 · 可播 ${playable.size} 首" else "$total 首" }.orEmpty(), if (!selected.onlineList && !tracks.isNullOrEmpty()) handText("菜单键或行尾 ⋯ 可收藏/加歌单/转存", "长按或点行尾 ⋯ 可收藏/加歌单/转存") else "")
                     .filter { it.isNotBlank() }.joinToString("  ·  "), color = Muted, fontSize = 15.sp)
                 about?.let { Text(it.summary, color = Muted, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
@@ -1828,7 +1828,7 @@ private fun TrackBrowser(
                     state.trackOffset = it
                 }
                 if (selected.source == "album" || selected.source == "artist") TvBatchAction(nas, tracks.orEmpty(), paged = total > MAX_QUEUE) { state.listsChanged() }
-                if (LocalCarFrame.current != null) CarKeepButton(selected, state.tracks)
+                if (LocalCarFrame.current != null) CarKeepButton(selected, state.tracks, filtered = show != ChartShow.All)
                 if (canAcquireAll) TvButton(if (batchAcquiring) "加入中…" else if (show != ChartShow.All) "转存所示" else if (total > MAX_QUEUE) "转存本页" else "全部转存", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
                 if (!about?.points.isNullOrEmpty()) TvButton(if (aboutOpen) "收起" else "怎么来的") { aboutOpen = !aboutOpen }
             }
