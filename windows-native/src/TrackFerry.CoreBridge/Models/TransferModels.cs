@@ -111,4 +111,57 @@ public sealed record PlaylistImportedSummary(
     string Warning);
 
 public sealed record PlaylistImportCommitResult(
-    IReadOnlyList<PlaylistImportedSummary> Imported);
+    IReadOnlyList<PlaylistImportedSummary> Imported,
+    bool AcquireRequested = false,
+    string AcquireBatchId = "",
+    string AcquireBatchName = "",
+    int AcquireSubmitted = 0,
+    int AcquireExisting = 0,
+    int AcquireSkipped = 0,
+    int AcquireTotal = 0,
+    string AcquireError = "");
+
+public sealed record AcquireBatchCapability(
+    bool Supported,
+    bool Ready,
+    string Error);
+
+public sealed record AcquireBatchModel(
+    string BatchId,
+    string Name,
+    int Total,
+    int Existing,
+    int AlreadyQueued,
+    int Duplicates,
+    int Skipped,
+    int Retained,
+    int Submitted,
+    int Imported,
+    int PendingScan,
+    int Unsynced,
+    int Failed,
+    bool Finished,
+    IReadOnlyList<AcquireTaskItemModel> Tasks,
+    IReadOnlyList<AcquireTaskItemModel> RetainedTasks)
+{
+    public bool IsActive => !Finished || RetainedTasks.Any(t =>
+        t.Outcome is AcquireOutcome.Queued or AcquireOutcome.Downloading or AcquireOutcome.Tagging or AcquireOutcome.Scanning);
+
+    public string SummaryText()
+    {
+        if (Submitted > 0)
+        {
+            var imported = Imported + Unsynced;
+            return Finished
+                ? $"已入库 {imported} · 待扫描 {PendingScan} · 未完成 {Failed}"
+                : $"已处理 {imported + PendingScan + Failed} / {Submitted}";
+        }
+        var parts = new List<string>();
+        if (Existing > 0) parts.Add($"曲库已有 {Existing}");
+        if (AlreadyQueued > 0) parts.Add($"已排队 {AlreadyQueued}");
+        if (Duplicates > 0) parts.Add($"重复 {Duplicates}");
+        if (Skipped > 0) parts.Add($"需核对 {Skipped}");
+        if (Retained > 0) parts.Add($"保留原任务 {Retained}");
+        return parts.Count > 0 ? string.Join(" · ", parts) : "本次没有新增任务";
+    }
+}

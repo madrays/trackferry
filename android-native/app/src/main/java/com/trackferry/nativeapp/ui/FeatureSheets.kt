@@ -1094,6 +1094,54 @@ private data class NativeImportPreviewPlaylist(
 /**
  * 通用歌单导入弹窗（支持选择文件或粘贴文本清单 → 四级匹配预检 → 冲突策略 → 原子落库）。
  */
+internal data class ImportAcquireCapability(
+    val supported: Boolean,
+    val ready: Boolean,
+    val reason: String,
+)
+
+internal fun parseImportAcquireCapability(overview: JSONObject): ImportAcquireCapability {
+    if (!overview.optBoolean("batch_supported")) {
+        return ImportAcquireCapability(supported = false, ready = false, reason = "")
+    }
+    val status = overview.optJSONObject("status")
+    val ready = status?.optBoolean("ready") == true
+    val reason = status?.optString("error").orEmpty().ifBlank { "转存目录或 Subsonic 音源尚未就绪" }
+    return ImportAcquireCapability(supported = true, ready = ready, reason = reason)
+}
+
+internal data class ImportAcquireReceipt(
+    val requested: Boolean,
+    val batch: AcquireBatch?,
+    val summary: String,
+    val error: String,
+)
+
+internal fun parseImportAcquireReceipt(res: JSONObject): ImportAcquireReceipt {
+    val error = res.optString("acquire_error").trim()
+    val batchId = res.optString("acquire_batch_id").trim()
+    val requested = res.optBoolean("acquire_requested") || batchId.isNotBlank() || error.isNotBlank()
+    if (!requested) return ImportAcquireReceipt(false, null, "", "")
+    if (error.isNotBlank()) return ImportAcquireReceipt(true, null, "", error)
+    val submitted = res.optInt("acquire_submitted")
+    val batchName = res.optString("acquire_batch_name").trim().ifBlank { "导入歌单" }
+    val batch = batchId.takeIf { it.isNotBlank() }?.let {
+        AcquireBatch(
+            id = it,
+            name = batchName,
+            submitted = submitted,
+            progress = if (submitted > 0) "已提交 $submitted 首 ·" else "已在转存队列或已去重",
+            finished = submitted == 0,
+        )
+    }
+    val summary = when {
+        submitted > 0 -> "已发起 $submitted 首转存到曲库"
+        batch != null -> "没有需要新提交的歌，已在转存队列或已去重"
+        else -> "歌单里的歌都已在曲库中，无需转存"
+    }
+    return ImportAcquireReceipt(true, batch, summary, "")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlaylistImportDialog(
@@ -1129,6 +1177,27 @@ internal fun PlaylistImportDialog(
     var conflict by remember { mutableStateOf("merge") }
     var includeFallback by remember { mutableStateOf(true) }
     var doneSummary by remember { mutableStateOf("") }
+    var acquireMissing by remember { mutableStateOf(false) }
+    var acquireCap by remember { mutableStateOf<ImportAcquireCapability?>(null) }
+    var acquireReceipt by remember { mutableStateOf<ImportAcquireReceipt?>(null) }
+    val transfers = LocalTransfers.current
+    LaunchedEffect(session, transfers) {
+        if (session == null || transfers == null) {
+            acquireCap = null
+            acquireMissing = false
+            return@LaunchedEffect
+        }
+        playbackResult { session.request("GET", "/api/acquire") }
+            .onSuccess { overview ->
+                val cap = parseImportAcquireCapability(overview)
+                acquireCap = cap
+                if (!cap.ready) acquireMissing = false
+            }
+            .onFailure {
+                acquireCap = null
+                acquireMissing = false
+            }
+    }
 
     val maxImportBytes = 8 * 1024 * 1024
     val maxPlaylistItems = 2000
@@ -1312,10 +1381,20 @@ internal fun PlaylistImportDialog(
                 JSONObject()
                     .put("conflict", if (conflict == "replace" && !hasConflict(pls)) "merge" else conflict)
                     .put("include_fallback", includeFallback)
+                    .put("acquire_missing", transfers != null && acquireCap?.ready == true && acquireMissing)
                     .put("playlists", plArr)
             }
             playbackResult { checkNotNull(session) { "未连接服务器" }.request("POST", "/api/client/v1/playlists/import/commit", body) }
                 .onSuccess { res ->
+                    val receipt = parseImportAcquireReceipt(res)
+                    acquireReceipt = receipt
+                    receipt.batch?.let { batch ->
+                        transfers?.let { t ->
+                            t.recent = (listOf(batch) + t.recent.filterNot { it.id == batch.id }).take(12)
+                            if (batch.submitted > 0) t.watching = batch
+                            t.revision++
+                        }
+                    }
                     val imp = res.optJSONArray("imported")
                     val changed = mutableSetOf<String>()
                     val lines = buildList {
@@ -1368,6 +1447,38 @@ internal fun PlaylistImportDialog(
                 }
                 if (doneSummary.isNotBlank()) {
                     Text(doneSummary, color = palette.ok, fontSize = DesignTokens.TypeSize.body)
+                    val receipt = acquireReceipt
+                    if (receipt?.error?.isNotBlank() == true) {
+                        Text("转存未发起：${receipt.error}", color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
+                    } else if (receipt?.requested == true) {
+                        val cardShape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(palette.ink.copy(alpha = 0.04f))
+                                .border(DesignTokens.Glass.borderWidth, palette.line, cardShape)
+                                .padding(
+                                    horizontal = DesignTokens.Layout.playerCoverRadiusDp,
+                                    vertical = DesignTokens.Layout.spaceMdDp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
+                        ) {
+                            Text(
+                                text = receipt.summary,
+                                color = palette.ink,
+                                fontSize = DesignTokens.TypeSize.caption,
+                                modifier = Modifier.weight(1f),
+                            )
+                            receipt.batch?.let { batch ->
+                                PwaButton("看进度", small = true, onClick = {
+                                    onDismiss()
+                                    transfers?.selected = batch
+                                })
+                            }
+                        }
+                    }
                     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         PwaButton("关闭", kind = PwaBtnKind.Quiet, onClick = onDismiss)
                         PwaButton("打开歌单", kind = PwaBtnKind.Primary, onClick = {
@@ -1606,6 +1717,43 @@ internal fun PlaylistImportDialog(
                             color = palette.ink2,
                             fontSize = DesignTokens.TypeSize.micro,
                         )
+                    }
+                    val cap = acquireCap
+                    if (transfers != null && cap?.supported == true) {
+                        val cardShape = RoundedCornerShape(DesignTokens.Layout.playerCoverRadiusDp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(palette.ink.copy(alpha = if (cap.ready) 0.04f else 0.02f))
+                                .border(DesignTokens.Glass.borderWidth, palette.line, cardShape)
+                                .clickable(enabled = busy.isBlank() && cap.ready) { acquireMissing = !acquireMissing }
+                                .padding(
+                                    horizontal = DesignTokens.Layout.playerCoverRadiusDp,
+                                    vertical = DesignTokens.Layout.spaceMdDp,
+                                ),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.sheetHandleHeightDp),
+                        ) {
+                            Text(
+                                text = if (acquireMissing && cap.ready) "☑" else "☐",
+                                color = if (cap.ready) palette.stone else palette.ink3,
+                                fontSize = DesignTokens.TypeSize.body,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.space2xsDp)) {
+                                Text(
+                                    text = "导入后把曲库没有的歌转存到曲库",
+                                    color = if (cap.ready) palette.ink else palette.ink2,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = DesignTokens.TypeSize.caption,
+                                )
+                                Text(
+                                    text = if (cap.ready) "仅提交不在曲库的歌，复用转存队列在后台下载入库" else cap.reason,
+                                    color = palette.ink3,
+                                    fontSize = DesignTokens.TypeSize.micro,
+                                )
+                            }
+                        }
                     }
 
                     if (replaceBlockReason.isNotBlank()) {

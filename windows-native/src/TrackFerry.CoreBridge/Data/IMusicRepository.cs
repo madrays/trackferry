@@ -78,7 +78,7 @@ public interface IMusicRepository
     Task<(bool Ok, PlaylistImportPreview? Preview, string Error)> PreviewPlaylistImportAsync(string? filename, string content, string? playlistName = null, CancellationToken ct = default)
         => Task.FromResult((false, (PlaylistImportPreview?)null, "演示模式不支持导入"));
 
-    Task<(bool Ok, PlaylistImportCommitResult? Result, string Error)> CommitPlaylistImportAsync(string conflict, bool includeFallback, IReadOnlyList<PlaylistImportCommitList> playlists, CancellationToken ct = default)
+    Task<(bool Ok, PlaylistImportCommitResult? Result, string Error)> CommitPlaylistImportAsync(string conflict, bool includeFallback, IReadOnlyList<PlaylistImportCommitList> playlists, bool acquireMissing = false, CancellationToken ct = default)
         => Task.FromResult((false, (PlaylistImportCommitResult?)null, "演示模式不支持导入"));
 
     Task<(bool Ok, string Content, string Error)> ExportPlaylistTextAsync(string guid, string format = "m3u8", CancellationToken ct = default)

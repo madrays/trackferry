@@ -437,7 +437,7 @@
 | `GET /api/lists/{id}/missing.csv` | 这张列表里曲库没有的歌 |
 | `POST /api/lists/import` `{"name":"","items":[{"title":"","artist":""}]}` | 一次建好一张本地歌单，最多 2000 首，多的截掉（返回里的 `cut`）。曲库里有的记成曲库的歌，没有的只记歌名，以后曲库补上了自动对上 |
 | `POST /api/lists/import/preview` `{"content":"","format":"auto","filename":"","playlist_name":""}` | 导入第一步：解析 M3U8、TrackFerry JSON、CSV 或文本（最大 10 MB），返回每首对上了什么，不写入 |
-| `POST /api/lists/import/commit` `{"conflict":"merge\|copy\|replace","include_fallback":true,"playlists":[…]}` | 导入第二步：写入确认过的内容。`include_fallback` 保留曲库没有的歌；预览后歌单变了返回 `409 target_changed` |
+| `POST /api/lists/import/commit` `{"conflict":"merge\|copy\|replace","include_fallback":true,"acquire_missing":false,"playlists":[…]}` | 导入第二步：写入确认过的内容。`include_fallback` 保留曲库没有的歌；管理员在非纯听模式且转存就绪时可传 `acquire_missing:true`，导入成功后自动对歌单里不在曲库的歌发起一批整份转存并返回批次号；预览后歌单变了返回 `409 target_changed` |
 | `GET /api/lists/{id}/export?format=m3u8\|json` · `GET /api/lists/export.zip` | 导出一张歌单或 `favorites`；打包全部自建歌单和收藏。读不到的写在响应头 `X-TrackFerry-Export-Skipped` |
 | `GET·PUT·DELETE /api/lists/{id}/cover` · `GET /api/lists/covers` | 自选封面，请求体是图片本身，最大 4 MB，没有时返回 204；有自选封面的歌单 id |
 | `GET /api/lists/netease` | 同步过来的网易云歌单，和有没有连网易云账号 `linked` |

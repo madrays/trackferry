@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.Models;
 using TrackFerry.Desktop.Controls;
 using TrackFerry.Desktop.Services;
@@ -184,9 +185,54 @@ public sealed partial class LibraryPage
 
         var fallbackCheck = new CheckBox
         {
-            Content = "未命中曲库的歌按歌名写入（播歌时自动在线兜底）",
+            Content = "保留曲库未找到的歌（在线兜底，日后补进曲库自动点亮）",
             IsChecked = true
         };
+        var acquireCheck = new CheckBox
+        {
+            Content = "导入后把曲库没有的歌转存到曲库",
+            IsChecked = false,
+            IsEnabled = false,
+            MinHeight = 0
+        };
+        var acquireStatus = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(palette.Ink3),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(28, 0, 0, 0)
+        };
+        var acquireCardStack = new StackPanel { Spacing = 2 };
+        acquireCardStack.Children.Add(acquireCheck);
+        acquireCardStack.Children.Add(acquireStatus);
+        var acquireCard = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(palette.Line),
+            Background = new SolidColorBrush(palette.Panel),
+            Padding = new Thickness(12, 8, 12, 10),
+            Child = acquireCardStack
+        };
+        var acquireReady = false;
+        var liveAcquireApi = _services.CanSettings && !_services.IsSandboxMode ? _services.LiveApiClient : null;
+        if (liveAcquireApi is not null)
+        {
+            _ = LoadAcquireCapabilityAsync();
+            async Task LoadAcquireCapabilityAsync()
+            {
+                var cap = await liveAcquireApi.GetAcquireBatchCapabilityAsync();
+                if (!cap.Supported) return;
+                acquireReady = cap.Ready;
+                acquireCheck.IsEnabled = cap.Ready;
+                if (!cap.Ready) acquireCheck.IsChecked = false;
+                acquireStatus.Text = cap.Ready
+                    ? "仅提交不在曲库的歌，复用转存队列在后台下载入库"
+                    : cap.Error;
+                acquireCard.Visibility = Visibility.Visible;
+            }
+        }
 
         var listTabsBar = new StackPanel
         {
@@ -233,11 +279,23 @@ public sealed partial class LibraryPage
         step2Panel.Children.Add(listTabsScroll);
         step2Panel.Children.Add(conflictPanel);
         step2Panel.Children.Add(fallbackCheck);
+        step2Panel.Children.Add(acquireCard);
         step2Panel.Children.Add(itemsScroll);
         step2Panel.Children.Add(commitRow);
 
+        // Step 3：导入结果与转存进度入口
+        var step3Panel = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
+        var step3List = new StackPanel { Spacing = 8 };
+        var step3AcquireHost = new StackPanel { Spacing = 8 };
+        step3Panel.Children.Add(step3List);
+        step3Panel.Children.Add(step3AcquireHost);
+
         root.Children.Add(step1Panel);
         root.Children.Add(step2Panel);
+        root.Children.Add(step3Panel);
+
+        string? pendingBatchId = null;
+        string pendingBatchName = "转存进度";
 
         var dialog = new ContentDialog
         {
@@ -657,18 +715,128 @@ public sealed partial class LibraryPage
                     ExpectedId: pl.ExistingId,
                     ExpectedHash: pl.ExistingHash)).ToList();
 
-                var (ok, res, err) = await _services.ActiveRepository.CommitPlaylistImportAsync(conflict, includeFallback, commitLists);
+                var wantAcquire = acquireReady && acquireCheck.IsChecked == true;
+                var (ok, res, err) = await _services.ActiveRepository.CommitPlaylistImportAsync(conflict, includeFallback, commitLists, wantAcquire);
                 if (!ok || res is null)
                 {
                     step2Status.Text = string.IsNullOrWhiteSpace(err) ? "导入失败" : err;
                     step2Status.Foreground = new SolidColorBrush(palette.Bad);
                     return;
                 }
-                var addedTotal = res.Imported.Sum(x => x.Added);
-                _services.MainWindow?.ShowToast($"导入完成：新增 {addedTotal} 首（共 {res.Imported.Count} 张歌单）");
-                dialog.Hide();
                 if (_mode == "playlists") PlaylistsGridView.ItemsSource = await _services.ActiveRepository.GetPlaylistsAsync();
                 else if (_mode == "wall") await RenderWallFrontAsync();
+
+                if (!res.AcquireRequested)
+                {
+                    var addedTotal = res.Imported.Sum(x => x.Added);
+                    _services.MainWindow?.ShowToast($"导入完成：新增 {addedTotal} 首（共 {res.Imported.Count} 张歌单）");
+                    dialog.Hide();
+                    return;
+                }
+
+                // 勾选自动转存时保留结果页，清晰展示导入与发起转存首数并提供「看进度」直达该批次。
+                dialog.Title = "歌单已导入";
+                step3List.Children.Clear();
+                foreach (var item in res.Imported)
+                {
+                    var actionText = item.Action switch
+                    {
+                        "created" => "已新建",
+                        "merged" => "已合并去重",
+                        "replaced" => "已覆盖替换",
+                        "copied" => "已建副本",
+                        _ => item.Id == "favorites" ? "已合入收藏" : item.Action
+                    };
+                    var row = new StackPanel { Spacing = 2 };
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = item.Name,
+                        FontWeight = FontWeights.SemiBold,
+                        FontSize = 14,
+                        Foreground = new SolidColorBrush(palette.Ink)
+                    });
+                    row.Children.Add(new TextBlock
+                    {
+                        Text = $"{actionText} · 写入 {item.Added} 首" + (item.Skipped > 0 ? $"，跳过 {item.Skipped} 首" : ""),
+                        FontSize = 12,
+                        Foreground = new SolidColorBrush(palette.Ink2)
+                    });
+                    if (!string.IsNullOrWhiteSpace(item.Warning))
+                    {
+                        row.Children.Add(new TextBlock
+                        {
+                            Text = item.Warning,
+                            FontSize = 11.5,
+                            Foreground = new SolidColorBrush(palette.Stone),
+                            TextWrapping = TextWrapping.Wrap
+                        });
+                    }
+                    step3List.Children.Add(row);
+                }
+
+                step3AcquireHost.Children.Clear();
+                if (!string.IsNullOrWhiteSpace(res.AcquireError))
+                {
+                    step3AcquireHost.Children.Add(new TextBlock
+                    {
+                        Text = $"转存未发起：{res.AcquireError}",
+                        FontSize = 12.5,
+                        Foreground = new SolidColorBrush(palette.Bad),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+                else
+                {
+                    var acquireText = res.AcquireSubmitted > 0
+                        ? $"已发起 {res.AcquireSubmitted} 首转存到曲库"
+                        : (!string.IsNullOrWhiteSpace(res.AcquireBatchId)
+                            ? "没有需要新提交的歌，已在转存队列或已去重"
+                            : "歌单里的歌都已在曲库中，无需转存");
+                    var barGrid = new Grid { ColumnSpacing = 12 };
+                    barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    barGrid.Children.Add(new TextBlock
+                    {
+                        Text = acquireText,
+                        FontSize = 13,
+                        Foreground = new SolidColorBrush(palette.Ink),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    if (!string.IsNullOrWhiteSpace(res.AcquireBatchId) && liveAcquireApi is not null)
+                    {
+                        var progressBtn = new Button
+                        {
+                            Content = "看进度",
+                            Padding = new Thickness(14, 4, 14, 4),
+                            Background = new SolidColorBrush(palette.Stone),
+                            Foreground = new SolidColorBrush(palette.Bg),
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        var batchId = res.AcquireBatchId;
+                        var batchName = string.IsNullOrWhiteSpace(res.AcquireBatchName) ? "转存进度" : res.AcquireBatchName;
+                        progressBtn.Click += (_, _) =>
+                        {
+                            pendingBatchId = batchId;
+                            pendingBatchName = batchName;
+                            dialog.Hide();
+                        };
+                        Grid.SetColumn(progressBtn, 1);
+                        barGrid.Children.Add(progressBtn);
+                    }
+                    step3AcquireHost.Children.Add(new Border
+                    {
+                        CornerRadius = new CornerRadius(10),
+                        BorderThickness = new Thickness(1),
+                        BorderBrush = new SolidColorBrush(palette.Line),
+                        Background = new SolidColorBrush(palette.Panel),
+                        Padding = new Thickness(12, 10, 12, 10),
+                        Child = barGrid
+                    });
+                }
+
+                step2Panel.Visibility = Visibility.Collapsed;
+                step3Panel.Visibility = Visibility.Visible;
             }
             finally
             {
@@ -677,5 +845,176 @@ public sealed partial class LibraryPage
         };
 
         await dialog.ShowAsync();
+        if (!string.IsNullOrWhiteSpace(pendingBatchId) && liveAcquireApi is not null)
+        {
+            await ShowAcquireBatchDialogAsync(liveAcquireApi, pendingBatchId, pendingBatchName);
+        }
+    }
+
+    private async Task ShowAcquireBatchDialogAsync(HttpTrackFerryApiClient api, string batchId, string fallbackTitle)
+    {
+        var palette = _services.ThemeManager.CurrentPalette;
+        var summaryText = new TextBlock
+        {
+            Text = "正在读取转存进度…",
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(palette.Ink),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var errorText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = new SolidColorBrush(palette.Bad),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+        var taskList = new StackPanel { Spacing = 6 };
+        var taskScroll = new ScrollViewer
+        {
+            MaxHeight = 360,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = taskList
+        };
+        var actionsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var refreshBtn = new Button
+        {
+            Content = "刷新",
+            Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
+            FontSize = 12
+        };
+        var settingsBtn = new Button
+        {
+            Content = "转存设置",
+            Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
+            FontSize = 12
+        };
+        actionsRow.Children.Add(refreshBtn);
+        actionsRow.Children.Add(settingsBtn);
+
+        var body = new StackPanel { Spacing = 10, MinWidth = 460 };
+        body.Children.Add(summaryText);
+        body.Children.Add(errorText);
+        body.Children.Add(taskScroll);
+        body.Children.Add(actionsRow);
+
+        var batchDialog = new ContentDialog
+        {
+            Title = fallbackTitle,
+            CloseButtonText = "关闭",
+            XamlRoot = XamlRoot,
+            Content = body
+        };
+        using var cts = new CancellationTokenSource();
+        batchDialog.Closed += (_, _) => cts.Cancel();
+        settingsBtn.Click += (_, _) =>
+        {
+            batchDialog.Hide();
+            _services.MainWindow?.NavigateToSection("console", "settings:acquire");
+        };
+
+        async Task<bool> RefreshAsync()
+        {
+            var (ok, batch, err) = await api.GetAcquireBatchAsync(batchId, cts.Token);
+            if (cts.IsCancellationRequested) return false;
+            if (!ok || batch is null)
+            {
+                errorText.Text = string.IsNullOrWhiteSpace(err) ? "读取转存进度失败" : err;
+                errorText.Visibility = Visibility.Visible;
+                return false;
+            }
+            errorText.Visibility = Visibility.Collapsed;
+            batchDialog.Title = string.IsNullOrWhiteSpace(batch.Name) ? fallbackTitle : batch.Name;
+            summaryText.Text = batch.SummaryText();
+            taskList.Children.Clear();
+            foreach (var item in batch.Tasks)
+            {
+                var (label, tone) = item.Status;
+                var toneColor = tone switch
+                {
+                    AcquireTone.Error => palette.Bad,
+                    AcquireTone.Attention => palette.Stone,
+                    AcquireTone.Success => palette.Ok,
+                    _ => palette.Ink2
+                };
+                var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 6, 8, 6) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var info = new StackPanel { Spacing = 2 };
+                info.Children.Add(new TextBlock
+                {
+                    Text = string.IsNullOrWhiteSpace(item.Artist) ? item.Title : $"{item.Title} · {item.Artist}",
+                    FontSize = 12.5,
+                    Foreground = new SolidColorBrush(palette.Ink),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                var detail = item.Explanation(retryHere: true);
+                if (!string.IsNullOrWhiteSpace(detail))
+                {
+                    info.Children.Add(new TextBlock
+                    {
+                        Text = detail,
+                        FontSize = 11.5,
+                        Foreground = new SolidColorBrush(tone == AcquireTone.Error ? palette.Bad : palette.Ink3),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+                row.Children.Add(info);
+                var statusLabel = new TextBlock
+                {
+                    Text = label,
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(toneColor),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(statusLabel, 1);
+                row.Children.Add(statusLabel);
+                if (item.CanRetry)
+                {
+                    var retryBtn = new Button
+                    {
+                        Content = "重试",
+                        Style = (Style)Application.Current.Resources["TfCompactButtonStyle"],
+                        FontSize = 11.5,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    var taskId = item.Id;
+                    retryBtn.Click += async (_, _) =>
+                    {
+                        retryBtn.IsEnabled = false;
+                        await api.RetryAcquireTasksAsync(taskId, cts.Token);
+                        await RefreshAsync();
+                    };
+                    Grid.SetColumn(retryBtn, 2);
+                    row.Children.Add(retryBtn);
+                }
+                taskList.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = new SolidColorBrush(palette.Line),
+                    Child = row
+                });
+            }
+            return batch.IsActive;
+        }
+
+        refreshBtn.Click += async (_, _) => await RefreshAsync();
+        _ = PollAsync();
+        async Task PollAsync()
+        {
+            try
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var active = await RefreshAsync();
+                    if (!active || cts.IsCancellationRequested) break;
+                    await Task.Delay(2400, cts.Token);
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+        await batchDialog.ShowAsync();
     }
 }

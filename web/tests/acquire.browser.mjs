@@ -15,14 +15,14 @@ let browser;
 before(async () => { browser = await launchBrowser(); });
 after(() => browser?.close());
 
-async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin = true, alarms = '*', mode = 'home_control', present = 0 } = {}) {
+async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin = true, alarms = '*', mode = 'home_control', present = 0, ready = true, readyError = '' } = {}) {
   const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, serviceWorkers: 'block', colorScheme: theme });
   const errors = [], sent = [], entries = songs(n), reads = [];
   page.setDefaultTimeout(6000);
   page.on('pageerror', (e) => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   entries.slice(0, present).forEach((e, i) => { e.state = 'library'; e.track = { ...e, id: i + 1, format: 'flac' }; });
-  const overview = { batch_supported: old ? undefined : true, settings: { auto_scan: false, subdir: '', layout: 'flat' }, status: { ready: true, downloaded_files: 12, downloaded_bytes: 123456789 }, tasks: [] };
+  const overview = { batch_supported: old ? undefined : true, settings: { auto_scan: false, subdir: '', layout: 'flat' }, status: { ready, error: ready ? '' : readyError || '还没加或没打开音乐服务器，在「设置 → 找歌 → Subsonic 服务器」里加一台', downloaded_files: 12, downloaded_bytes: 123456789 }, tasks: [] };
   const name = path === 'library/missing' ? '缺歌清单' : '海边散步';
   const used = { songs: 42, bytes: 352321536 };
   const cache = { ...used, on: true, folder: '/cache/songs', by: { 'subsonic-one': used } };
@@ -236,6 +236,107 @@ test('一次导入多张歌单后能打开第二张，导入本身不转存', as
   await confirm.click();
   await page.locator('.play-act').waitFor();
   assert.deepEqual(sent.map((s) => s.body), [{ playlist_id: 'local:2' }]);
+});
+
+test('导入时勾选自动转存后直达批次进度，旧服和未就绪按规则处理', async (t) => {
+  // 1. 管理员 + 就绪：默认不勾，勾上提交 acquire_missing: true，结果页点「看进度」直达这一批。
+  const { page, reads, shot } = await open(t, 'library/playlists', { width: 1280 });
+  const commits = [];
+  await page.route('**/api/lists/import/preview', (route) => route.fulfill({ json: {
+    detected_format: 'text',
+    playlists: [{
+      name: 'QQ红心',
+      stats: { total: 3, matched_library: 1, matched_online: 0, fallback_name: 2, unmatched: 0 },
+      items: [
+        { index: 1, status: 'library', raw_title: '虚构歌曲000001', raw_artist: '虚构歌手0', track_id: 1, matched_title: '虚构歌曲000001', matched_artist: '虚构歌手0', matched_format: 'flac' },
+        { index: 2, status: 'fallback', raw_title: '抽离', raw_artist: '徐良 / 刘丹萌' },
+        { index: 3, status: 'fallback', raw_title: '晴天 (Live)', raw_artist: '周杰伦' },
+      ],
+    }],
+  } }));
+  await page.route('**/api/lists/import/commit', (route) => {
+    commits.push(route.request().postDataJSON());
+    return route.fulfill({ json: {
+      imported: [{ id: 'local:9', name: 'QQ红心', action: 'created', added: 3, skipped: 0, total: 3 }],
+      acquire_requested: true,
+      acquire_batch_id: 'group',
+      acquire_batch_name: 'QQ红心',
+      acquire_submitted: 2,
+      acquire_existing: 1,
+      acquire_total: 3,
+    } });
+  });
+  let batchReads = 0;
+  await page.route('**/api/acquire/batches/group', (route) => {
+    batchReads++;
+    return route.fulfill({ json: {
+      batch_id: 'group', name: 'QQ红心', total: 3, existing: 1, submitted: 2,
+      duplicates: 0, already_queued: 0, skipped: 0, retained: 0, finished: false,
+      imported: 0, pending_scan: 0, failed: 0, unsynced: 0,
+      tasks: [
+        { id: 't1', title: '抽离', artist: '徐良 / 刘丹萌', status: 'downloading', updated_ms: Date.now() },
+        { id: 't2', title: '晴天 (Live)', artist: '周杰伦', status: 'queued', updated_ms: Date.now() - 10 },
+      ],
+    } });
+  });
+  await page.locator('.list-head-icons button[aria-label="更多歌单操作"]').click();
+  await page.locator('.head-tool-row').first().click();
+  await page.locator('.pt-wrap [role=tab]').last().click();
+  await page.locator('.pt-textarea').fill('虚构歌手0 - 虚构歌曲000001\n徐良 / 刘丹萌 - 抽离\n周杰伦 - 晴天 (Live)');
+  await page.locator('.pt-actions .btn-primary').click();
+  const check = page.locator('.pt-acquire-check input');
+  await check.waitFor();
+  assert.equal(await check.isChecked(), false);
+  assert.equal(await check.isDisabled(), false);
+  await check.check();
+  await shot('import-check');
+  await page.locator('.pt-actions .btn-primary').click();
+  const resultBar = page.locator('.pt-acquire-result');
+  await resultBar.waitFor();
+  assert.equal(commits.length, 1);
+  assert.equal(commits[0].acquire_missing, true);
+  assert.match(await resultBar.innerText(), /2/);
+  await shot('import-result');
+  await resultBar.locator('button').click();
+  await page.locator('dialog.acq-sheet .acq-task').first().waitFor();
+  assert.equal(await page.locator('dialog.acq-sheet .acq-task').count(), 2);
+  assert.ok(batchReads >= 1);
+  await shot('import-batch');
+
+  // 2. 转存未就绪时：显示勾选框但禁用，并展示未就绪说明。
+  const unready = await open(t, 'library/playlists', { width: 390, ready: false });
+  await unready.page.route('**/api/lists/import/preview', (route) => route.fulfill({ json: {
+    detected_format: 'text',
+    playlists: [{ name: 'QQ红心', stats: { total: 1, matched_library: 0, matched_online: 0, fallback_name: 1, unmatched: 0 },
+      items: [{ index: 1, status: 'fallback', raw_title: '抽离', raw_artist: '徐良 / 刘丹萌' }] }],
+  } }));
+  await unready.page.locator('.list-head-icons button[aria-label="更多歌单操作"]').click();
+  await unready.page.locator('.head-tool-row').first().click();
+  await unready.page.locator('.pt-wrap [role=tab]').last().click();
+  await unready.page.locator('.pt-textarea').fill('徐良 / 刘丹萌 - 抽离');
+  await unready.page.locator('.pt-actions .btn-primary').click();
+  const disabledCheck = unready.page.locator('.pt-acquire-check input');
+  await disabledCheck.waitFor();
+  assert.equal(await disabledCheck.isDisabled(), true);
+  assert.match(await unready.page.locator('.pt-acquire-check small').innerText(), /音乐服务器|Subsonic/);
+  await unready.shot('import-unready');
+
+  // 3. 旧服务端、非管理员、纯听模式：均不显示自动转存勾选。
+  for (const opts of [{ old: true }, { admin: false }, { mode: 'local_player' }]) {
+    const view = await open(t, 'library/playlists', opts);
+    await view.page.route('**/api/lists/import/preview', (route) => route.fulfill({ json: {
+      detected_format: 'text',
+      playlists: [{ name: 'QQ红心', stats: { total: 1, matched_library: 0, matched_online: 0, fallback_name: 1, unmatched: 0 },
+        items: [{ index: 1, status: 'fallback', raw_title: '抽离', raw_artist: '徐良 / 刘丹萌' }] }],
+    } }));
+    await view.page.locator('.list-head-icons button[aria-label="更多歌单操作"]').click();
+    await view.page.locator('.head-tool-row').first().click();
+    await view.page.locator('.pt-wrap [role=tab]').last().click();
+    await view.page.locator('.pt-textarea').fill('徐良 / 刘丹萌 - 抽离');
+    await view.page.locator('.pt-actions .btn-primary').click();
+    await view.page.locator('.pt-check').first().waitFor();
+    assert.equal(await view.page.locator('.pt-acquire-check').count(), 0);
+  }
 });
 
 test('批次失效时保留错误提示，不改走单曲排队', async (t) => {

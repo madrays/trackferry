@@ -2591,6 +2591,63 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         catch (Exception e) when (e is not OperationCanceledException) { return false; }
     }
 
+    /// <summary>检查服务端是否支持整份转存批次接口以及目录/Subsonic 音源是否就绪；旧服务端缺少 batch_supported 时返回 Supported=false。</summary>
+    public async Task<AcquireBatchCapability> GetAcquireBatchCapabilityAsync(CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed) return new(false, false, "");
+        try
+        {
+            using var doc = await GetJsonAsync("/api/acquire", ct);
+            if (doc is null || !GetBool(doc.RootElement, "batch_supported"))
+                return new(false, false, "");
+            if (doc.RootElement.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.Object)
+            {
+                var ready = GetBool(status, "ready");
+                var err = GetString(status, "error") ?? "";
+                return new(true, ready, ready ? "" : (string.IsNullOrWhiteSpace(err) ? "转存目录或 Subsonic 音源尚未就绪" : err));
+            }
+            return new(true, false, "转存目录或 Subsonic 音源尚未就绪");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new(false, false, "");
+        }
+    }
+
+    /// <summary>按批次号读取整份转存的实时进度与单曲明细（GET /api/acquire/batches/{id}）。</summary>
+    public async Task<(bool Ok, AcquireBatchModel? Batch, string Error)> GetAcquireBatchAsync(string batchId, CancellationToken ct = default)
+    {
+        if (!HomeControlAllowed) return (false, null, "当前使用纯听模式");
+        if (string.IsNullOrWhiteSpace(batchId)) return (false, null, "缺少转存批次号");
+        var (ok, doc, error) = await SendJsonWithBodyAsync(HttpMethod.Get, $"/api/acquire/batches/{Uri.EscapeDataString(batchId)}", null, ct);
+        using var response = doc;
+        if (!ok || response is null || response.RootElement.ValueKind != JsonValueKind.Object)
+            return (false, null, string.IsNullOrWhiteSpace(error) ? "读取转存进度失败" : error);
+        var root = response.RootElement;
+        static IReadOnlyList<AcquireTaskItemModel> ReadTasks(JsonElement parent, string name) =>
+            parent.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array
+                ? arr.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(ParseAcquireTask).ToArray()
+                : Array.Empty<AcquireTaskItemModel>();
+        var batch = new AcquireBatchModel(
+            BatchId: GetString(root, "batch_id") ?? batchId,
+            Name: GetString(root, "name") ?? "转存进度",
+            Total: GetInt(root, "total"),
+            Existing: GetInt(root, "existing"),
+            AlreadyQueued: GetInt(root, "already_queued"),
+            Duplicates: GetInt(root, "duplicates"),
+            Skipped: GetInt(root, "skipped"),
+            Retained: GetInt(root, "retained"),
+            Submitted: GetInt(root, "submitted"),
+            Imported: GetInt(root, "imported"),
+            PendingScan: GetInt(root, "pending_scan"),
+            Unsynced: GetInt(root, "unsynced"),
+            Failed: GetInt(root, "failed"),
+            Finished: GetBool(root, "finished"),
+            Tasks: ReadTasks(root, "tasks"),
+            RetainedTasks: ReadTasks(root, "retained_tasks"));
+        return (true, batch, "");
+    }
+
     public async Task<ApiActionResult> AcquireTracksAsync(IReadOnlyList<TrackItem> tracks, CancellationToken ct = default)
     {
         if (!HomeControlAllowed) return new(false, "当前使用纯听模式");

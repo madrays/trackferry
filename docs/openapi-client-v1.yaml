@@ -2321,13 +2321,13 @@ paths:
 
   /api/client/v1/playlists/import/commit:
     post:
-      summary: 按确认后的策略与明细原子落库导入歌单
+      summary: 按确认后的策略与明细原子落库导入歌单（管理员可选 acquire_missing 导入后自动转存曲库没有的歌）
       tags: [Music]
       security:
         - DeviceBearer: []
       responses:
         '200':
-          description: 导入落库汇总
+          description: 导入落库汇总，勾选自动转存时附带转存批次号与提交数
 
   /api/client/v1/lists/{id}/about:
     get:
