@@ -126,7 +126,8 @@ public sealed partial class MainWindow
                     () => run(list.Id, action));
             }
         }
-        DisplayToast(12000, playlist: true);
+        // 断线可能比成功提示停留得久。保留未完成的批量回执，直到用户点掉或有新操作。
+        DisplayToast(write.Complete || write.Tracks.Count == 1 ? 12000 : Timeout.Infinite, playlist: true);
         PlaylistToastScroll.ChangeView(null, 0, null, true);
     }
 

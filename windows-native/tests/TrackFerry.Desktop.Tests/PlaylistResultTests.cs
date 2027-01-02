@@ -258,6 +258,29 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task SplitWriteTransportLossDoesNotCreateAgainOrReplayConfirmedSongs()
+    {
+        var track = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "23" };
+        var plan = new QueuePlaylists([track, track with { Id = "24" }]);
+        var created = 0;
+        Task<PlaylistItem> Create(string title)
+        {
+            created++;
+            return Task.FromResult(new PlaylistItem("a", title, "", null, 0, []));
+        }
+        Task<IReadOnlySet<string>?> Read(string id) => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string> { "23" });
+        await Assert.ThrowsAsync<InvalidOperationException>(() => plan.SaveAsync("下午", Create,
+            (_, _) => throw new HttpRequestException(), Read, () => true));
+        await plan.SaveAsync("下午", Create, (ids, songs) =>
+        {
+            Assert.Equal("24", Assert.Single(songs).Id);
+            return Task.FromResult(new PlaylistWriteResult([new("a", "changed", Added: 1)]));
+        }, Read, () => true);
+        Assert.Equal(1, created);
+        Assert.Equal(1, plan.Saved);
+    }
+
+    [Fact]
     public void UnconfirmedTargetsCannotLookLikeExistingSongs()
     {
         using var reply = JsonDocument.Parse("""{"targets":[{"id":"a","status":"queued"},{"id":"b","status":"changed"},{"id":"b","status":"unchanged"}]}""");

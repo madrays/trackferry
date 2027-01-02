@@ -101,7 +101,15 @@ public sealed class PlaylistWrite(IReadOnlyList<PlaylistItem> lists, IReadOnlyLi
             var part = existing == null ? batch : batch.Where(t => !existing.Contains(t.Id)).ToArray();
             progress?.Invoke(start, batch.Length);
             var ids = pending.ToArray();
-            var response = part.Length > 0 ? await send(ids, part) : null;
+            PlaylistWriteResult? response = null;
+            try
+            {
+                if (part.Length > 0) response = await send(ids, part);
+            }
+            catch (Exception error) when (error is IOException or HttpRequestException or TimeoutException)
+            {
+                response = PlaylistWriteResult.Unconfirmed(ids, error.Message);
+            }
             foreach (var id in ids)
             {
                 var target = response == null ? new PlaylistWriteTarget(id, "unchanged")
