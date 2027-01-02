@@ -101,11 +101,11 @@ func ReadWAV(r io.ReaderAt, size int64) (*WAV, error) {
 		return nil, err
 	}
 	if le.Uint16(w.Format[2:]) == 2 && le.Uint16(w.Format[14:]) == 16 {
-		prefix := make([]byte, min(w.Samples*w.Align, 16384))
+		prefix := make([]byte, min(w.Samples*w.Align, DTSProbeSize))
 		if _, err := r.ReadAt(prefix, w.Data); err != nil {
 			return nil, err
 		}
-		if DTSOffset(prefix) >= 0 {
+		if DTSWaveOffset(w.Format, prefix, w.Samples*w.Align) >= 0 {
 			return nil, errors.New("DTS-CD 不支持分轨")
 		}
 	}

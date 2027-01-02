@@ -105,18 +105,107 @@ fn dts_sync(header: &[u8]) -> bool {
     )
 }
 
-// A DTS-CD has ordinary PCM headers. Look in the data chunk, not in tags.
+fn stereo_pcm16(fmt: &[u8]) -> bool {
+    let word = |i: usize| u16::from_le_bytes([fmt[i], fmt[i + 1]]);
+    fmt.len() >= 16
+        && word(2) == 2
+        && word(12) == 4
+        && word(14) == 16
+        && (word(0) == 1
+            || word(0) == 0xfffe
+                && fmt.len() >= 40
+                && word(16) == 22
+                && matches!(word(18), 0 | 16)
+                && fmt[24..40] == [1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113])
+}
+
+struct CoreFrame {
+    bytes: usize,
+    samples: usize,
+    rate: u64,
+}
+
+fn core_frame(header: &[u8]) -> Option<CoreFrame> {
+    let header = header.get(..12)?;
+    if !dts_sync(&header[..4]) {
+        return None;
+    }
+    let little = matches!(header[0], 0xfe | 0xff);
+    let width = if matches!(header[0], 0x1f | 0xff) {
+        14
+    } else {
+        16
+    };
+    let mut fields = 0u64;
+    for pair in header.chunks_exact(2) {
+        let word = if little {
+            u16::from_le_bytes([pair[0], pair[1]])
+        } else {
+            u16::from_be_bytes([pair[0], pair[1]])
+        };
+        fields = (fields << width) | (word as u64 & ((1 << width) - 1));
+    }
+    fields >>= 6 * width - 70;
+    let rate = fields & 15;
+    let samples = (((fields >> 24) & 127) as usize + 1) * 32;
+    let bytes = ((fields >> 10) & 16383) as usize + 1;
+    if bytes < 96
+        || samples % 256 != 0
+        || fields >> 32 & 31 != 31
+        || fields >> 4 & 63 >= 10
+        || !matches!(rate,1..=3|6..=8|11..=13)
+    {
+        return None;
+    }
+    let bytes = if width == 14 {
+        (bytes * 8).div_ceil(14) * 2
+    } else {
+        bytes
+    };
+    Some(CoreFrame {
+        bytes,
+        samples,
+        rate,
+    })
+}
+
+// DTS-CD requires a PCM16 carrier and two consistent core headers.
+// Only zero alignment bytes may occur between the two frames.
 fn dts_wave(mut chunks: &[u8]) -> bool {
+    let mut pcm = false;
     while chunks.len() >= 8 {
         let len = u32::from_le_bytes(chunks[4..8].try_into().unwrap()) as usize;
         if &chunks[..4] == b"data" {
-            return chunks[8..]
-                .windows(4)
-                .take(len.min(16384).saturating_sub(3))
-                .any(dts_sync);
+            if !pcm {
+                return false;
+            }
+            let prefix = &chunks[8..chunks.len().min(8 + len.min(16384))];
+            for start in 0..prefix.len().saturating_sub(11) {
+                let Some(first) = core_frame(&prefix[start..]) else {
+                    continue;
+                };
+                let mut next = start + first.bytes;
+                while prefix.get(next) == Some(&0) {
+                    next += 1;
+                }
+                if next - start - first.bytes > first.samples * 4
+                    || prefix.get(next..next + 4) != prefix.get(start..start + 4)
+                {
+                    continue;
+                }
+                if let Some(second) = core_frame(&prefix[next..]) {
+                    if first.rate == second.rate && next + second.bytes <= len {
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
         if len > chunks.len() - 8 {
             break;
+        }
+        if &chunks[..4] == b"fmt " {
+            pcm = stereo_pcm16(&chunks[8..8 + len]);
         }
         chunks = chunks.get(8 + len + len % 2..).unwrap_or_default();
     }
@@ -311,7 +400,37 @@ mod tests {
         wave.extend_from_slice(&[0; 16]);
         assert_eq!(kind(&wave), None);
         wave[32..36].copy_from_slice(b"\xff\x1f\0\xe8");
-        assert_eq!(kind(&wave), Some("DTS"));
+        // A single sync word without a valid carrier or a second frame is PCM.
+        assert_eq!(kind(&wave), None);
+    }
+
+    #[test]
+    fn shared_dts_wave_cases() {
+        let hex = |value: &str| {
+            value
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect::<Vec<_>>()
+        };
+        for line in include_str!("../../../testdata/dts-wave.tsv")
+            .lines()
+            .skip(1)
+        {
+            let v: Vec<_> = line.split_whitespace().collect();
+            let fmt = hex(v[1]);
+            let mut wave = b"RIFF....WAVEfmt ".to_vec();
+            wave.extend((fmt.len() as u32).to_le_bytes());
+            wave.extend(fmt);
+            wave.extend(b"data");
+            wave.extend(8192u32.to_le_bytes());
+            let mut data = vec![0; 8192];
+            for (at, header) in [(0, hex(v[2])), (v[3].parse::<usize>().unwrap(), hex(v[4]))] {
+                data[at..at + header.len()].copy_from_slice(&header);
+            }
+            wave.extend(data);
+            assert_eq!(kind(&wave) == Some("DTS"), v[5] == "1", "{}", v[0]);
+        }
     }
 
     #[test]
@@ -336,7 +455,12 @@ mod tests {
             assert_eq!(&pcm[88200..88200 + 1024], &block);
             pcm
         };
-        assert_eq!(decode("core.dts"), decode("packed.wav"));
+        let expected = decode("core.dts");
+        assert_eq!(expected, decode("packed.wav"));
+        assert_eq!(expected, decode("padded.wav"));
+        let mut pcm = file(&Path::new(&dir).join("pcm-sync.wav"), true).unwrap();
+        assert_ne!(pcm.format_info().codec_name, "DTS");
+        assert_eq!(pcm.read_frames(&mut Vec::new(), 512).unwrap(), 512);
     }
 
     #[test]

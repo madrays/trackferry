@@ -117,7 +117,7 @@ func TestWAVExactSections(t *testing.T) {
 		}
 	}
 
-	// DTS-CD 同步字拒绝分轨。
+	// 单个同步字可能是普通采样。只有对上两帧的 DTS-CD 才拒绝分轨。
 	dts := make([]byte, 44+4096)
 	copy(dts, "RIFF")
 	le.PutUint32(dts[4:], uint32(len(dts)-8))
@@ -132,6 +132,12 @@ func TestWAVExactSections(t *testing.T) {
 	copy(dts[36:], "data")
 	le.PutUint32(dts[40:], 4096)
 	copy(dts[44+100:], "\xfe\x7f\x01\x80")
+	if _, err := ReadWAV(bytes.NewReader(dts), int64(len(dts))); err != nil {
+		t.Fatal("PCM with one sync word", err)
+	}
+	header := []byte{0xfe, 0x7f, 1, 0x80, 0x3c, 0xfc, 0xf0, 0x6f, 0x60, 0xa2, 0x38, 1}
+	copy(dts[44+100:], header)
+	copy(dts[44+100+1792:], header)
 	if _, err := ReadWAV(bytes.NewReader(dts), int64(len(dts))); err == nil {
 		t.Fatal("expected DTS-CD rejection")
 	}

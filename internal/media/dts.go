@@ -15,14 +15,46 @@ var invalidDTS = errors.New("DTS 音频帧不完整或格式不符")
 // between the CUE guard, folder detection and original-file validation.
 var dtsSync = [...]string{"\x7f\xfe\x80\x01", "\xfe\x7f\x01\x80", "\x1f\xff\xe8\x00", "\xff\x1f\x00\xe8"}
 
-func DTSOffset(prefix []byte) int {
-	first := -1
-	for _, sync := range dtsSync {
-		if off := bytes.Index(prefix, []byte(sync)); off >= 0 && (first < 0 || off < first) {
-			first = off
+const DTSProbeSize = 16 << 10
+
+// DTSWaveOffset is shared by folder scans, CUE protection and playback.
+// The RIFF data must describe stereo PCM16. A lone sync word can occur
+// in ordinary samples, so require a second valid header at a frame boundary.
+func DTSWaveOffset(format, prefix []byte, size int64) int {
+	if len(format) < 16 || le.Uint16(format[2:]) != 2 || le.Uint16(format[12:]) != 4 || le.Uint16(format[14:]) != 16 {
+		return -1
+	}
+	switch le.Uint16(format) {
+	case 1:
+	case 0xfffe:
+		if len(format) < 40 || le.Uint16(format[16:]) != 22 ||
+			(le.Uint16(format[18:]) != 0 && le.Uint16(format[18:]) != 16) ||
+			!bytes.Equal(format[24:40], []byte{1, 0, 0, 0, 0, 0, 16, 0, 128, 0, 0, 170, 0, 56, 155, 113}) {
+			return -1
+		}
+	default:
+		return -1
+	}
+	prefix = prefix[:min(len(prefix), DTSProbeSize)]
+	for start := 0; start+12 <= len(prefix); start++ {
+		h := prefix[start:]
+		length, samples, rate := dtsFrame(h)
+		if rate == 0 || length+12 > len(h) {
+			continue
+		}
+		next := length
+		for next < len(h) && h[next] == 0 {
+			next++
+		}
+		if next-length > samples*4 || next+12 > len(h) || !bytes.Equal(h[:4], h[next:next+4]) {
+			continue
+		}
+		n, _, hz := dtsFrame(h[next:])
+		if rate == hz && int64(start+next+n) <= size {
+			return start
 		}
 	}
-	return first
+	return -1
 }
 
 // The core header counts bytes in the 16-bit representation even when
@@ -51,7 +83,7 @@ func dtsFrame(header []byte) (size, samples, rate int) {
 	rate = [...]int{0, 8000, 16000, 32000, 0, 0, 11025, 22050, 44100, 0, 0, 12000, 24000, 48000, 0, 0}[fields&15]
 	samples = (int(fields>>24&127) + 1) * 32
 	size = int(fields>>10&16383) + 1
-	if size < 96 || samples < 192 {
+	if size < 96 || samples%256 != 0 || fields>>32&31 != 31 || fields>>4&63 >= 10 {
 		return 0, 0, 0
 	}
 	if width == 14 {
@@ -65,6 +97,7 @@ func dtsFrame(header []byte) (size, samples, rate int) {
 // on the strength of a matching extension, a sync word or a byte count.
 func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) error {
 	var off int64
+	var format []byte
 	n := size
 	if wave {
 		var head [8]byte
@@ -72,9 +105,10 @@ func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) er
 			return invalidDTS
 		}
 		w, err := waveLayout(src, size)
-		if err != nil || w.Data > 16384 || w.Align != 4 || w.Float || w.Bits != 16 {
+		if err != nil || w.Data > DTSProbeSize || w.Align != 4 || w.Float || w.Bits != 16 {
 			return invalidDTS
 		}
+		format = w.Format
 		off, n = w.Data, w.Samples*w.Align
 		// A second data chunk, concatenated RIFF or unexplained suffix
 		// cannot be counted as metadata for this song.
@@ -96,8 +130,8 @@ func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) er
 	}
 	r := bufio.NewReaderSize(io.NewSectionReader(src, off, n), 32768)
 	if wave {
-		prefix, _ := r.Peek(int(min(n, 16384)))
-		start := DTSOffset(prefix)
+		prefix, _ := r.Peek(int(min(n, DTSProbeSize)))
+		start := DTSWaveOffset(format, prefix, n)
 		if start < 0 || len(bytes.Trim(prefix[:start], "\x00")) != 0 {
 			return invalidDTS
 		}
@@ -121,6 +155,27 @@ func CheckDTS(src io.ReaderAt, size int64, wave bool, duration time.Duration) er
 		count++
 		rate, samples = hz, samples+int64(frames)
 		n -= int64(length)
+		if wave {
+			// A CD frame occupies samples * 4 bytes on the PCM carrier.
+			// Only a pure-zero suffix may extend beyond one empty slot.
+			padding := int64(0)
+			for n > 0 {
+				b, err := r.Peek(int(min(n, DTSProbeSize)))
+				if err != nil {
+					return err
+				}
+				zeros := len(b) - len(bytes.TrimLeft(b, "\x00"))
+				r.Discard(zeros)
+				padding += int64(zeros)
+				n -= int64(zeros)
+				if zeros < len(b) {
+					break
+				}
+			}
+			if n > 0 && padding > int64(frames*4) {
+				return invalidDTS
+			}
+		}
 	}
 	if count < 2 || duration <= 0 {
 		return invalidDTS

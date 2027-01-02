@@ -598,6 +598,7 @@ func readWAV(f io.ReadSeeker, size int64) (Meta, error) {
 	}
 	off := int64(12)
 	var perSec uint32
+	var format []byte
 	for range 100 {
 		var c [8]byte
 		if _, err := f.Seek(off, io.SeekStart); err != nil {
@@ -620,16 +621,17 @@ func readWAV(f io.ReadSeeker, size int64) (Meta, error) {
 				return m, readOrFormat(err)
 			}
 			m.SampleRate = int(binary.LittleEndian.Uint32(b[4:]))
+			format = b
 			perSec = binary.LittleEndian.Uint32(b[8:])
 			m.Bits = int(binary.LittleEndian.Uint16(b[14:]))
 		case "data":
 			n = min(n, size-off-8)
 			if n > 0 {
-				prefix, err := readAt(f, off+8, min(n, 16384), 16384)
+				prefix, err := readAt(f, off+8, min(n, media.DTSProbeSize), media.DTSProbeSize)
 				if err != nil {
 					return m, readOrFormat(err)
 				}
-				if start := media.DTSOffset(prefix); start >= 0 {
+				if start := media.DTSWaveOffset(format, prefix, n); start >= 0 {
 					m.DTSOffset = off + 8 + int64(start)
 				}
 			}

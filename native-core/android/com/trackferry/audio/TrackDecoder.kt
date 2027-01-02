@@ -39,17 +39,62 @@ internal object LocalFormats {
     // DTS-CD looks like stereo PCM. Only inspect the data chunk, never artwork or tags.
     fun wave(bytes: ByteArray) = ByteBuffer.wrap(bytes).run { int == 0x52494646 && getInt(8) == 0x57415645 }
 
+    private val pcmSubtype = byteArrayOf(1, 0, 0, 0, 0, 0, 16, 0, -128, 0, 0, -86, 0, 56, -101, 113)
+
+    private fun stereoPcm16(bytes: ByteArray, at: Int, size: Int): Boolean {
+        val fmt = ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun word(i: Int) = fmt.getShort(at + i).toInt() and 0xffff
+        if (size < 16 || word(2) != 2 || word(12) != 4 || word(14) != 16) return false
+        return word(0) == 1 || word(0) == 0xfffe && size >= 40 && word(16) == 22 &&
+            (word(18) == 0 || word(18) == 16) && pcmSubtype.indices.all { bytes[at + 24 + it] == pcmSubtype[it] }
+    }
+
+    private data class Core(val bytes: Int, val samples: Int, val rate: Int)
+
+    // Match the server's core-frame boundaries, including 14-bit packing.
+    private fun core(buffer: ByteBuffer, start: Int): Core? {
+        val sync = buffer.getInt(start)
+        if (!dts(sync)) return null
+        val little = sync == 0xfe7f0180.toInt() || sync == 0xff1f00e8.toInt()
+        val width = if (sync == 0x1fffe800 || sync == 0xff1f00e8.toInt()) 14 else 16
+        var fields = 0L
+        for (i in 0 until 12 step 2) {
+            val word = buffer.getShort(start + i)
+            val value = if (little) java.lang.Short.reverseBytes(word) else word
+            fields = (fields shl width) or (value.toLong() and ((1L shl width) - 1))
+        }
+        fields = fields ushr (6 * width - 70)
+        val size = ((fields ushr 10).toInt() and 16383) + 1
+        val samples = (((fields ushr 24).toInt() and 127) + 1) * 32
+        val rate = fields.toInt() and 15
+        if (size < 96 || samples % 256 != 0 || (fields ushr 32 and 31) != 31L ||
+            (fields ushr 4 and 63) >= 10 || (rate !in 1..3 && rate !in 6..8 && rate !in 11..13)) return null
+        return Core(if (width == 14) (size * 8 + 13) / 14 * 2 else size, samples, rate)
+    }
+
     private fun dtsWave(bytes: ByteArray, size: Int): Boolean {
         val buffer = ByteBuffer.wrap(bytes)
+        var pcm = false
         var chunk = 12
         while (chunk + 8 <= size) {
             val length = Integer.reverseBytes(buffer.getInt(chunk + 4)).toLong() and 0xffffffffL
             val data = chunk + 8
             if (buffer.getInt(chunk) == 0x64617461) {
+                if (!pcm) return false
                 val end = minOf(size, data + minOf(length, 16384L).toInt())
-                return (data..end - 4).any { dts(buffer.getInt(it)) }
+                for (start in data..end - 12) {
+                    val first = core(buffer, start) ?: continue
+                    var next = start + first.bytes
+                    while (next < end && bytes[next] == 0.toByte()) next++
+                    if (next - start - first.bytes > first.samples * 4 || next + 12 > end ||
+                        buffer.getInt(next) != buffer.getInt(start)) continue
+                    val second = core(buffer, next) ?: continue
+                    if (first.rate == second.rate && next - data + second.bytes <= length) return true
+                }
+                return false
             }
             if (length > size - data) return false
+            if (buffer.getInt(chunk) == 0x666d7420) pcm = stereoPcm16(bytes, data, length.toInt())
             chunk = data + length.toInt() + (length.toInt() and 1)
         }
         return false

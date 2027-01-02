@@ -419,3 +419,71 @@ func TestDTSPackingAndIncompleteFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestOrdinaryWaveWithDtsSyncIsStillPCM(t *testing.T) {
+	s, _, dir := setupClientTestServer(t)
+	s.Stream.MP3 = stream.NewMP3("", t.TempDir(), 1<<20)
+	pcm := dtsCD(make([]byte, 1792*4), 44100)
+	copy(pcm[44+100:], []byte{0xff, 0x1f, 0, 0xe8})
+	if err := os.WriteFile(filepath.Join(dir, "钟声.wav"), pcm, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Library.Scan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	row, ok := s.Library.ByPath("钟声.wav")
+	if !ok || row.Format != "wav" || stream.NeedsCopy(row) {
+		t.Fatalf("PCM misidentified as %q", row.Format)
+	}
+	h := s.Handler()
+	token := issueTestClientToken(t, h)
+	for _, caps := range []string{"", "?originals=dts,dts-wav"} {
+		r := clientCall(h, "GET", fmt.Sprintf("%s/stream/%d%s", clientAPI, row.ID, caps), token, "", nil, "")
+		if r.Code != 200 || !bytes.Equal(r.Body.Bytes(), pcm) {
+			t.Fatal(r.Code, r.Header())
+		}
+	}
+}
+
+func TestDtsWaveZeroPadding(t *testing.T) {
+	core := dtsCore(180)
+	var frames []byte
+	for len(core) > 0 {
+		frames = append(frames, core[:1792]...)
+		frames = append(frames, make([]byte, 256)...)
+		core = core[1792:]
+	}
+	wave := dtsCD(make([]byte, 1792*182), 48000)
+	copy(wave[44:], frames)
+	check := func(data []byte, duration time.Duration) error {
+		return media.CheckDTS(bytes.NewReader(data), int64(len(data)), true, duration)
+	}
+	if err := check(wave, 1920*time.Millisecond); err != nil {
+		t.Fatal("slot and CD tail padding", err)
+	}
+	for _, pos := range []int{44 + 1792, 44 + 2048*20 + 1792, len(wave) - 1} {
+		bad := bytes.Clone(wave)
+		bad[pos] = 1
+		if check(bad, 1920*time.Millisecond) == nil {
+			t.Fatal("nonzero padding", pos)
+		}
+	}
+	gap := bytes.Clone(wave)
+	clear(gap[44+2048*10 : 44+2048*11])
+	if check(gap, 1920*time.Millisecond) == nil {
+		t.Fatal("missing packet masked by padding")
+	}
+	if !errors.Is(check(wave, time.Second), media.ErrCueLength) {
+		t.Fatal("wrong duration")
+	}
+	if media.CheckDTS(bytes.NewReader(frames), int64(len(frames)), false, 1920*time.Millisecond) == nil {
+		t.Fatal("padding allowed on raw DTS")
+	}
+	s, _ := setupDTS(t, map[string][]byte{"padded": wave})
+	row, _ := s.Library.ByPath("fn:padded")
+	h := s.Handler()
+	r := clientCall(h, "GET", fmt.Sprintf("%s/download/%d?originals=dts-wav", clientAPI, row.ID), issueTestClientToken(t, h), "", nil, "")
+	if !bytes.Equal(r.Body.Bytes(), wave) {
+		t.Fatal("original lost", r.Code, r.Header())
+	}
+}

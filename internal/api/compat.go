@@ -10,6 +10,7 @@ import (
 
 	"trackferry/internal/audio"
 	"trackferry/internal/diagnosis"
+	"trackferry/internal/media"
 	"trackferry/internal/store"
 	"trackferry/internal/stream"
 	"trackferry/internal/takeover"
@@ -71,7 +72,7 @@ func (s *Server) serveCompatible(w http.ResponseWriter, r *http.Request, t store
 		// The native sniffers retain a 32 KiB prefix. A larger tag must
 		// never turn a saved DTS-CD into apparent PCM on offline playback.
 		meta, err := audio.ReadFile(s.Library.File(t.Path), ".wav")
-		if err != nil || meta.DTSOffset == 0 || meta.DTSOffset > 32768-4 {
+		if err != nil || meta.DTSOffset == 0 || meta.DTSOffset > media.DTSProbeSize {
 			kbps = 320
 		}
 	}

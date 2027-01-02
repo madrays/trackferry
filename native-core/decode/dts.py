@@ -21,9 +21,13 @@ def generate(folder):
             word = (group >> shift) & 0x3fff
             words.extend(struct.pack('<H', word | (0xc000 if word & 0x2000 else 0)))
     assert words[:4] == bytes.fromhex('ff1f00e8') and len(words) % 2048 == 0
-    with wave.open(str(folder / 'packed.wav'), 'wb') as out:
-        out.setparams((2, 2, 44100, 0, 'NONE', ''))
-        out.writeframes(words)
+    # CD slots allow zero padding. A sync word alone in ordinary PCM must stay PCM.
+    padded = b''.join(data[i:i+1792] + bytes(256) for i in range(0, len(data), 1792)) + bytes(1024)
+    pcm = bytes(1024) + data[:4] + bytes(16384)
+    for name, samples in [('packed', words), ('padded', padded), ('pcm-sync', pcm)]:
+        with wave.open(str(folder / (name + '.wav')), 'wb') as out:
+            out.setparams((2, 2, 44100, 0, 'NONE', ''))
+            out.writeframes(samples)
 
 
 if __name__ == '__main__':

@@ -994,7 +994,7 @@ func (l *Library) scan(ctx context.Context, failures *scanFailures) (err error) 
 		mainErr = err // the other folders are read all the same
 	}
 	format, _ := l.st.Setting(ctx, settingFilesFormat)
-	reread := format != filesFormat && format != "3" && format != "4" && format != "5"
+	reread := format != filesFormat && format != "3" && format != "4" && format != "5" && format != "6"
 	videos, err := l.newVideoScan(ctx)
 	if err != nil {
 		return err
@@ -1433,7 +1433,7 @@ func (l *Library) scanRoot(ctx context.Context, id int64, rep *Report, rr *RootR
 		l.mu.Unlock()
 		old, ok := known[rel]
 		// Upgrade only the suffixes whose content detection changed.
-		refresh := priorFormat != filesFormat && (ext == ".wav" || ext == ".strm" && priorFormat != "5")
+		refresh := priorFormat != filesFormat && (ext == ".wav" || ext == ".strm" && priorFormat != "5" && priorFormat != "6")
 		if ok && !reread && !refresh && old.Size == fi.Size() && old.MTimeMS == fi.ModTime().UnixMilli() {
 			// 本地磁盘仍核验 open 权限；FUSE/CD2/网络盘跳过 open，避免重扫引发网盘风控。
 			if !fsCache.checkUnchangedReadable(p, fi) {
