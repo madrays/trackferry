@@ -340,7 +340,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (!isCurrent()) return@launch
-                if (e is TvHttpError && e.status == 401) revoked() else shelves.more = false
+                if (e is TvHttpError && e.pairingRejected) revoked() else shelves.more = false
             }
             finally { if (isCurrent()) shelves.busy = false }
         }
@@ -478,7 +478,7 @@ internal fun TvSearchScreen(nas: NasConnection, state: TvSearchState, gutter: Dp
                     acquire = a
                     acquirePoll++
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { if (e is TvHttpError && e.status == 401) revoked() else missed[t.online] = true }
+                catch (e: Exception) { if (e is TvHttpError && e.pairingRejected) revoked() else missed[t.online] = true }
             }
         }
         // 长按一首：收藏、加入歌单、转存到曲库；被会员开关隐藏后菜单也跟着收起

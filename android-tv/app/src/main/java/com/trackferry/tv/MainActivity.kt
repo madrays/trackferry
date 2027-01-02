@@ -352,8 +352,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 页面收到 401。车机可能连着别人的 Wi-Fi，答话的不一定是家里那台，先核对，确实撤销了才解除。 */
-    internal fun refused(from: NasConnection) { if (CarMode.on.value) CarKeeper.rejected(from) else revoked() }
+    /** 忽略旧线路的拒绝。车机还要核对当前 Wi-Fi 上的服务身份。 */
+    internal fun refused(from: NasConnection) {
+        if (NasPlayback.connection !== from) return
+        if (CarMode.on.value) CarKeeper.rejected(from) else revoked()
+    }
 
     /** 服务器那边撤销了配对：特意存的歌留着，配对页上说清楚。 */
     private fun revoked() {

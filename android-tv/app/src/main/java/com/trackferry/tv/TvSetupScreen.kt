@@ -167,7 +167,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
     }
 
     // Connects to an address. The server this TV already knows: checked by its identity and taken
-    // as it is, the other saved address kept beside it. Any other, or a new https address: a pairing.
+    // as it is, the other saved address kept beside it. Any other, or a new web address: a pairing.
     fun choose(address: HttpUrl, expected: String?, web: Boolean) {
         if (busy) return
         scope.launch {
@@ -175,7 +175,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
             error = ""
             try {
                 val server = withContext(Dispatchers.IO) { TvClient.probe(address, saved?.server?.pin ?: expected, web) }
-                // A LAN address is held to the server's key; an https one the TV has not used before could be
+                // A LAN address is held to the server's key; a web address the TV has not used before could be
                 // anyone answering with the public id, so it gets a pairing before the credentials go there.
                 if (saved != null && (!web || routes.any { it.address == server.address })) {
                     val other = routes.firstOrNull { it.web != server.web }
@@ -192,8 +192,8 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
     fun submit() {
         val raw = entered.trim()
         val address = serverAddress(raw)
-        if (address == null) { error = "在家填 NAS 的 IP，在外填完整的 https 网址"; return }
-        choose(address, null, raw.startsWith("https://", ignoreCase = true))
+        if (address == null) { error = "填 NAS 的 IP 或完整的 HTTP、HTTPS 网址"; return }
+        choose(address, null, "://" in raw)
     }
     // The saved server answering on the network at a new address: taken over without asking.
     val moved = scan.servers.firstOrNull { saved != null && it.pin == saved.server.pin && routes.none { r -> r.address == it.address } }
@@ -208,7 +208,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                     if (e.status == 410) return@withTimeoutOrNull false
                     error = e.tvMessage("正在重新连接")
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { error = "连接暂时中断，正在重试" }
+                catch (e: Exception) { error = e.tvMessage("连接暂时中断，正在重试") }
                 delay(2_000)
             }
             @Suppress("UNREACHABLE_CODE")
@@ -241,7 +241,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
                     Modifier.focusRequester(first).focusProperties { down = connect }, editFirst = true, submit = ::submit)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Example("在家", "NAS 的局域网 IP，比如 192.168.1.20，端口默认 18562")
-                    Example("在外", "网页在外用的 https 网址，比如 https://music.example.com")
+                    Example("在外", "填完整的网页地址。HTTP 不加密，建议用 HTTPS。")
                 }
                 if (error.isNotBlank()) Text(error, color = Accent, fontSize = 17.sp)
                 Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -252,7 +252,7 @@ internal fun TvSetupScreen(onPaired: (TvLink) -> Unit, demo: () -> Unit, saved: 
             saved != null -> {
                 val asking = reach.values.any { it == Reach.Asking } || busy
                 Heading(if (asking) "正在连「${saved.server.name}」…" else "连不上「${saved.server.name}」",
-                    if (asking) "" else "存着的地址都没连上。NAS 在家换了地址会自己找到，也可以输入新地址。")
+                    if (asking) "" else "配对还在。请检查网络和 NAS，也可以输入新地址。")
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     routes.forEach { r ->
                         val state = reach[r.address.toString()]
@@ -322,7 +322,7 @@ private fun AddressCard(enabled: Boolean, modifier: Modifier, onClick: () -> Uni
             Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) { StageIcon(TvGlyph.Add, Modifier.size(22.dp), if (focused) Ink else Muted) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("输入地址", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                Text("局域网 IP，或在外的 https 网址", color = Muted, fontSize = 14.sp)
+                Text("局域网 IP，或完整的网页地址", color = Muted, fontSize = 14.sp)
             }
         }
     }
@@ -522,19 +522,23 @@ private fun Modifier.inputLine(focused: Boolean): Modifier = drawBehind {
     drawRect(DetailLine.copy(alpha = .22f), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
 }.lightMark(focused, inset = 0.dp)
 
-/** 401 交给 [revoked]。电视马上回配对页，不用再说；车机只是去核对，页面照样要有出错提示和重试。 */
+/** 服务端明确拒绝配对时交给 [revoked]。电视马上回配对页，不用再说；车机只是去核对，页面照样要有出错提示和重试。 */
 internal fun Exception.handedOver(revoked: () -> Unit): Boolean {
-    if (this !is TvHttpError || status != 401) return false
+    if (this !is TvHttpError || !pairingRejected) return false
     revoked()
     return !CarMode.on.value
 }
 
 internal fun Throwable.tvMessage(fallback: String): String = when (this) {
+    is TvHttpError if status == 401 && !pairingRejected -> "访问受阻，请检查反代或 Wi-Fi 登录"
+    is TvHttpError if status in 502..504 -> "服务暂不可用，请检查 NAS 和反代"
     is TvHttpError -> message ?: fallback
+    is java.io.IOException if message.orEmpty().contains("cleartext", ignoreCase = true) ->
+        "系统拦截了 HTTP，请改用 HTTPS 地址"
+    is javax.net.ssl.SSLException -> "请检查 HTTPS 证书和服务器地址"
+    is java.net.UnknownHostException -> "找不到域名，请检查拼写和 DNS"
+    is java.net.SocketTimeoutException -> "连接超时，请检查网络后重试"
+    is java.net.ConnectException, is java.net.NoRouteToHostException -> "连不上，请检查地址和端口"
     is java.io.IOException if CarMode.on.value && CarNet.offline.value -> "现在没网，连上后再试"
-    is javax.net.ssl.SSLException -> "证书或服务器身份对不上"
-    is java.net.UnknownHostException -> "找不到这个域名"
-    is java.net.SocketTimeoutException -> "等了很久没有回应"
-    is java.net.ConnectException, is java.net.NoRouteToHostException -> "这个地址上没有回应"
     else -> message?.takeIf { it == "服务身份或版本不匹配" } ?: fallback
 }

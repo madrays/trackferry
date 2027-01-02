@@ -364,7 +364,7 @@ internal class MvShow(
         if (from !== video) return
         when (fault) {
             MvFault.Gone -> fail(GONE)
-            MvFault.Lost -> fail("电视的登录失效了，请重新配对。")
+            MvFault.Lost -> fail("无法访问视频，请检查网络和配对状态。")
             MvFault.Broken -> { cutOff = true; fail(if (seen) "MV 放到一半断开了。" else "连不上 TrackFerry，MV 没能放出来。") }
             MvFault.Undecodable -> refused(from, item?.let { mvVerdict(it, can) } ?: MvVerdict(MvFit.Try))
         }

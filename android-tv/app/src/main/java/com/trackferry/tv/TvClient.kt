@@ -271,7 +271,10 @@ internal fun followDevice(o: JSONObject) = FollowDevice(o.optString("id"), o.opt
         it.optLong("duration_ms"), it.optString("cover"), it.optString("online"), it.optString("source"),
         origin = it.optString("origin"), byName = it.optBoolean("by_name")) }?.takeIf { it.title.isNotBlank() },
     o.optLong("position_ms").coerceAtLeast(0), o.optLong("duration_ms").coerceAtLeast(0))
-internal class TvHttpError(val status: Int, message: String, val code: String = "") : IOException(message)
+internal class TvHttpError(val status: Int, message: String, val code: String = "") : IOException(message) {
+    // 网关和 Wi-Fi 登录页也会答 401。只有电视接口的明确拒绝能解除配对。
+    val pairingRejected get() = status == 401 && code == "tv_unauthorized"
+}
 private const val MAX_APP = 80L shl 20
 
 /** The app of the server's version, as the server has it ready (see internal/update/tv.go). */
@@ -331,15 +334,18 @@ internal fun serverAddress(raw: String): HttpUrl? {
     if (entered.isEmpty()) return null
     val explicit = "://" in entered
     val url = (if (explicit) entered else "https://$entered").toHttpUrlOrNull() ?: return null
-    if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
     if (!explicit && url.encodedPath != "/") return null
     val hasPort = entered.substringBefore('/').substringAfterLast(']').contains(':')
     return if (!explicit && !hasPort) url.newBuilder().port(18562).build() else url
 }
 
+/** 完整网址走网页端口，裸主机仍走固定公钥的电视直连端口。 */
+internal fun webAddress(raw: String): HttpUrl? = serverAddress(raw)?.takeIf { "://" in raw }
+
 internal object TvClient {
     fun probe(address: HttpUrl, expected: String? = null, web: Boolean = false, webClient: OkHttpClient? = null): Server {
-        require(address.isHttps)
+        require(web || address.isHttps)
         val trust = if (web) null else ServerTrust(expected)
         // 反代可以复用原来的系统信任链。直连每次单独握手，核对这次实际看到的公钥。
         val reuse = webClient?.takeIf { web }

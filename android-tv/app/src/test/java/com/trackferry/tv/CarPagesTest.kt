@@ -408,7 +408,7 @@ class CarPagesTest {
     /** 车机的 401 只是去核对，页面不能停在「正在读取」；电视马上回配对页，不闪出错提示。 */
     @Test fun aRejectedPageInTheCarOffersARetry() {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(401).message("no").body("{}".toResponseBody()).build()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(401).message("no").body("""{"error":"tv_unauthorized"}""".toResponseBody()).build()
         }.build()
         val nas = NasConnection(CarPageKit.link(), http)
         var told = 0
