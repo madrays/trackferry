@@ -2514,7 +2514,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
         using (doc)
         {
             var r = doc.RootElement;
-            var guid = GetString(r, "guid") ?? GetString(r, "id") ?? Guid.NewGuid().ToString("N");
+            var guid = GetString(r, "guid") ?? GetString(r, "id");
+            if (string.IsNullOrWhiteSpace(guid)) return (false, null, "未收到新歌单编号，请先检查歌单");
             var created = new PlaylistItem(guid, GetString(r, "name") ?? name.Trim(), source == "local" ? "TrackFerry 本地歌单" : $"来自 {source}", null, 0x2F7F8A, Array.Empty<string>(), null, TimeSpan.Zero, null, 0, source, false);
             return (true, created, $"已创建歌单「{created.Name}」。");
         }

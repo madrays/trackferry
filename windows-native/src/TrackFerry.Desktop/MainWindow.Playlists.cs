@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         => AddSelectedTracksAsync(tracks, [target]);
 
     internal async Task<bool> AddSelectedTracksAsync(IReadOnlyList<TrackItem> tracks,
-        IReadOnlyList<PlaylistItem> lists, Action<int, int>? progress = null)
+        IReadOnlyList<PlaylistItem> lists, Action<int, int>? progress = null, Func<bool>? valid = null)
     {
         if (tracks.Count == 0 || lists.Count == 0) return false;
         if (progress == null && tracks.Count > 2000) { ShowToast("一次最多选 2,000 首，请分批加入"); return false; }
@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         var scope = _services.SearchScope;
         var localPlayer = _services.IsLocalPlayer;
         var write = new PlaylistWrite(lists, tracks.ToArray());
-        bool Current() => client == _services.ApiClient && scope == _services.SearchScope && localPlayer == _services.IsLocalPlayer;
+        bool Current() => valid?.Invoke() != false && client == _services.ApiClient && scope == _services.SearchScope && localPlayer == _services.IsLocalPlayer;
 
         async Task Submit(string? retry)
         {

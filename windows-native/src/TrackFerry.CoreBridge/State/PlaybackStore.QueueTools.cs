@@ -37,12 +37,23 @@ public sealed partial class PlaybackStore
         }, ct).ConfigureAwait(false);
     }
 
-    public async Task<IReadOnlyList<TrackItem>> PlaylistQueueAsync(CancellationToken ct)
+    public Func<bool> CaptureQueue()
     {
         var view = _view;
         var revision = QueueRevision;
+        var request = _queueRequest;
+        var current = CurrentTrack?.Id;
+        var index = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
+        return () => !_disposed && view == _view && revision == QueueRevision && request == _queueRequest &&
+            current == CurrentTrack?.Id && index == (_libraryQueue == null ? CurrentQueueIndex : _libraryIndex);
+    }
+
+    public async Task<IReadOnlyList<TrackItem>> PlaylistQueueAsync(CancellationToken ct)
+    {
+        var current = CaptureQueue();
         IReadOnlyList<TrackItem> rows;
-        if (_libraryQueue is { } library) rows = await Task.Run(() => library.Complete(ct), ct);
+        if (_libraryQueue is { } library)
+            rows = await Task.Run(() => library.Entries(ct).Select(row => row.Track ?? UnavailableTrack).ToArray(), ct);
         else if (ViewingLocal) rows = _queue.ToArray();
         else if (_homeAllowed && ActiveRemoteSnapshot is { } snap)
         {
@@ -53,9 +64,8 @@ public sealed partial class PlaybackStore
         }
         else throw new InvalidDataException("请先打开一个列表");
         ct.ThrowIfCancellationRequested();
-        if (view != _view || revision != QueueRevision) throw new InvalidDataException("队列已变化，请重试");
-        if (rows.Count == 0 || rows.Any(t => !t.CanPlay || t.Id.Length == 0 || t.Id.StartsWith("remote:", StringComparison.Ordinal)))
-            throw new InvalidDataException("列表为空或含失效歌曲，请先检查列表");
+        if (!current()) throw new InvalidDataException("队列已变化，请重试");
+        if (rows.Count == 0) throw new InvalidDataException("列表为空");
         return rows;
     }
 

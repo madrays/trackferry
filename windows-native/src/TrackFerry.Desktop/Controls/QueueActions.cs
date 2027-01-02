@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TrackFerry.CoreBridge.Models;
+using TrackFerry.CoreBridge.Data;
 using TrackFerry.CoreBridge.State;
 using TrackFerry.Desktop.Services;
 using Hit = TrackFerry.CoreBridge.State.PlaybackStore.QueueHit;
@@ -40,9 +41,11 @@ internal static class QueueActions
         if (!services.IsSandboxMode) Add("完整列表存为歌单", async ct =>
         {
             var scope = services.SearchScope;
-            var rows = await store.PlaylistQueueAsync(ct);
-            if (scope == services.SearchScope && services.MainWindow is { } window)
-                await window.ChoosePlaylistForTracksAsync(rows, button.XamlRoot);
+            var current = store.CaptureQueue();
+            var plan = new QueuePlaylists(await store.PlaylistQueueAsync(ct));
+            if (scope == services.SearchScope && current() && services.MainWindow is { } window)
+                await window.ChoosePlaylistForTracksAsync(plan.Songs, button.XamlRoot, plan,
+                    () => current() && scope == services.SearchScope && !ct.IsCancellationRequested);
         });
         if (local)
         {

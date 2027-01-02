@@ -12,6 +12,35 @@ public sealed class QueueContinuityTests
         TimeSpan.FromMinutes(3), "flac", 0, 0, 0, null, 0, 0, false, false, false, "曲库", "");
 
     [Fact]
+    public async Task SplitQueueRetainsOrderAndResumesOnlyUnconfirmedPart()
+    {
+        var plan = new QueuePlaylists(Enumerable.Range(1, 2002).Select(Song).Append(Song(1))
+            .Append(Song(9) with { IsMissing = true }).ToArray());
+        Assert.Equal((2, 2), (plan.Skipped, plan.Count));
+        var created = new List<string>();
+        var parts = new List<TrackItem[]>();
+        Task Save(bool current) => plan.SaveAsync("旅程", name =>
+        {
+            created.Add(name);
+            return Task.FromResult(new PlaylistItem(name, name, "", null, 0, []));
+        }, (ids, songs) =>
+        {
+            parts.Add(songs);
+            return Task.FromResult(parts.Count == 2 ? PlaylistWriteResult.Unconfirmed(ids, "") :
+                new PlaylistWriteResult([new(ids[0], "changed", Added: songs.Length)]));
+        }, id => Task.FromResult<IReadOnlySet<string>?>(new HashSet<string> { "2001" }), () => current);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(true));
+        Assert.Equal(1, plan.Saved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Save(false));
+        await Save(true);
+        Assert.Equal(2, created.Distinct().Count());
+        Assert.Equal(2, created.Count);
+        Assert.Equal(2000, parts[0].Length);
+        Assert.Equal("2001", parts[1][0].Id);
+        Assert.Equal("2002", Assert.Single(parts[2]).Id);
+    }
+
+    [Fact]
     public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
     {
         var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();
