@@ -170,6 +170,9 @@ class NextAudioTest {
         assertEquals(original, direct.playedQuality(original))
         assertEquals("MP3 192k", copied.playedQuality(original)?.label)
         assertNotEquals("lossless", copied.playedQuality(original)?.tier)
+        val dts = TvTech("MP3", "high", true, originalFormat = "dts-wav")
+        assertEquals("DTS-WAV", direct.playedQuality(dts)?.label)
+        assertEquals("MP3 192k", copied.playedQuality(dts)?.label)
     }
 
     @After fun stop() {

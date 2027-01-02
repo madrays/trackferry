@@ -27,6 +27,7 @@ public sealed partial class PlaybackStore
             {
                 1 => "MP3",
                 2 => "AAC",
+                3 => "DTS",
                 _ when UsingCompatibility || LocalCache?.Mp3TrackId is { } id && CurrentTrack?.Id == id => "MP3",
                 _ => null
             };

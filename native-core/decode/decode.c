@@ -18,7 +18,7 @@ struct Audio {
     AVFrame *frame;
     SwrContext *swr;
     int rate, channels, stride, input_rate, input_format, input_channels;
-    int draining, pending, used;
+    int draining, pending, used, packet_bytes;
     uint8_t *buffer;
     unsigned capacity;
     int64_t position, frames, data_start;
@@ -80,7 +80,10 @@ static int next_frame(Audio *a) {
         } else {
             if (e < 0) return -1;
             if (a->packet->stream_index == a->stream->index) {
-                if (!a->swr) a->data_start = a->packet->pos;
+                if (!a->swr) {
+                    a->data_start = a->packet->pos;
+                    a->packet_bytes = a->packet->size;
+                }
                 e = (a->packet->flags & AV_PKT_FLAG_CORRUPT) ? -1 :
                     avcodec_send_packet(a->codec, a->packet);
             }
@@ -164,6 +167,11 @@ static int start(Audio *a) {
         a->frames = av_rescale_q(a->stream->duration, a->stream->time_base, (AVRational){1, a->rate});
     else if (a->format->duration > 0)
         a->frames = av_rescale(a->format->duration, a->rate, AV_TIME_BASE);
+    // Raw DTS estimates duration from a nominal bitrate, which ignores
+    // the two unused bits per word on DTS-CD. Estimate in physical packets
+    // instead. This is a seek hint only, never an end-of-stream cutoff.
+    if (par->codec_id == AV_CODEC_ID_DTS && a->packet_bytes > 0 && a->size > 0)
+        a->frames = av_rescale(a->size / a->packet_bytes, a->frame->nb_samples, 1);
     // The SV8 demuxer reports only whole packets (up to 73728 samples each).
     // SH stores the original sample count as a big-endian base-128 integer.
     if (par->codec_id == AV_CODEC_ID_MUSEPACK8 && !memcmp(a->header, "MPCKSH", 6) &&

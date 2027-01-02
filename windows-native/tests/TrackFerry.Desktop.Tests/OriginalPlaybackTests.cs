@@ -18,6 +18,7 @@ public sealed partial class PlaybackPreloadTests
     [InlineData("mpc")]
     [InlineData("opus")]
     [InlineData("dts")]
+    [InlineData("dts-wav")]
     public async Task OnlyAnInstalledDecoderRequestsThisOriginal(string format)
     {
         using var s = new Scene();
@@ -253,8 +254,11 @@ public sealed partial class PlaybackPreloadTests
         s.Audio.SelectedCodec = 2;
         s.Tick(4);
         Assert.Equal("AAC", s.Store.QualityFor(First));
-        s.Audio.SelectedCodec = 0;
+        s.Audio.SelectedCodec = 3;
         s.Tick(5);
+        Assert.Equal("DTS", s.Store.QualityFor(First));
+        s.Audio.SelectedCodec = 0;
+        s.Tick(6);
         Assert.Equal(First.QualityBadge, s.Store.QualityFor(First));
     }
 }

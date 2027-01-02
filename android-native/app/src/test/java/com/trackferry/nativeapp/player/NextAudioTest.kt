@@ -300,7 +300,7 @@ class NextAudioTest {
     }
 
     @Test fun declaredFormatKeysSurviveDownloadsAndReturnToNormalQualityOnResume() = runBlocking {
-        for ((index, format) in listOf("ape", "wv", "aif", "aiff", "opus", "dsf", "dff", "tta", "tak", "mpc", "dts").withIndex()) {
+        for ((index, format) in listOf("ape", "wv", "aif", "aiff", "opus", "dsf", "dff", "tta", "tak", "mpc", "dts", "dts-wav").withIndex()) {
             val song = queue[1].copy(id = (100 + index).toString(), qualityLabel = format.uppercase(), streamUrl = null)
             val key = checkNotNull(repo.preloadKey(song, "original", "demo:1", "mp3"))
             val url = checkNotNull(repo.preloadRequest(key)).url

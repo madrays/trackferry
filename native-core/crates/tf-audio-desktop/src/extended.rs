@@ -98,6 +98,31 @@ unsafe extern "C" fn read_at(
         .map_or(-1, |n| n as i32)
 }
 
+fn dts_sync(header: &[u8]) -> bool {
+    matches!(
+        header,
+        b"\x7f\xfe\x80\x01" | b"\xfe\x7f\x01\x80" | b"\x1f\xff\xe8\x00" | b"\xff\x1f\x00\xe8"
+    )
+}
+
+// A DTS-CD has ordinary PCM headers. Look in the data chunk, not in tags.
+fn dts_wave(mut chunks: &[u8]) -> bool {
+    while chunks.len() >= 8 {
+        let len = u32::from_le_bytes(chunks[4..8].try_into().unwrap()) as usize;
+        if &chunks[..4] == b"data" {
+            return chunks[8..]
+                .windows(4)
+                .take(len.min(16384).saturating_sub(3))
+                .any(dts_sync);
+        }
+        if len > chunks.len() - 8 {
+            break;
+        }
+        chunks = chunks.get(8 + len + len % 2..).unwrap_or_default();
+    }
+    false
+}
+
 fn kind(header: &[u8]) -> Option<&'static str> {
     Some(match header.get(..4)? {
         b"MAC " => "APE",
@@ -110,9 +135,8 @@ fn kind(header: &[u8]) -> Option<&'static str> {
         b"MPCK" | [b'M', b'P', b'+', _] => "Musepack",
         b"OggS" if header.windows(8).any(|h| h == b"OpusHead") => "Opus",
         b"\x30\x26\xb2\x75" => "WMA",
-        b"\x7f\xfe\x80\x01" | b"\xfe\x7f\x01\x80" | b"\x1f\xff\xe8\x00" | b"\xff\x1f\x00\xe8" => {
-            "DTS"
-        }
+        word if dts_sync(word) => "DTS",
+        b"RIFF" if header.get(8..12)? == b"WAVE" && dts_wave(&header[12..]) => "DTS",
         _ => return None,
     })
 }
@@ -132,10 +156,17 @@ pub(crate) fn open(
 ) -> AudioResult<Box<dyn PcmSource>> {
     let mut stream = MediaSourceStream::new(src, Default::default());
     let mut header = [0u8; 40];
-    let extended = stream
-        .read_exact(&mut header)
-        .ok()
-        .and_then(|_| kind(&header));
+    let extended = if stream.read_exact(&mut header).is_err() {
+        None
+    } else if &header[..4] == b"RIFF" && &header[8..12] == b"WAVE" {
+        let mut prefix = header.to_vec();
+        (&mut stream)
+            .take(32768 - header.len() as u64)
+            .read_to_end(&mut prefix)?;
+        kind(&prefix)
+    } else {
+        kind(&header)
+    };
     stream.seek_buffered(0);
     if let Some(name) = extended {
         return Ok(Box::new(LocalDecoder::new(stream, name)?));
@@ -272,6 +303,40 @@ mod tests {
         }
         assert_eq!(kind(b"MAC "), Some("APE"));
         assert_eq!(kind(b"OggS........OpusHead"), Some("Opus"));
+    }
+
+    #[test]
+    fn wave_tags_cannot_select_dts() {
+        let mut wave = b"RIFF....WAVEJUNK\x04\0\0\0\xff\x1f\0\xe8data\x10\0\0\0".to_vec();
+        wave.extend_from_slice(&[0; 16]);
+        assert_eq!(kind(&wave), None);
+        wave[32..36].copy_from_slice(b"\xff\x1f\0\xe8");
+        assert_eq!(kind(&wave), Some("DTS"));
+    }
+
+    #[test]
+    fn packed_dts_matches_raw_pcm_even_after_seek() {
+        let Some(dir) =
+            std::env::var_os("TF_DTS_SAMPLES").or_else(|| std::env::var_os("TF_DECODE_SAMPLES"))
+        else {
+            return;
+        };
+        let decode = |name| {
+            let mut d = file(&Path::new(&dir).join(name), true).unwrap();
+            assert_eq!(d.format_info().codec_name, "DTS");
+            assert_eq!(d.format_info().duration_ms, 176640 * 1000 / 44100);
+            let mut pcm = Vec::new();
+            let mut block = Vec::new();
+            while d.read_frames(&mut block, 4096).unwrap() > 0 {
+                pcm.extend_from_slice(&block);
+            }
+            assert_eq!(pcm.len(), 176640 * 2);
+            d.seek_ms(1000).unwrap();
+            assert_eq!(d.read_frames(&mut block, 512).unwrap(), 512);
+            assert_eq!(&pcm[88200..88200 + 1024], &block);
+            pcm
+        };
+        assert_eq!(decode("core.dts"), decode("packed.wav"));
     }
 
     #[test]

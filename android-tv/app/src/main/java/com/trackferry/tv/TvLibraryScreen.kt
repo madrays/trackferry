@@ -1020,7 +1020,8 @@ private fun HomeHero(player: Player, nas: NasConnection, picks: List<NasTrack>, 
             if (active) {
                 // 解析来源 Logo 与真实音质徽标（与播放页保持完全一致）
                 val stored = tech
-                val quality = stored?.takeIf { it.label.isNotBlank() }
+                val quality = if (stored?.originalFormat.isNullOrBlank()) stored?.takeIf { it.label.isNotBlank() }
+                    else playback.playedQuality(stored)
                 val from = playedFrom(onlineKey, playback.source, playback.origin, stored)
 
                 Column(

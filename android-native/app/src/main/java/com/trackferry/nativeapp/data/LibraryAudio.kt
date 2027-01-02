@@ -6,7 +6,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType
 
-// 同步和换版本的规格以格式开头。已切成单曲的 CUE、DTS 仍按服务端给的 MP3 播放。
+// 同步和换版本的规格以格式开头。飞牛 CUE 分轨仍按服务端给的 MP3 播放。
 internal val Track.isLibraryWma: Boolean
     get() = qualityLabel.trim().substringBefore(' ').equals("wma", ignoreCase = true) && libraryNumber() != null
 

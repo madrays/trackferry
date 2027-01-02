@@ -59,15 +59,16 @@ public sealed partial class CoreMusicRepository
             var display = id > 0 ? "曲库" : SourceNames.DisplayName(source, origin);
             var candidate = id > 0 ? await GetLocalTrackAsync(key, ct).ConfigureAwait(false) : null;
             var tech = row.TryGetProperty("tech", out var t) && t.ValueKind == JsonValueKind.Object ? t : row;
+            var original = id > 0 ? HttpTrackFerryApiClient.DtsOriginalFormat(tech) : null;
             var track = candidate ?? (ParseClientTrack(row) with
             {
                 Id = key, SourceKey = source, Origin = origin, SourceTag = display,
-                Format = GetStr(tech, "format") is { } format && !format.Equals("wma", StringComparison.OrdinalIgnoreCase)
+                Format = (original ?? GetStr(tech, "format")) is { } format && !format.Equals("wma", StringComparison.OrdinalIgnoreCase)
                     ? format : "", BitrateKbps = GetInt(tech, "kbps"), SampleRateHz = GetInt(tech, "sample_rate"),
                 BitDepth = GetInt(tech, "bits"), AlbumId = ""
             });
             if (!track.CanPlay || track.IsByName) continue;
-            var label = GetStr(tech, "label") ?? track.QualityBadge;
+            var label = HasLocalDecoder && original != null ? original.ToUpperInvariant() : GetStr(tech, "label") ?? track.QualityBadge;
             options.Add(new(track, $"{display} · {track.ArtistName} · {track.AlbumTitle} · {label} · {TrackItem.FormatTime(track.Duration)}"));
         }
         return options;

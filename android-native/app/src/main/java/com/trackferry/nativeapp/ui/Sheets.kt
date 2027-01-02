@@ -3873,7 +3873,9 @@ internal fun QualitySheetContent(
                     val kbps = techObj?.optInt("kbps", 0)?.takeIf { it > 0 } ?: v.optInt("kbps", 0)
                     val sr = techObj?.optInt("sample_rate", 0) ?: 0
                     val bits = techObj?.optInt("bits", 0) ?: 0
-                    val techLabel = techObj?.optString("label").orEmpty()
+                    val original = techObj?.optString("original_format").orEmpty()
+                    val techLabel = if (tid > 0 && original in LocalFormats.supported) original.uppercase()
+                        else techObj?.optString("label").orEmpty()
                     val err = v.optString("error")
                     val tech = when {
                         err.isNotBlank() -> err

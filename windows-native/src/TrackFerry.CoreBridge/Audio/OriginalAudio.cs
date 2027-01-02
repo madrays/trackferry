@@ -27,7 +27,7 @@ public static class OriginalAudio
         if (!long.TryParse(track.Id, out var id) || id <= 0) return null;
         return track.Format?.ToLowerInvariant() switch
         {
-            "ape" or "wv" or "aif" or "aiff" or "opus" or "dsf" or "dff" or "mpc" or "tta" or "tak" or "dts"
+            "ape" or "wv" or "aif" or "aiff" or "opus" or "dsf" or "dff" or "mpc" or "tta" or "tak" or "dts" or "dts-wav"
                 => track.Format.ToLowerInvariant(),
             "wma" when track.IsLibraryWma() => "wma",
             _ => null

@@ -219,6 +219,7 @@ internal data class TvTech(
     val brand: String = "",
     val upstream: String = "",
     val source: String = "",
+    val originalFormat: String = "",
 ) {
     val shown get() = when (tier) { "hires" -> "高解析 $label"; "lossless" -> "无损 $label"; else -> label }
 }
@@ -1159,6 +1160,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
 }
 
 private fun JSONObject.tech() = TvTech(
+    originalFormat = optString("original_format"),
     label = optString("label"),
     tier = optString("tier"),
     known = optBoolean("known"),

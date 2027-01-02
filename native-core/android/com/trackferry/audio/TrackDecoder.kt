@@ -21,7 +21,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 internal object LocalFormats {
-    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts")
+    private val bundled = linkedSetOf("opus", "ape", "wv", "aiff", "aif", "dsf", "dff", "tta", "tak", "mpc", "dts", "dts-wav")
     val available by lazy {
         try {
             val host = System.getProperty("trackferry.test.decoder")
@@ -36,16 +36,38 @@ internal object LocalFormats {
 
     fun isOriginalType(value: String?) = value?.substringBefore(';')?.trim()?.lowercase() in types
 
-    // Opus already goes through Media3. Never intercept RIFF, MP4, MP3, AAC, FLAC or Ogg.
-    fun accepts(bytes: ByteArray): Boolean {
+    // DTS-CD looks like stereo PCM. Only inspect the data chunk, never artwork or tags.
+    fun wave(bytes: ByteArray) = ByteBuffer.wrap(bytes).run { int == 0x52494646 && getInt(8) == 0x57415645 }
+
+    private fun dtsWave(bytes: ByteArray, size: Int): Boolean {
+        val buffer = ByteBuffer.wrap(bytes)
+        var chunk = 12
+        while (chunk + 8 <= size) {
+            val length = Integer.reverseBytes(buffer.getInt(chunk + 4)).toLong() and 0xffffffffL
+            val data = chunk + 8
+            if (buffer.getInt(chunk) == 0x64617461) {
+                val end = minOf(size, data + minOf(length, 16384L).toInt())
+                return (data..end - 4).any { dts(buffer.getInt(it)) }
+            }
+            if (length > size - data) return false
+            chunk = data + length.toInt() + (length.toInt() and 1)
+        }
+        return false
+    }
+
+    private fun dts(word: Int) = word == 0x7ffe8001 || word == 0xfe7f0180.toInt() ||
+        word == 0x1fffe800 || word == 0xff1f00e8.toInt()
+
+    // Opus and ordinary WAV still go through Media3.
+    fun accepts(bytes: ByteArray, size: Int = bytes.size): Boolean {
         val buffer = ByteBuffer.wrap(bytes)
         return when (buffer.int) {
             0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b, // MAC , wvpk, DSD , TTA1, tBaK, MPCK
-            0x7ffe8001, 0xfe7f0180.toInt(), 0x1fffe800, 0xff1f00e8.toInt() -> true
+            0x52494646 -> wave(bytes) && dtsWave(bytes, size)
             0x464f524d -> buffer.getInt(8) == 0x41494646 || buffer.getInt(8) == 0x41494643
             0x46524d38 -> buffer.getInt(12) == 0x44534420
             0x3026b275 -> buffer.getInt(4) == 0x8e66cf11.toInt()
-            else -> buffer.getInt(0) ushr 8 == 0x4d502b
+            else -> dts(buffer.getInt(0)) || buffer.getInt(0) ushr 8 == 0x4d502b
         }
     }
 
@@ -86,7 +108,7 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
     private lateinit var spec: DataSpec
     private data class Layout(val rate: Long, val channels: Long, val frames: Long)
     private var layout: Layout? = null
-    private val prefix = ByteArray(16)
+    private var prefix = ByteArray(16)
     private var prefixSize = 0
     private var position = 0L
     private var cursor = 0L
@@ -108,15 +130,21 @@ private class DecodedSource(private val source: DataSource) : DataSource by sour
         cursor = 0L
         position = 0L
         prefixSize = 0
-        while (prefixSize < prefix.size) {
-            val n = source.read(prefix, prefixSize, prefix.size - prefixSize)
-            if (n <= 0) break
-            prefixSize += n
+        fun readPrefix(count: Int) {
+            if (prefix.size < count) prefix = prefix.copyOf(count)
+            while (prefixSize < count) {
+                val n = source.read(prefix, prefixSize, count - prefixSize)
+                if (n <= 0) break
+                prefixSize += n
+            }
         }
-        if (prefixSize < prefix.size || !LocalFormats.accepts(prefix)) {
+        readPrefix(16)
+        val probe = if (prefixSize == 16 && LocalFormats.wave(prefix)) 32 * 1024 else 16
+        if (probe > prefixSize) readPrefix(probe)
+        if (prefixSize < 16 || !LocalFormats.accepts(prefix, prefixSize)) {
             // A damaged signature still belongs to the declared original. Never treat a
             // shortened network response as a codec failure.
-            if (length > prefixSize && prefixSize < prefix.size) throw IOException("音频读取中断")
+            if (length > prefixSize && prefixSize < probe) throw IOException("音频读取中断")
             if (layout != null || LocalFormats.isOriginalType(header("Content-Type"))) broken()
             return length
         }

@@ -136,6 +136,10 @@ internal data class Playback(
 internal fun Playback.playedQuality(source: TvTech?): TvTech? {
     val stored = source?.takeIf { it.label.isNotBlank() }
     val audio = selectedAudio ?: return stored
+    if (audio.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_RAW &&
+        stored != null && stored.originalFormat in setOf("dts", "dts-wav")) {
+        return stored.copy(label = stored.originalFormat.uppercase(), tier = "high", known = true)
+    }
     val codec = when (audio.sampleMimeType) {
         androidx.media3.common.MimeTypes.AUDIO_MPEG -> "MP3"
         androidx.media3.common.MimeTypes.AUDIO_AAC -> "AAC"
