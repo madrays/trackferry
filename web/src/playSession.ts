@@ -125,6 +125,7 @@ export class PlaySession implements Hand<HereSong> {
   private gone = false; // 会话没了，再用到时重建
   private one = false;  // 上一批里有一个做不成，一个一个来
   private busy = false;
+  private removing = false;
   private left = false;
   private drop = false;
   private fails = 0;
@@ -303,9 +304,9 @@ export class PlaySession implements Hand<HereSong> {
     if (this.off) {
       const songs = this.songs.filter((x) => !x.stray && x.round === on.round);
       if (this.part || songs.length !== this.count) return stale();
-      return { version, songs };
+      return { version, songs, session: '', at: on.slot };
     }
-    if (!this.id || this.ops.length || this.round !== on.round || this.told !== this.moved) await this.sent();
+    if (!this.removing && (!this.id || this.ops.length || this.round !== on.round || this.told !== this.moved)) await this.sent();
     this.checkFind(version, signal);
     const songs: HereSong[] = [], slots = new Set<number>();
     const known = new Map(this.songs.filter((s) => s.round === this.round).map((s) => [s.index, s.slot]));
@@ -323,7 +324,7 @@ export class PlaySession implements Hand<HereSong> {
         songs.push(songOf(x));
       }
     }
-    return { version, songs };
+    return { version, songs, session: this.id, at: on.slot };
   }
 
   /** 搜索只读，不占着发送操作和续取窗口的队列。旧服务端仍能在手里这一轮找。 */
@@ -413,6 +414,66 @@ export class PlaySession implements Hand<HereSong> {
     this.push({ op: 'insert', where: last ? 'end' : 'next', source: { type: 'songs', songs: songs.map(wire) } });
     return true;
   }
+  /** 选中项可能在窗口外。每批等服务端确认后才推进版本，失败时先回读，不能排入离线重放。 */
+  async removeMany(version: string, songs: HereSong[]) {
+    this.checkFind(version);
+    if (this.shared || this.off || !this.id || this.removing) throw new Error('请先在本页继续播放再移出');
+    const on = this.on;
+    if (!on || on.slot === undefined || songs.some((x) => x.slot === undefined || x.slot === on.slot || x.round !== on.round)) {
+      throw new Error('请保留当前歌曲');
+    }
+    await this.sent();
+    this.checkFind(version);
+    if (this.removing || this.shared || this.around) throw new Error('播放列表正在更改');
+    this.removing = true;
+    try {
+      for (let i = 0; i < songs.length; i += 200) {
+        this.checkFind(version);
+        if (this.shared) throw new Error('播放列表已由另一页接管');
+        const part = songs.slice(i, i + 200);
+        const ops: Op[] = part.map((x) => ({ op: 'remove', key: newKey(), entry: this.refOf(x) }));
+        const guard = { slot: on.slot, round: on.round };
+        const body = { rev: this.rev, check: this.check, guard, ops: ops.map(({ op, key, entry }) => ({ op, key, slot: entry!.slot })) };
+        let v: View;
+        try {
+          v = await this.host.ask<View>('POST', `${BASE}/${this.id}/ops`, body);
+          if (v.id !== this.id || v.round !== on.round || v.at !== on.slot || v.rev <= this.rev ||
+              v.total !== this.count - part.length || !v.window?.length || v.gone?.length || v.step !== 'keep') {
+            throw new Error('没有收到完整的移出结果');
+          }
+        } catch (e) {
+          this.checkFind(version);
+          const fresh = await this.read(around(on.slot));
+          this.checkFind(version);
+          if (!fresh || fresh.id !== this.id || fresh.at !== on.slot || fresh.round !== on.round || !fresh.window) throw e;
+          if (fresh.rev !== this.rev + part.length || fresh.total !== this.count - part.length) {
+            this.adopt(fresh);
+            throw e;
+          }
+          // 回执丢失。总数相同也可能是别的编辑，按整轮槽位核对。
+          this.adopt(fresh);
+          version = this.findVersion;
+          const all = await this.whole();
+          const left = new Set(all.songs.map((x) => x.slot));
+          if (part.some((x) => left.has(x.slot))) throw e;
+          v = fresh;
+        }
+        this.checkFind(version);
+        this.edited = true;
+        this.rememberSongs(ops);
+        for (const op of ops) this.slots.delete(op.entry!.id);
+        this.adopt(v);
+        version = this.findVersion;
+      }
+    } catch (e) {
+      this.around = true;
+      throw e;
+    } finally {
+      this.removing = false;
+      this.pump();
+    }
+  }
+
   /** 移出一首不在放的。 */
   remove(song: HereSong) {
     const entry = this.refOf(song);
@@ -504,7 +565,7 @@ export class PlaySession implements Hand<HereSong> {
     return !!on && n < LOW && this.songs.length - this.i < TRIES * AFTER && on.slot !== undefined && this.songs.length - this.i - 1 < (this.count > 1 && this.mode !== 'order' ? this.count : 0) + this.count - 1 - on.index;
   }
 
-  private pump() { if (!this.busy && this.timer === undefined) void this.run(); }
+  private pump() { if (!this.removing && !this.busy && this.timer === undefined) void this.run(); }
   private async run() {
     this.busy = true;
     let refreshed = false;

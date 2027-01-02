@@ -964,3 +964,38 @@ test('顺着听一组只发一次，不抢播，手选队列重建时保留整�
   assert.deepEqual(p.line.save().make.source.songs.map((s) => s.id), [1,2,3,4,5]);
   assert.equal(nas.sent.flatMap((s) => s.body?.ops ?? []).filter((op) => op.op === 'insert').length, 1);
 });
+
+test('分批按槽位移出，保留当前进度；中间批丢回执先回读再继续', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 602;
+  await p.start({start: 300});
+  const all = await p.line.whole();
+  let count = 0;
+  p.host.ask = async (...args) => {
+    if (args[2]?.guard && ++count === 2) nas.loseReply = true;
+    return nas.ask(...args);
+  };
+  await p.line.removeMany(all.version, all.songs.filter((s) => s.slot !== all.at && s.index !== 601));
+  assert.equal(count, 3);
+  assert.deepEqual(nas.ids(), [301, 602]);
+  assert.equal(p.on, 301);
+  assert.equal(p.line.count, 2);
+  assert.deepEqual(p.played, []);
+});
+
+test('批量移出拒绝当前槽位、旧版本以及中途切歌后的余下批次', async () => {
+  const nas = new NAS(), p = page(nas);
+  nas.library = 602;
+  await p.start({});
+  const all = await p.line.whole();
+  await assert.rejects(p.line.removeMany(all.version, all.songs));
+  p.host.ask = async (...args) => {
+    if (args[2]?.guard) p.line.to(1);
+    return nas.ask(...args);
+  };
+  await assert.rejects(p.line.removeMany(all.version, all.songs.slice(2)));
+  await assert.rejects(p.line.removeMany(all.version, all.songs.slice(2)));
+  await settle();
+  assert.equal(nas.ids().length, 402);
+  assert.equal(p.on, 2);
+});

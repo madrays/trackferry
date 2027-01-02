@@ -1443,6 +1443,11 @@ export const here = {
     claim();
     if (line.insert(songs, true)) say(`已放到本机队尾 · ${songs.length} 首`);
   },
+  async removeMany(version: string, songs: HereSong[]) {
+    if (!line?.owns(line.id) || version !== line.findVersion) throw new Error('列表已变化，请回到播放页重新选择');
+    claim();
+    await line.removeMany(version, songs);
+  },
   whole: (signal?: AbortSignal) => line?.whole(signal) ?? Promise.reject<never>(new Error('没有播放列表')),
   get findVersion() { return line?.findVersion; },
   find: (q: string, signal: AbortSignal) => line?.find(q, signal),

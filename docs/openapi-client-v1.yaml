@@ -2631,7 +2631,7 @@ paths:
   /api/client/v1/play-sessions/{id}/ops:
     post:
       summary: 按顺序做一批操作
-      description: rev 对不上也照做，返回里带新窗口。有一个操作写错就一个都不做。
+      description: 省略 guard 时 rev 对不上也照做，返回里带新窗口。有一个操作写错就一个都不做。
       tags: [PlaySessions]
       security:
         - DeviceBearer: []
@@ -2648,6 +2648,13 @@ paths:
               properties:
                 rev: { type: integer, format: int64, description: 设备手里列表的 rev }
                 check: { type: string, description: 设备手里窗口的 check；和现在的不同就返回新窗口 }
+                guard:
+                  type: object
+                  description: 批量移出时核对 rev、当前槽位和轮次，只接受按槽位移出非当前歌曲
+                  required: [slot, round]
+                  properties:
+                    slot: { type: integer, minimum: 0 }
+                    round: { type: integer, minimum: 0 }
                 ops:
                   type: array
                   minItems: 1
@@ -2666,7 +2673,7 @@ paths:
             按 error 区分。no_session 是没有这份会话，或者不是这台设备的，这时才用新的 key 重建；
             no_list、no_folder、no_charts、empty 是要插入的来源找不到或没有歌，会话还在，这一批没做
         '409':
-          description: 要插入的歌单在几处有同一个编号（ambiguous_list）
+          description: 播放位置或版本已变化（session_changed），或要插入的歌单在几处有同一个编号（ambiguous_list）
         '413':
           description: 请求体过大（too_large）
         '502':
