@@ -385,7 +385,7 @@ export function HereButtons({ foot, tail }: { foot?: ReactNode; tail?: ReactNode
   const [open, setOpen] = useState(false);
   const [sound, setSound] = useState(false);
   const [toast, say] = useToast();
-  const eq = h.canEQ && <button type="button" className={`foot-btn foot-eq${h.eq !== 'flat' || h.normalize || h.wave ? ' on' : ''}`} onClick={() => setSound(true)} aria-haspopup="dialog" aria-label={`均衡器：${eqPreset(h.eq).label}`} title="均衡器">
+  const eq = h.canEQ && <button type="button" className={`foot-btn foot-eq${h.eq !== 'flat' || h.normalize || h.wave || h.fade ? ' on' : ''}`} onClick={() => setSound(true)} aria-haspopup="dialog" aria-label={`均衡器：${eqPreset(h.eq).label}`} title="均衡器">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16" opacity=".35" /><path d="M3 15h4M10 8h4M17 13h4" /></svg>
   </button>;
   return (
@@ -429,7 +429,7 @@ export function EQPicker({ value, onPick }: { value: string; onPick: (name: EQNa
         </button>)}
       </div>
       {h.canEQ && typeof AudioContext !== 'undefined' && <label className="fx-option">响度均衡
-        <input type="checkbox" role="switch" checked={!!h.normalize} onChange={(e) => here.normalize(e.target.checked)} />
+        <span className="switch"><input type="checkbox" role="switch" checked={!!h.normalize} onChange={(e) => here.normalize(e.target.checked)} /><span /></span>
       </label>}
       {h.canEQ && typeof AudioContext !== 'undefined' && <label className="fx-option fx-fade">切歌淡化
         <input type="range" min={0} max={8} step={.5} value={h.fade ?? 0} aria-label="切歌淡化"

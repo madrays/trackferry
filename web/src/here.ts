@@ -1564,7 +1564,7 @@ export const here = {
     if (!line?.on || !songs.length) return;
     cancelPendingList();
     claim();
-    if (line.insert(songs, true)) say(`已放到本机队尾 · ${songs.length} 首`);
+    return line.insert(songs, true);
   },
   async removeMany(version: string, songs: HereSong[]) {
     if (!line?.owns(line.id) || version !== line.findVersion) throw new Error('列表已变化，请回到播放页重新选择');

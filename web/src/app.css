@@ -2384,6 +2384,20 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
 .stage-wave { position: absolute; z-index: 2; bottom: 5%; left: 7%; width: 86%; height: 17%; opacity: .84; filter: drop-shadow(0 1px 3px #0007); pointer-events: none; }
 .fx-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; border-top: 1px solid rgb(var(--ink-rgb) / .09); }
 .fx-option input { accent-color: var(--stone); }
+.fx-option .switch span { pointer-events: none; }
+.fx-option .switch input { cursor: pointer; }
+.fx-fade input { height: 44px; }
+.q-tools:has(> :nth-child(4)) { column-gap: 6px; }
+.q-tools:has(> :nth-child(4)) button { flex: 1 0 auto; padding-inline: 7px; }
+@media (max-width: 380px) {
+  .q-tools:has(> :nth-child(4)) button { flex-basis: 44%; }
+}
+.follow-group, .avatar-actions { padding-inline: var(--sheet-row-pad); }
+.remove-actions button:first-child { margin-left: 0; }
+.remove-picks [aria-pressed=false]:enabled::after {
+  content: ''; width: 18px; height: 18px; border: 1.5px solid var(--ink3); border-radius: 50%;
+}
+.remove-picks [aria-pressed=true]::after { margin-right: 5px; margin-left: 5px; }
 .follow-group header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .follow-group header button { flex: none; }
 .follow-group ol { display: flex; overflow-x: auto; gap: 12px; padding: 12px 0; margin: 0 0 12px; list-style: none; }

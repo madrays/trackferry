@@ -3,6 +3,7 @@ import { here } from '../here';
 import { songID } from '../playlist';
 import { within } from '../search-results';
 import { selectionFilled, toggleAllSelection, toggleSelection } from '../batchSelection';
+import './batch-tracks.css';
 import { Filter } from './Filter';
 import { More, useGrow } from './More';
 import { Sheet } from './Sheet';
@@ -49,7 +50,7 @@ export function RemoveQueue({ onClose }: { onClose: () => void }) {
     } finally { setBusy(false); }
   };
   return <Sheet title="批量移出" onClose={() => { if (!busy) onClose(); }}
-    footer={snapshot && <footer className="batch-busy">
+    footer={snapshot && <footer className="batch-busy remove-actions">
       <button className="btn btn-small" type="button" disabled={busy || !slots.length}
         onClick={() => setSelected(toggleAllSelection(selected, slots))}>{selectionFilled(selected, slots) ? '取消全选' : query ? '全选结果' : '全选'}</button>
       <button className="btn btn-small btn-primary" type="button" disabled={busy || !selected.size} onClick={remove}>
@@ -61,11 +62,11 @@ export function RemoveQueue({ onClose }: { onClose: () => void }) {
     {snapshot && <>
       <Filter q={query} setQ={(q) => { reset(); setQuery(q); }} label="搜索歌名、歌手、专辑" />
       {!rows.length && <p className="center">没有找到</p>}
-      <div className="picks">{rows.slice(0, shown).map((x) =>
+      <div className="picks remove-picks">{rows.slice(0, shown).map((x) =>
         <button type="button" key={x.slot} disabled={busy || x.slot === snapshot.at} aria-pressed={selected.has(x.slot!)}
           onClick={() => setSelected(toggleSelection(selected, x.slot!))}>
           <span><b>{x.title}</b><small>{x.artist}</small></span>
-          {x.slot === snapshot.at ? <small>当前</small> : <i aria-hidden="true">{selected.has(x.slot!) ? '✓' : '○'}</i>}
+          {x.slot === snapshot.at && <small>当前</small>}
         </button>)}</div>
       {shown < rows.length && <More onMore={grow} />}
     </>}

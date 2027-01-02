@@ -5,8 +5,8 @@ import { bandEdges, measure } from '../stage/spectrum';
 export function WaveSwitch() {
   const h = useHere();
   if (!h.canEQ || typeof AudioContext === 'undefined') return null;
-  return <label className="fx-option">实时音波<input type="checkbox" role="switch" checked={!!h.wave}
-    onChange={(e) => here.wave(e.target.checked)} /></label>;
+  return <label className="fx-option">实时音波<span className="switch"><input type="checkbox" role="switch" checked={!!h.wave}
+    onChange={(e) => here.wave(e.target.checked)} /><span /></span></label>;
 }
 
 export function Spectrum() {

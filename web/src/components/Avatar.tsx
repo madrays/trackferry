@@ -50,7 +50,7 @@ export function Avatar({ compact = false }: { compact?: boolean }) {
         setFile(next);
       }} />
       {error && <p className="field-error" role="alert">{error}</p>}
-      <div className="new-list-actions">
+      <div className="new-list-actions avatar-actions">
         {value && <button type="button" className="btn btn-small btn-quiet" onClick={() => choose('')}>恢复默认</button>}
         <button type="button" className="btn btn-small btn-primary" onClick={() => picker.current?.click()}>选择照片</button>
       </div>

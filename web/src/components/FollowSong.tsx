@@ -6,6 +6,7 @@ import { folded, suggestions, type SongGroup } from '../songDiscovery';
 import { playableEntry } from '../entryFilter';
 import { experienceVersion } from '../experience';
 import { entryHere } from './EntryMenu';
+import { useToast } from './Toast';
 import { Cover } from './Cover';
 import { Sheet } from './Sheet';
 
@@ -33,7 +34,7 @@ async function discover(song: HereSong, current: () => boolean) {
   ], failed: results.some((x) => x.status === 'rejected') };
 }
 
-function FollowSheet({ song, close }: { song: HereSong; close: () => void }) {
+function FollowSheet({ song, close, added }: { song: HereSong; close: () => void; added: (count: number) => void }) {
   const [groups, setGroups] = useState<SongGroup[]>();
   const [error, setError] = useState('');
   const [owner] = useState(experienceVersion);
@@ -53,7 +54,7 @@ function FollowSheet({ song, close }: { song: HereSong; close: () => void }) {
   const append = (group: SongGroup) => {
     if (!current()) return;
     const h = hereNow(), [fresh] = suggestions(h.songs, h.i, [group]);
-    if (fresh) here.append(fresh.songs);
+    if (fresh && here.append(fresh.songs)) added(fresh.songs.length);
     close();
   };
   return <Sheet title="顺着听" onClose={close}>
@@ -69,6 +70,7 @@ function FollowSheet({ song, close }: { song: HereSong; close: () => void }) {
 
 export function FollowSong({ song }: { song: HereSong }) {
   const [open, setOpen] = useState(false);
+  const [toast, say] = useToast();
   if (!song.album_id && !song.album && !singers(song.artist).length) return null;
   return <>
     <button type="button" className="heart" aria-label="顺着听" title="顺着听" aria-haspopup="dialog" onClick={() => setOpen(true)}>
@@ -76,6 +78,8 @@ export function FollowSong({ song }: { song: HereSong }) {
         <path d="M3 7h6m-6 5h5M3 17h3m9-3V5l6 2v4l-6-2" /><ellipse cx="12" cy="16.5" rx="3.2" ry="2.7" />
       </svg>
     </button>
-    {open && <FollowSheet song={song} close={() => setOpen(false)} />}
+    {open && <FollowSheet song={song} close={() => setOpen(false)}
+      added={(count) => say({ tone: 'ok', text: `已放到本机队尾 · ${count} 首` })} />}
+    {toast}
   </>;
 }
