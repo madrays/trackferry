@@ -223,6 +223,10 @@ data class SongTech(
     val brand: String = "",      // 服务器软件品牌：navidrome / jellyfin / emby...
     val upstream: String = "",   // Subsonic 上游来源分类：qq / qishui / netease...
     val source: String = "",     // 在线歌实际代放音源
+    val replayGainDb: Float? = null,
+    val replayPeak: Float? = null,
+    val replayAlbumGainDb: Float? = null,
+    val replayAlbumPeak: Float? = null,
 ) {
     /** 窄屏简写标签（对齐 `Quality.tsx:19`）：FLAC 24bit 96kHz → FLAC 24/96。 */
     fun shortLabel(): String {
@@ -1339,6 +1343,7 @@ class ClientApiService(
         kbps: Int? = null,
         codec: String? = null,
         originals: String = "",
+        gain: Boolean = false,
     ): Result<SongTech> = withContext(Dispatchers.IO) {
         runCatching {
             val query = when {
@@ -1352,7 +1357,8 @@ class ClientApiService(
                 !onlineKey.isNullOrBlank() -> "online=${encodeQuery(onlineKey.removePrefix("online:"))}"
                 else -> error("缺少 track 或 online 参数")
             }
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/tech?$query", token)
+            val extra = if (gain) "&gain=1" else ""
+            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/tech?$query$extra", token)
                 .get()
                 .build()
             baseClient.newCall(req).execute().use { resp ->
@@ -2224,6 +2230,10 @@ class ClientApiService(
                 brand = obj.optString("brand").trim(),
                 upstream = obj.optString("upstream").trim(),
                 source = obj.optString("source").trim(),
+                replayGainDb = (obj.opt("replay_gain_db") as? Number)?.toFloat(),
+                replayPeak = (obj.opt("replay_peak") as? Number)?.toFloat(),
+                replayAlbumGainDb = (obj.opt("replay_album_gain_db") as? Number)?.toFloat(),
+                replayAlbumPeak = (obj.opt("replay_album_peak") as? Number)?.toFloat(),
             )
         }
 

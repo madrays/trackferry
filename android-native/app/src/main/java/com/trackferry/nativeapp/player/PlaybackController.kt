@@ -21,8 +21,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.trackferry.audio.MusicExtractors
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -92,7 +90,23 @@ class PlaybackController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences by lazy { AppPreferences(context) }
     internal val normalizeVolume get() = preferences.normalizeVolume
-    internal fun setNormalizeVolume(enabled: Boolean) = preferences.saveNormalizeVolume(enabled)
+    internal fun setNormalizeVolume(enabled: Boolean) {
+        preferences.saveNormalizeVolume(enabled)
+        if (enabled) store.state.value.currentTrack?.let { loadGain(player?.currentMediaItem, it) }
+    }
+
+    private fun loadGain(media: MediaItem?, track: Track) {
+        if (!normalizeVolume.value || store.state.value.outputTargetId != "local" || media?.mediaId != track.id) return
+        val item = media.localConfiguration?.tag as? AudioItem ?: return
+        if (item.requested) return
+        val repo = activeNetworkRepository()?.takeUnless { it.isOffline } ?: return
+        val session = repo.ListSession()
+        item.requested = true
+        scope.launch {
+            val tech = repo.fetchSongTech(track, gain = true).getOrNull()
+            if (session.current()) item.serverGain = tech?.replayLevel() ?: 1f
+        }
+    }
 
     internal val listening by lazy { ListeningSession(context.filesDir, this, scope) }
     internal val nextAudio = audioCacheManager?.let {
@@ -233,12 +247,14 @@ class PlaybackController(
     }
 
     private fun confirmedHere() {
-        if (heardOccurrence == occurrence || installedOccurrence != occurrence) return
+        if (installedOccurrence != occurrence) return
         val state = store.state.value
         val track = state.currentTrack ?: return
         if (state.outputTargetId != "local" || track.id != activeTrackId || track.id != player?.currentMediaItem?.mediaId) return
+        loadGain(player?.currentMediaItem, track)
+        if (heardOccurrence == occurrence) return
         heardOccurrence = occurrence
-        val token = player?.currentMediaItem?.localConfiguration?.tag as? NextMedia.Token
+        val token = player?.currentMediaItem?.localConfiguration?.tag as? AudioItem
         token?.entry?.let { audioCacheManager?.markPlayed(it) }
         if (listening.active) listening.heard(track, occurrence) else repository.recordPlayHistory(track, "本机")
         confirmedSearch(track)
@@ -246,8 +262,7 @@ class PlaybackController(
     }
 
     // The installed item owns the decision. Repeating the same song creates a new occurrence.
-    private object RejectedOriginal
-    private fun MediaItem?.usesCompatibility() = this?.localConfiguration?.tag === RejectedOriginal
+    private fun MediaItem?.usesCompatibility() = (this?.localConfiguration?.tag as? AudioItem)?.compatible == true
 
     private fun Track.extendedOriginal(): Boolean {
         if (libraryNumber() == null) return false
@@ -396,7 +411,7 @@ class PlaybackController(
                 if (fallback != null) {
                     // 保留同一播放条目和播放意愿。改用单独的键，避免缓存再次送回坏原件。
                     val at = exo.currentPosition.coerceAtLeast(0L)
-                    val copy = item.buildUpon().setUri(audio.url(fallback).toString()).setTag(RejectedOriginal)
+                    val copy = item.buildUpon().setUri(audio.url(fallback).toString()).setTag(AudioItem(compatible = true))
                         .setCustomCacheKey("${item.mediaId}@@${audio.cacheQuality}")
                         .setMimeType(MimeTypes.AUDIO_MPEG).build()
                     preloadedUri = null
@@ -1027,12 +1042,10 @@ class PlaybackController(
                 audioCacheManager = audioCacheManager,
                 tokenProvider = tokenProvider,
             )
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
-                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(dsFactory.createDataSource()) }, MusicExtractors()))
+            builder.setMediaSourceFactory(AudioItemSource { LocalFormats.wrap(dsFactory.createDataSource()) })
         } else {
             val plain = androidx.media3.datasource.DefaultDataSource.Factory(context)
-            builder.setMediaSourceFactory(DefaultMediaSourceFactory(
-                androidx.media3.datasource.DataSource.Factory { LocalFormats.wrap(plain.createDataSource()) }, MusicExtractors()))
+            builder.setMediaSourceFactory(AudioItemSource { LocalFormats.wrap(plain.createDataSource()) })
         }
 
         return builder.build().also { created = it }
@@ -2378,7 +2391,7 @@ class PlaybackController(
 
             val mp3 = audio?.wmaMp3 == true || cachedLocal?.quality == LibraryAudio.WMA_MP3_CACHE
             val mediaItem = track.musicItem(mediaUri, cachedLocal?.quality ?: cacheQuality, mp3,
-                if (compatible) RejectedOriginal else null)
+                AudioItem(compatible = compatible))
 
             if (takingOverFrom != null && store.state.value.outputTargetId != takingOverFrom) return@launch
             activeTrackId = if (takingOverFrom == null) track.id else null
@@ -2583,7 +2596,10 @@ class PlaybackController(
                                 player === exo && request == playRequest && installedOccurrence == occurrence &&
                                     listening.sleepPlan.value?.matchesEnd("local", occurrence) != true
                             }
-                            if (fadeMillis.value > 0) nextAudio?.prepared?.let { stageFade(it, request) }
+                            nextAudio?.prepared?.let { next ->
+                                if (normalizeVolume.value) loadGain(next.item, next.track)
+                                if (fadeMillis.value > 0) stageFade(next, request)
+                            }
                         }
                     } else {
                         actualDur = track.durationMs

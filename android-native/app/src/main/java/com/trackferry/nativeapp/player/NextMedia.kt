@@ -14,7 +14,7 @@ import com.trackferry.nativeapp.model.Track
 import java.io.File
 
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun Track.musicItem(uri: Uri, quality: String, wmaMp3: Boolean, tag: Any? = null): MediaItem =
+internal fun Track.musicItem(uri: Uri, quality: String, wmaMp3: Boolean, tag: AudioItem = AudioItem()): MediaItem =
     MediaItem.Builder()
         .setMediaId(id)
         .setCustomCacheKey("$id@@$quality")
@@ -33,6 +33,11 @@ internal fun Track.musicItem(uri: Uri, quality: String, wmaMp3: Boolean, tag: An
         )
         .build()
 
+internal class AudioItem(val entry: AudioCacheEntry? = null, val compatible: Boolean = false) {
+    var requested = false
+    @Volatile var serverGain = 1f
+}
+
 /** 每个待播项有自己的标记。相同的歌、文件和位置也可能来自两轮不同的预取。 */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class NextMedia(
@@ -46,8 +51,7 @@ internal class NextMedia(
     val file: File,
 ) {
     val track = before.queue[index]
-    class Token(val entry: AudioCacheEntry?)
-    private val token = Token(entry)
+    private val token = AudioItem(entry)
     val temporary = entry == null
     val mp3 = key.audio.wmaMp3 || entry?.quality == LibraryAudio.WMA_MP3_CACHE
     val item = track.musicItem(Uri.fromFile(file), entry?.quality ?: key.audio.cacheQuality, mp3, token)

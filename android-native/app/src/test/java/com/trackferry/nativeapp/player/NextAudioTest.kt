@@ -448,6 +448,27 @@ class NextAudioTest {
         assertTrue(player.isPlaying)
     }
 
+    @Test fun onlyOptingInQueriesGainForThePlayingItemAndThePreparedFile() = withPair { phone, player ->
+        responseBytes = """{"replay_gain_db":6,"replay_peak":0.8}""".toByteArray()
+        cache.putLocalFile("12", ByteArray(64), "320", isPinned = true)
+        phone.playQueue(queue)
+        val next = player.waitForNext()
+        assertTrue(requests.none { it.url.encodedPath.endsWith("/api/tech") })
+        phone.setNormalizeVolume(true)
+        val current = player.currentMediaItem!!.localConfiguration!!.tag as AudioItem
+        val prepared = next.localConfiguration!!.tag as AudioItem
+        withTimeout(5000) {
+            while (current.serverGain == 1f || prepared.serverGain == 1f) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+                delay(5)
+            }
+        }
+        assertEquals(1.225f, current.serverGain, 0.001f)
+        assertEquals(1.225f, prepared.serverGain, 0.001f)
+        assertEquals(listOf("11", "12"), requests.filter { it.url.queryParameter("gain") == "1" }
+            .map { it.url.queryParameter("track") }.sortedBy { it })
+    }
+
     @Test fun fadeFollowsBothPlaybackHeadsAndHandsOffExactlyOnce() = withPair { phone, first ->
         assertEquals(0, phone.fadeMillis.value)
         phone.setFadeMillis(4000)

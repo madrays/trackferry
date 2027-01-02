@@ -26,6 +26,7 @@ internal class SpectrumSink(
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
         format = inputFormat.takeIf { it.sampleMimeType == MimeTypes.AUDIO_RAW }
         processor?.gain = replayGain(format?.metadata)
+        processor?.item = format?.customData as? AudioItem
         clear()
     }
 

@@ -27,17 +27,30 @@ import org.robolectric.annotation.Config
 class ReplayGainTest {
     private val track = TextInformationFrame("TXXX", "replaygain_track_gain", listOf("+6.0 dB"))
     private val album = VorbisComment("REPLAYGAIN_ALBUM_GAIN", "-6 dB")
+    private val albumPeak = VorbisComment("REPLAYGAIN_ALBUM_PEAK", "0.8")
+    private val trackPeak = VorbisComment("REPLAYGAIN_TRACK_PEAK", "0.4")
     private val peak = VorbisComment("REPLAYGAIN_TRACK_PEAK", "0.98")
 
     @Test fun usesMatchingPeakAndNeverInfersGainFromPeakAlone() {
-        assertEquals(1f, replayGain(null), 0f)
-        assertEquals(1f, replayGain(Metadata(peak)), 0f)
+        assertNull(replayGain(null))
+        assertNull(replayGain(Metadata(peak)))
+        assertNull(replayGain(Metadata(track, albumPeak)))
+        assertNull(replayGain(Metadata(album, peak)))
         for (bad in listOf("NaN", "-Infinity", "102 dB", "bad")) {
-            assertEquals(1f, replayGain(Metadata(VorbisComment("REPLAYGAIN_TRACK_GAIN", bad))), 0f)
+            assertNull(replayGain(Metadata(VorbisComment("REPLAYGAIN_TRACK_GAIN", bad), peak)))
         }
-        assertEquals(0.501f, replayGain(Metadata(album)), 0.001f)
-        assertEquals(1.995f, replayGain(Metadata(album, track)), 0.001f)
-        assertEquals(1f, replayGain(Metadata(track, peak)), 0.001f)
+        assertEquals(0.501f, replayGain(Metadata(album, albumPeak))!!, 0.001f)
+        assertEquals(1.995f, replayGain(Metadata(album, track, albumPeak, trackPeak))!!, 0.001f)
+        assertEquals(1f, replayGain(Metadata(track, peak))!!, 0.001f)
+    }
+
+    @Test fun optionalServerTagsKeepZeroAndDoNotMixTrackAndAlbum() {
+        fun read(json: String) = com.trackferry.nativeapp.network.ClientApiService.parseSongTechJson(json).replayLevel()
+        assertNull(read("{}"))
+        assertNull(read("""{"replay_gain_db":-3,"replay_album_peak":0.95}"""))
+        assertNull(read("""{"replay_peak":1,"replay_gain_db":"invalid"}"""))
+        assertEquals(1f, read("""{"replay_gain_db":0,"replay_peak":0.9,"replay_album_gain_db":-10}""")!!, 0f)
+        assertEquals(0.1f, read("""{"replay_album_gain_db":-20,"replay_album_peak":0.75}""")!!, 0.001f)
     }
 
     @Test fun decodedSamplesRespectSwitchAndResetWhenTheNextStreamHasNoTags() {
@@ -59,7 +72,7 @@ class ReplayGainTest {
             processor.queueInput(pcm)
             return processor.output.short.toInt()
         }
-        start(Metadata(album))
+        start(Metadata(album, albumPeak))
         assertEquals(1000, sample())
         settings.saveNormalizeVolume(true)
         assertTrue(AppPreferences(app).normalizeVolume.value)
@@ -69,6 +82,17 @@ class ReplayGainTest {
         dsp.setBypassed(false)
         start(null)
         assertEquals(1000, sample())
+        val old = AudioItem()
+        val next = AudioItem()
+        fun format(item: AudioItem) = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW).setCustomData(item).build()
+        sink.configure(format(old), 0, null)
+        old.serverGain = 0.25f
+        assertEquals(250, sample())
+        sink.configure(format(next), 0, null)
+        old.serverGain = 2f
+        assertEquals(1000, sample())
+        next.serverGain = 0.5f
+        assertEquals(500, sample())
         processor.reset()
     }
 }

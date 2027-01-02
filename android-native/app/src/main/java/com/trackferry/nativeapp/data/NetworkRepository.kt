@@ -1995,17 +1995,17 @@ class NetworkRepository(
     }
 
     /** 查询指定曲目的真实音质、存放来源与上游分类（对齐 `GET /api/tech`）。 */
-    suspend fun fetchSongTech(track: Track, kbps: Int? = null, codec: String? = null, localOriginal: Boolean = false): Result<SongTech> {
+    suspend fun fetchSongTech(track: Track, kbps: Int? = null, codec: String? = null, localOriginal: Boolean = false, gain: Boolean = false): Result<SongTech> {
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         val numId = track.id.toLongOrNull()
         val isLibrary = numId != null && numId > 0L && isLibraryTrack(track)
         return if (isLibrary) {
             val formats = if (localOriginal) libraryAudio(track, "original", "")?.originals.orEmpty() else ""
-            apiService.getSongTech(baseUrl, token, trackId = numId, kbps = kbps, codec = codec, originals = formats)
+            apiService.getSongTech(baseUrl, token, trackId = numId, kbps = kbps, codec = codec, originals = formats, gain = gain)
         } else {
             val onlineKey = resolveOnlineKeyForTrack(track)
-            apiService.getSongTech(baseUrl, token, onlineKey = onlineKey)
+            apiService.getSongTech(baseUrl, token, onlineKey = onlineKey, gain = gain)
         }
     }
 
