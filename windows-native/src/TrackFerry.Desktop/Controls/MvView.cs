@@ -5,7 +5,6 @@ using Microsoft.Graphics.Canvas.Brushes;
 using Microsoft.Graphics.Canvas.Effects;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Input;
-using Microsoft.UI.System;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -113,7 +112,7 @@ public sealed class MvView : UserControl
     private readonly Button _close, _back, _play, _forward, _mute, _talk, _swap, _full, _retry, _leave;
     private readonly MvDanmakuOverlay _danmaku = new();
 
-    private ThemeSettings? _contrast;
+    private readonly AccessibilitySettings _accessibility = new();
     private XamlRoot? _rootXaml;
     private FlyoutBase? _menu;
     private MvShow? _drawn;
@@ -140,7 +139,7 @@ public sealed class MvView : UserControl
     internal UIElement DragRegion => _dragRegion;
 
     /// <summary>当前高对比度是否开启（供主窗口决定是否强制浅色系统标题栏按钮）。</summary>
-    internal bool IsHighContrast => _contrast?.HighContrast == true;
+    internal bool IsHighContrast => _accessibility.HighContrast;
 
     private readonly bool _compact;
     private readonly Button _detach;
@@ -419,15 +418,7 @@ public sealed class MvView : UserControl
         _ui.AnimationsEnabledChanged += OnAnimationsEnabledChanged;
         _rootXaml = XamlRoot;
         if (_rootXaml is not null) _rootXaml.Changed += OnXamlRootChanged;
-        try
-        {
-            if (_rootXaml is not null)
-            {
-                _contrast = ThemeSettings.CreateForWindowId(_rootXaml.ContentIslandEnvironment.AppWindowId);
-                _contrast.Changed += OnContrastChanged;
-            }
-        }
-        catch (Exception) { _contrast = null; }
+        _ui.ColorValuesChanged += OnColorValuesChanged;
 
         _danmaku.SetSwitchEnabled(_services.HotComments.Enabled);
         _danmaku.SetReducedMotion(!_ui.AnimationsEnabled);
@@ -445,10 +436,9 @@ public sealed class MvView : UserControl
         _services.HotComments.EnabledChanged -= OnHotCommentsEnabledChanged;
         _services.HotComments.CacheCleared -= OnHotCommentsCacheCleared;
         _ui.AnimationsEnabledChanged -= OnAnimationsEnabledChanged;
+        _ui.ColorValuesChanged -= OnColorValuesChanged;
         if (_rootXaml is not null) _rootXaml.Changed -= OnXamlRootChanged;
         _rootXaml = null;
-        if (_contrast is not null) _contrast.Changed -= OnContrastChanged;
-        _contrast = null;
         _drawn = null;
         _scrubbing = false;
         _volumeDragging = false;
@@ -464,8 +454,9 @@ public sealed class MvView : UserControl
 
     private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => UpdateCaptionInset();
 
-    private void OnContrastChanged(ThemeSettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
+    private void OnColorValuesChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
     {
+        if (!IsLoaded) return;
         Restyle();
         SyncTitleBarChrome();
     });
