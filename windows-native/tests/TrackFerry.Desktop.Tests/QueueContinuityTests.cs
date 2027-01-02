@@ -41,6 +41,22 @@ public sealed class QueueContinuityTests
     }
 
     [Fact]
+    public async Task RelatedPicksAvoidNeighborsAndDoNotStartPausedMusic()
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, new SandboxMusicRepository(), new NetworkRouteManager());
+        await store.RestoreAfterUpdateAsync(new([Song(1), Song(2)], 0, null, false, "1", false, 37, PlaybackMode.RepeatAll, 0));
+        var same = store.CaptureQueue();
+        var picks = store.RelatedPicks([Song(2), Song(1) with { Id = "other:1" }, Song(3), Song(3), Song(4) with { Restricted = true }]);
+        Assert.Equal("3", Assert.Single(picks).Id);
+        Assert.Equal(1, store.AppendRelated(picks, same));
+        Assert.Equal(0, store.AppendRelated([Song(4)], same));
+        Assert.Equal(["1", "2", "3"], (await store.PlaylistQueueAsync(default)).Select(t => t.Id));
+        Assert.False(store.IsPlaying);
+        Assert.Equal(37, store.PositionSeconds);
+    }
+
+    [Fact]
     public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
     {
         var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();

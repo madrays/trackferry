@@ -60,6 +60,48 @@ public sealed partial class NowPlayingImmersivePage
             PrimaryButtonText = "选择版本", SecondaryButtonText = "查看热评",
             IsPrimaryButtonEnabled = !_services.IsSandboxMode && !store.IsSwitchingTrack
         };
+        using var discovery = new CancellationTokenSource();
+        if (!_secondary && store.ActiveOutputTarget.Kind == OutputTargetKind.LocalDesktop &&
+            _services.ActiveRepository is CoreMusicRepository core)
+        {
+            var scope = _services.SearchScope;
+            var same = store.CaptureQueue();
+            var more = new Button { Content = "顺着听" };
+            fields.Children.Add(more);
+            more.Click += async (_, _) =>
+            {
+                more.IsEnabled = false;
+                more.Content = "正在找歌…";
+                bool Current() => !discovery.IsCancellationRequested && IsLoaded && scope == _services.SearchScope && same();
+                try
+                {
+                    var groups = await core.RelatedAsync(song, discovery.Token);
+                    if (!Current()) { more.Content = "队列已变化"; return; }
+                    foreach (var group in groups)
+                    {
+                        var songs = store.RelatedPicks(group.Songs);
+                        if (songs.Count == 0) continue;
+                        var append = new Button { Content = $"{group.Label} · {songs.Count} 首加入队尾" };
+                        var preview = new MenuFlyout();
+                        foreach (var track in songs)
+                            preview.Items.Add(new MenuFlyoutItem { Text = track.DisplayTitle, IsEnabled = false });
+                        append.ContextFlyout = preview;
+                        append.Click += (_, _) =>
+                        {
+                            var count = store.AppendRelated(songs, Current);
+                            dialog.Hide();
+                            _services.MainWindow?.ShowToast(count == 0 ? "队列已变化或已满" : $"已将 {count} 首放到队尾");
+                        };
+                        fields.Children.Add(append);
+                    }
+                    if (fields.Children.Last() != more) more.Visibility = Visibility.Collapsed;
+                    else more.Content = "暂无其他可播歌曲";
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception) { more.IsEnabled = true; more.Content = "重新找歌"; }
+            };
+        }
+        dialog.Closed += (_, _) => discovery.Cancel();
         var action = await dialog.ShowAsync();
         if (store.CurrentTrack?.Id != song.Id || !IsLoaded) return;
         if (action == ContentDialogResult.Primary) await ChooseVersionAsync();

@@ -37,6 +37,31 @@ public sealed partial class PlaybackStore
         }, ct).ConfigureAwait(false);
     }
 
+    public IReadOnlyList<TrackItem> RelatedPicks(IEnumerable<TrackItem> songs)
+    {
+        if (!ViewingLocal || CurrentTrack == null) return [];
+        var index = _libraryQueue == null ? CurrentQueueIndex : _libraryIndex;
+        IEnumerable<TrackItem?> Window(int offset, int count) => _libraryQueue != null
+            ? _libraryQueue.Read(offset, count).Rows : _queue.Skip(offset).Take(count);
+        var recent = Window(Math.Max(0, index - 10), 21).Concat(Window(Math.Max(0, QueueTotalCount - 10), 10));
+        var ids = new HashSet<string>();
+        var titles = new HashSet<(string, string)>();
+        bool Take(TrackItem t) => ids.Add(t.Id) && titles.Add((t.Title.Trim().ToUpperInvariant(), t.ArtistName.Trim().ToUpperInvariant()));
+        Take(CurrentTrack);
+        foreach (var track in recent.OfType<TrackItem>()) Take(track);
+        return songs.Where(t => t.CanPlay && t.Id.Length > 0 && Take(t)).ToArray();
+    }
+
+    public int AppendRelated(IReadOnlyList<TrackItem> songs, Func<bool> current)
+    {
+        if (!current() || !ViewingLocal || songs.Count == 0 || QueueTotalCount + songs.Count > ListRules.MaxQueue) return 0;
+        var picks = RelatedPicks(songs);
+        if (picks.Count != songs.Count) return 0;
+        var before = QueueTotalCount;
+        foreach (var song in picks) EnqueueEnd(song);
+        return QueueTotalCount - before;
+    }
+
     public Func<bool> CaptureQueue()
     {
         var view = _view;
