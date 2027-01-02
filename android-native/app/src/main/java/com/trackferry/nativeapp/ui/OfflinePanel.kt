@@ -40,7 +40,7 @@ internal fun TrackFerryApp.saveOffline(tracks: List<Track>, owner: NetworkReposi
 
 @Composable
 internal fun DownloadCollection(
-    tracks: List<Track> = emptyList(), catalog: AllSongsState? = null, label: String = "下载全部",
+    tracks: List<Track> = emptyList(), catalog: AllSongsState? = null,
 ) {
     val app = LocalContext.current.applicationContext as? TrackFerryApp ?: return
     if (!AdminApiHelper.rememberIsLive(app)) return
@@ -48,7 +48,9 @@ internal fun DownloadCollection(
     val total = catalog?.total ?: tracks.size
     if (total <= 0 || catalog?.loading == true || catalog?.error != null) return
     var confirm by remember(owner, tracks, total, catalog?.sort) { mutableStateOf(false) }
-    QueueTool(label) { confirm = true }
+    val count = if (catalog != null) total else remember(tracks) { tracks.filter { it.downloadable }.distinctBy { it.id }.size }
+    if (count == 0) return
+    QueueTool("下载到本机（$count 首）") { confirm = true }
     if (!confirm) return
     val sort = catalog?.sort ?: "added"
     DownloadConfirmation(total, onDismiss = { confirm = false }, read = {

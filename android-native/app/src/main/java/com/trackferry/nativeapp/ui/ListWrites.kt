@@ -150,21 +150,16 @@ internal fun rememberFavoriteAction(app: TrackFerryApp, session: NetworkReposito
 
 /** 歌曲菜单里的「转存到曲库」。同一首还在提交时不重复发，别的歌照常。 */
 @Composable
-internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository.ListSession): (Track) -> Unit {
-    val sending = remember { mutableSetOf<Any>() }
+internal fun rememberEntryAcquire(app: TrackFerryApp, session: NetworkRepository.ListSession, transfers: AcquireTransfers? = null): (Track) -> Unit {
+    val sending = remember(session) { mutableSetOf<Any>() }
     return { track ->
         val song = listOf(track.id, track.title, track.artist)
         if (sending.add(song)) app.writeScope.launch {
             try {
                 playbackResult {
-                    val item = JSONObject().put("title", track.title).put("artist", track.artist).put("album", track.album)
-                    if (track.sourceKey != "missing") item.put("key", track.id.removePrefix("online:"))
-                    session.request("POST", "/api/acquire/tasks", JSONObject().put("songs", JSONArray().put(item)))
-                        .getJSONArray("tasks").getJSONObject(0)
+                    submitSingle(session, AcquireSong(track, if (track.sourceKey == "missing") "missing" else "online"))
                 }.onSuccess {
-                    if (!session.current()) return@onSuccess
-                    val (ok, message) = acquireSubmission(track.title, it)
-                    if (ok) app.playbackStore.showSuccess(message) else app.playbackStore.setErrorMessage(message)
+                    if (session.current()) app.singleReceipt(track.title, it, transfers)
                 }.onFailure { if (session.current()) app.playbackStore.setErrorMessage(it.message ?: "转存提交失败") }
             } finally { sending.remove(song) }
         }

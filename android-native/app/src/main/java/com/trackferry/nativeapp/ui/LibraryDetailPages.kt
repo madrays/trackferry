@@ -1174,10 +1174,6 @@ internal fun NeteasePlaylistDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (online != null && !onlyLibrary) {
-                            AcquireAll(effectiveEntries.filter { it.state == "online" && it.why.isNullOrBlank() }.mapNotNull { it.track })
-                        }
-                        DownloadCollection(playableTracks, label = "下载曲库歌曲")
                         val playCount = if (onlyLibrary) effectiveSummary.library else (effectiveSummary.library + effectiveSummary.online)
                         if (playCount > 0 && playableTracks.isNotEmpty()) {
                             PwaButton(
@@ -1190,6 +1186,12 @@ internal fun NeteasePlaylistDetailScreen(
                                 },
                             )
                         }
+                        fun acquireRows(items: List<SyncedPlaylistEntry>) = items.map {
+                            AcquireSong(it.track, it.state, it.title, it.artist, it.album,
+                                !it.why.isNullOrBlank() || it.state == "missing" && it.ref.startsWith("lib:"))
+                        }
+                        CollectionMore(playlist.id, shownName, remember(effectiveEntries) { acquireRows(effectiveEntries) },
+                            if (onlyLibrary || k.isNotBlank()) remember(filteredEntries) { acquireRows(filteredEntries) } else null)
                         if (shuffling && playCount > 0 && playableTracks.isNotEmpty()) PwaButton(
                             text = if (online?.kind == "artist") "按热度" else "按顺序",
                             kind = PwaBtnKind.Quiet,
@@ -1800,7 +1802,7 @@ internal fun LibraryCatalogScreen(
                 item(key = "cat_songs_download") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp)) {
                         if (songs.items.isNotEmpty() && !songs.loading) QueueTool("播放本页") { onPlayQueue(songs.items, -1) }
-                        DownloadCollection(catalog = songs, label = "下载整份曲库")
+                        DownloadCollection(catalog = songs)
                     }
                 }
                 songs.error?.let { item(key = "cat_songs_error") { ListMessage(it, failed = true) { PwaButton("重试", small = true, onClick = songs::retry) } } }
@@ -2303,6 +2305,15 @@ internal fun PlaylistDetailScreen(
                                 },
                             )
                         }
+                        if (!loadingTracks) {
+                            fun acquireRows(items: List<Track>) = items.map {
+                                val entry = rows[it] ?: it.asEntryRow()
+                                AcquireSong(it, entry.state, blocked = entry.why.isNotBlank() ||
+                                    entry.state == "missing" && entry.ref.startsWith("lib:"), byName = entry.byName)
+                            }
+                            CollectionMore(listGuid, displayName, remember(sortedTracks, entriesRevision) { acquireRows(sortedTracks) },
+                                if (query.isBlank()) null else remember(filteredTracks, entriesRevision) { acquireRows(filteredTracks) })
+                        }
                     }
                     if (resumeTrack != null) {
                         FlowRow(
@@ -2387,9 +2398,6 @@ internal fun PlaylistDetailScreen(
                 }
             }
 
-            if (!loadingTracks && filteredTracks.isNotEmpty()) item(key = "pl_download") {
-                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载歌单" else "下载筛选结果")
-            }
             if (failedCount > 0) item(key = "pl_dead") { SkippedSongs(failedCount) }
             if (effectiveTracks.size > 30) {
                 item(key = "pl_filter") {
@@ -3223,7 +3231,7 @@ internal fun ArtistDetailScreen(
                     )
                     BatchSelectButton(selection, filteredTracks)
                 }
-                DownloadCollection(filteredTracks, label = if (query.isBlank()) "下载全部" else "下载筛选结果")
+                DownloadCollection(filteredTracks)
                 if (tracks.size > 30) {
                     CatalogFilterBar(
                         query = query,

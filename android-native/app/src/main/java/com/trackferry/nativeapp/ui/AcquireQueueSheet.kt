@@ -72,6 +72,7 @@ internal data class AcquireTaskItem(
     val wantPlaylists: Int = 0,
     val createdMs: Long = 0L,
     val updatedMs: Long = 0L,
+    val result: String = "",
 ) {
     val isActive: Boolean
         get() = status == "queued" || status == "downloading" || status == "tagging" || status == "scanning"
@@ -82,7 +83,7 @@ internal data class AcquireTaskItem(
 }
 
 internal enum class AcquireOutcome(val label: String) {
-    Saved("已保存"), Unindexed("已存未入库"), Indexed("已入库"), Unsynced("已入库未同步"),
+    Saved("待扫描"), Unindexed("待扫描"), Indexed("已入库"), Unsynced("已入库未同步"),
     DownloadFailed("下载失败"), Failed("未完成"), Existed("曲库已有"),
 }
 
@@ -92,6 +93,10 @@ internal fun AcquireTaskItem.outcome(): AcquireOutcome? {
     if (status != "done" && !isFailed) return null
     val note = message.trim()
     return when {
+        result == "imported" -> AcquireOutcome.Indexed
+        result == "unsynced" -> AcquireOutcome.Unsynced
+        result == "failed" -> AcquireOutcome.DownloadFailed
+        result == "pending_scan" -> if (isFailed || "还没扫到" in note) AcquireOutcome.Unindexed else AcquireOutcome.Saved
         isFailed && note.startsWith("下载失败") -> AcquireOutcome.DownloadFailed
         note.startsWith("已存好") || note.startsWith("已存进文件夹") ->
             if (isFailed || "还没扫到" in note) AcquireOutcome.Unindexed else AcquireOutcome.Saved
@@ -114,22 +119,30 @@ private fun acquireStatusLabel(status: String): String = when (status) {
 }
 
 internal fun acquireSubmission(title: String, task: JSONObject?): Pair<Boolean, String> {
-    val status = task?.optString("status").orEmpty()
-    val message = task?.optString("message").orEmpty().ifBlank { task?.optString("error").orEmpty() }
-    return when (status) {
-        "failed" -> false to message.ifBlank { "《$title》转存未完成" }
-        "existed" -> true to "《$title》曲库里已经有了"
-        "done" -> true to message.ifBlank { "《$title》已完成转存" }
-        "queued", "downloading", "tagging", "scanning" -> true to "《$title》已加入转存队列"
+    val item = task?.let { parseAcquireTasksJson(JSONObject().put("tasks", org.json.JSONArray().put(it)))?.firstOrNull() }
+    return when {
+        item == null || !task.has("status") -> false to "未确认《$title》的转存结果，请查看转存队列"
+        item.isActive -> true to "已提交 1 首"
+        item.outcome() != null -> !item.isFailed to item.note().ifBlank { "《$title》${item.outcome()?.label}" }
         else -> false to "未确认《$title》的转存结果，请查看转存队列"
     }
+}
+
+internal fun AcquireTaskItem.note(): String = when (outcome()) {
+    AcquireOutcome.Saved -> "已存到服务器，扫描后才会入库"
+    AcquireOutcome.Unsynced -> when {
+        wantFavorites > 0 && wantPlaylists == 0 -> "歌已入库，收藏未同步"
+        wantFavorites > 0 -> message.ifBlank { "歌已入库，收藏或歌单未同步" }
+        else -> "歌已入库，歌单未同步"
+    }
+    else -> message
 }
 
 internal fun sortAcquireTasks(tasks: List<AcquireTaskItem>): List<AcquireTaskItem> =
     tasks.sortedWith(compareByDescending<AcquireTaskItem> { it.isActive }.thenByDescending { it.updatedMs })
 
-internal fun parseAcquireTasksJson(obj: JSONObject): List<AcquireTaskItem>? {
-    val tArr = obj.optJSONArray("tasks") ?: return null
+internal fun parseAcquireTasksJson(obj: JSONObject, field: String = "tasks"): List<AcquireTaskItem>? {
+    val tArr = obj.optJSONArray(field) ?: return null
     val parsed = buildList {
         for (i in 0 until tArr.length()) {
             val t = tArr.optJSONObject(i) ?: continue
@@ -153,6 +166,7 @@ internal fun parseAcquireTasksJson(obj: JSONObject): List<AcquireTaskItem>? {
                     wantFavorites = t.optJSONArray("want_favorites")?.length() ?: 0,
                     wantPlaylists = t.optJSONArray("want_playlists")?.length() ?: 0,
                     createdMs = t.optLong("created_ms", 0L),
+                    result = t.optString("result"),
                     updatedMs = t.optLong("updated_ms", 0L),
                 ),
             )
@@ -224,8 +238,8 @@ internal fun AcquireTaskRowView(
     val titleLine = if (task.artist.isNotBlank()) "${task.title} · ${task.artist}" else task.title
     val metaLine = when (task.outcome()) {
         AcquireOutcome.Unindexed -> "先查扫描范围"
-        AcquireOutcome.Unsynced -> "先查写入权限"
-        AcquireOutcome.DownloadFailed, AcquireOutcome.Failed, AcquireOutcome.Saved -> task.message
+        AcquireOutcome.Unsynced -> task.note()
+        AcquireOutcome.DownloadFailed, AcquireOutcome.Failed, AcquireOutcome.Saved -> task.note()
         else -> ""
     }.ifBlank {
         listOf(
@@ -351,12 +365,15 @@ internal fun AcquireQueueDialog(
     onClearFinished: () -> Unit,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
+    batch: AcquireBatch? = null,
 ) {
     val palette = LocalPalette.current
-    var filter by rememberSaveable { mutableStateOf("all") }
+    var picked by rememberSaveable { mutableStateOf("all") }
+    val groups = remember(tasks, batch != null) { if (batch == null) emptyMap() else tasks.groupBy { it.group } }
+    val filter = if (batch != null && picked !in groups) "all" else picked
     var confirmClearFailed by remember(selectedTaskId, filter) { mutableStateOf(false) }
-    val selectedTask = remember(tasks, selectedTaskId) {
-        selectedTaskId?.let { id -> tasks.firstOrNull { it.id == id } }
+    val selectedTask = remember(tasks, selectedTaskId, batch) {
+        selectedTaskId?.let { id -> tasks.firstOrNull { it.id == id } ?: batch?.retained?.firstOrNull { it.id == id } }
     }
     val activeCount = remember(tasks) { tasks.count { it.isActive } }
     val failedCount = remember(tasks) { tasks.count { it.isFailed } }
@@ -365,6 +382,7 @@ internal fun AcquireQueueDialog(
     val filteredTasks = remember(tasks, filter) {
         when (filter) {
             "active" -> tasks.filter { it.isActive }
+            "imported", "pending", "incomplete" -> groups[filter].orEmpty()
             "failed" -> tasks.filter { it.isFailed }
             "done" -> tasks.filter { it.isDone }
             else -> tasks
@@ -382,8 +400,7 @@ internal fun AcquireQueueDialog(
     ) {
         GlassBottomSheet(
             visible = true,
-            title = if (selectedTask != null) "转存详情" else "转存队列 · ${tasks.size} 首",
-            subtitle = if (selectedTask == null && activeCount > 0) "$activeCount 首处理中，自动刷新进度" else null,
+            title = if (selectedTask != null) "转存详情" else batch?.name ?: "转存队列 · ${tasks.size} 首",
             showBack = selectedTask != null,
             onBack = { onSelectTask(null) },
             onDismiss = onDismiss,
@@ -457,8 +474,8 @@ internal fun AcquireQueueDialog(
                         ).filter { it.isNotBlank() }.joinToString(" · ")
                         if (fileMeta.isNotBlank()) AcquireFactRow("文件", fileMeta)
                         if (selectedTask.savedPath.isNotBlank()) AcquireFactRow("存在", selectedTask.savedPath)
-                        if (selectedTask.message.isNotBlank()) {
-                            AcquireFactRow(if (selectedTask.isFailed) "原因" else "说明", selectedTask.message)
+                        if (selectedTask.note().isNotBlank()) {
+                            AcquireFactRow(if (selectedTask.isFailed) "原因" else "说明", selectedTask.note())
                         }
                         when (selectedTask.outcome()) {
                             AcquireOutcome.Indexed, AcquireOutcome.Existed, AcquireOutcome.Unsynced ->
@@ -495,7 +512,17 @@ internal fun AcquireQueueDialog(
                     }
                 }
             } else {
-                val filterSpecs = listOf(
+                if (batch != null) {
+                    Text(batch.progress, color = palette.inkBright, fontSize = DesignTokens.TypeSize.body,
+                        modifier = Modifier.spec("acquire.progress").padding(vertical = DesignTokens.Layout.spaceMdDp))
+                }
+                val filterSpecs = if (batch != null) buildList {
+                    add(Triple("all", "全部", tasks.size))
+                    if (activeCount > 0) add(Triple("active", "处理中", activeCount))
+                    add(Triple("imported", "已入库", groups["imported"].orEmpty().size))
+                    add(Triple("pending", "待扫描", groups["pending"].orEmpty().size))
+                    add(Triple("incomplete", "未完成", groups["incomplete"].orEmpty().size))
+                } else listOf(
                     Triple("all", "全部", tasks.size),
                     Triple("active", "处理中", activeCount),
                     Triple("failed", "待处理", failedCount),
@@ -516,10 +543,11 @@ internal fun AcquireQueueDialog(
                                 .clip(RoundedCornerShape(DesignTokens.Layout.chipRadiusDp))
                                 .alpha(if (enabled || selected) 1f else 0.45f)
                                 .semantics { this.selected = selected }
-                                .clickable(enabled = enabled || selected, role = Role.Tab) { filter = id }
+                                .clickable(enabled = enabled || selected, role = Role.Tab) { picked = id }
                                 .glass(palette, if (selected) GlassLayer.Selected else GlassLayer.Control)
                                 .heightIn(min = DesignTokens.Layout.folderTouchDp)
-                                .padding(horizontal = DesignTokens.Layout.spaceXlDp, vertical = DesignTokens.Layout.spaceMdDp),
+                                .padding(horizontal = if (batch == null) DesignTokens.Layout.spaceXlDp else DesignTokens.Layout.spaceSmDp,
+                                    vertical = DesignTokens.Layout.spaceMdDp),
                         ) {
                             Text(
                                 text = "$label $count",
@@ -538,7 +566,13 @@ internal fun AcquireQueueDialog(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false).spec("acquire.tasks"),
                     verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceSmDp),
                 ) {
-                    if (filteredTasks.isEmpty()) {
+                    if (batch != null && batch.retained.isNotEmpty() && filter == "all") {
+                        item { QueueNote("原任务 · ${batch.retained.size} 首") }
+                        keyedItems(batch.retained, key = { "retained-${it.id}" }) { task ->
+                            AcquireTaskRowView(task, onClick = { onSelectTask(task.id) })
+                        }
+                    }
+                    if (filteredTasks.isEmpty() && batch == null) {
                         item { EmptyState(if (tasks.isEmpty()) "当前没有转存任务。" else "这里没有歌") }
                     } else {
                         keyedItems(filteredTasks, key = { it.id }, contentType = { "task" }) { task ->
@@ -603,7 +637,7 @@ internal fun AcquireQueueDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceMdDp),
                 ) {
-                    if (failedCount > 0) {
+                    if (batch == null && failedCount > 0) {
                         SubActionPill(
                             label = if (busy) "重试中…" else "重试 $failedCount 首",
                             accent = true,
@@ -614,7 +648,7 @@ internal fun AcquireQueueDialog(
                             onRetry("", false)
                         }
                     }
-                    if (finishedCount > 0) {
+                    if (batch == null && finishedCount > 0) {
                         val clearLabel = when {
                             doneCount > 0 && failedCount > 0 -> "清理 $finishedCount 条（含失败）"
                             failedCount > 0 -> "清理 $failedCount 首失败"

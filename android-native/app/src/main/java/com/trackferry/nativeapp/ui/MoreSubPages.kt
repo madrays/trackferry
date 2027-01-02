@@ -4056,6 +4056,7 @@ internal fun SettingsSubPage(
     var storageTranscodeCanCache by remember { mutableStateOf(false) }
     var storageCacheDir by remember { mutableStateOf("") }
     val acquirePlaces = remember { mutableStateListOf<QuadAcquirePlace>() }
+    val transfers = LocalTransfers.current
     val acquireTasks = remember { mutableStateListOf<AcquireTaskItem>() }
     var showAcquireQueueDialog by remember { mutableStateOf(false) }
     var selectedAcquireTaskId by remember { mutableStateOf<String?>(null) }
@@ -4586,6 +4587,7 @@ internal fun SettingsSubPage(
                 }
             }
         }
+        transfers?.overview(obj)
         parseAcquireTasksJson(obj)?.let { parsed ->
             acquireTasks.clear()
             acquireTasks.addAll(parsed)
@@ -4741,7 +4743,7 @@ internal fun SettingsSubPage(
 
     val acquireActiveCount by remember { derivedStateOf { acquireTasks.count { it.isActive } } }
     val acquireWatching = showAcquireQueueDialog || nav.detail == "acquire"
-    LaunchedEffect(acquireWatching, acquireActiveCount, liveMode, libraryScope) {
+    LaunchedEffect(acquireWatching, acquireActiveCount, liveMode, libraryScope, transfers?.revision) {
         if (!liveMode || !acquireWatching) return@LaunchedEffect
         AdminApiHelper.requestJson(app, "GET", "/api/acquire").onSuccess { applyAcquireOverview(it, tasksOnly = true) }
         while (acquireTasks.any { it.isActive }) {
@@ -6717,7 +6719,7 @@ FolderSettingCard(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("还没加服务器", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
-                                    Text("加了之后，投屏和存到本机的格式在这里选", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                                    Text("投屏和服务器缓存格式", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
                                 }
                                 Text(
                                     text = "去添加",
@@ -6751,8 +6753,8 @@ FolderSettingCard(
                                 if (srv.keep) {
                                     Spacer(Modifier.height(DesignTokens.Layout.sheetHandleHeightDp))
                                     SettingSegmentedRow(
-                                        title = "存到本机",
-                                        subtitle = if (srv.keepMp3) "存 MP3，哪台设备都能放" else "存原文件，放不了无损的设备另取 MP3",
+                                        title = "服务器缓存格式",
+                                        subtitle = "",
                                         options = listOf("原文件", "MP3"),
                                         selected = if (srv.keepMp3) "MP3" else "原文件",
                                         enabled = !qualityWrites.saving("/api/sources/subsonic/${srv.id}/keep"),
@@ -6771,8 +6773,7 @@ FolderSettingCard(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("存到本机", color = palette.ink, fontSize = DesignTokens.TypeSize.body)
-                                            Text("没打开，听过的歌不存", color = palette.ink3, fontSize = DesignTokens.TypeSize.caption)
+                                            Text("服务器缓存格式", color = palette.ink, fontSize = DesignTokens.TypeSize.body)
                                         }
                                         Text(
                                             text = "去打开",
@@ -7774,9 +7775,9 @@ FolderSettingCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("听过的歌留一份", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
+                        Text("服务器缓存", color = palette.ink, fontSize = DesignTokens.TypeSize.body, fontWeight = FontWeight.Medium)
                         Text(
-                            text = if (cacheSongsOn) "线上歌听满约 20 秒后，服务器会存下整首。已存 $cachedSongsCount 首，$cachedSongsMb MB" + (if (extraUi.storageFallback) "；选的位置写不进去，暂放在另一处" else "") else "开启后，服务器会存下听满约 20 秒的线上歌。",
+                            text = if (extraUi.storageFallback) "暂存于备用位置 · $cachedSongsMb MB" else "$cachedSongsCount 首 · $cachedSongsMb MB",
                             color = palette.ink3,
                             fontSize = DesignTokens.TypeSize.micro,
                         )
@@ -7939,8 +7940,8 @@ FolderSettingCard(
                 }
             }
             SettingAccordionCard(
-                title = "转存",
-                says = if (acquireReady) "存到 $effectiveDir" else "把音乐服务器上的歌存进自己的曲库",
+                title = "转存到曲库",
+                says = if (acquireReady) effectiveDir else "",
                 icon = { TfVectorIcon(icon = TfIcon.Download, tint = palette.ink2, size = DesignTokens.Layout.chipRadiusDp) },
                 light = acquireNow.light,
                 stateLabel = acquireNow.state,
@@ -8115,13 +8116,6 @@ FolderSettingCard(
                 SubToggleRow("歌词", "带时间轴的歌词嵌进文件，播放器里能跟着滚动", acquireEmbedLyrics) { acquireEmbedLyrics = it; pushAcquireSettings() }
                 SubToggleRow("同名 .lrc 文件", "在歌旁边再放一份歌词文件，给不读内嵌歌词的播放器用", acquireLrc) { acquireLrc = it; pushAcquireSettings() }
 
-                Spacer(Modifier.height(DesignTokens.Layout.trackCoverRadiusDp))
-                Text(
-                    text = "只从你自己接入的标准 Subsonic 服务器同步文件到本机曲库（比如把另一处住处 NAS 里的自建曲库存回这台机器）。存入的音频仅限个人与家庭自用，请勿传播；版权归词曲作者、唱片公司与原平台所有，请支持正版。",
-                    color = palette.ink3,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                )
                 if (!acquireReady && acquireStatusError.isNotBlank()) {
                     Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
                     Text(acquireStatusError, color = palette.bad, fontSize = DesignTokens.TypeSize.caption)
@@ -8131,6 +8125,7 @@ FolderSettingCard(
                     Spacer(Modifier.height(DesignTokens.Layout.spaceSmDp))
                     Text(acquireScanNote.orEmpty(), color = palette.teal, fontSize = DesignTokens.TypeSize.micro)
                 }
+                RecentTransfers()
                 if (acquireTasks.isNotEmpty()) {
                     SettingThinDivider()
                     AcquireQueueSummarySection(

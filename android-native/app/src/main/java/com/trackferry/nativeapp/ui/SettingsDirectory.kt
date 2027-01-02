@@ -88,7 +88,7 @@ internal fun settingsDirectory(
     entry("eq", "均衡器", "音效 音质与音效 原声对比 前级 增益 低音 立体声场 声道平衡", sheet = SheetRoute.Eq)
     if (preload) entry("preload", "预加载与缓存", "弱网 网络状况 预加载时机 提前准备下一首 播放缓冲 临时预缓存",
         sheet = SheetRoute.Preload.takeIf { listen })
-    entry("offline", "本机下载与缓存", "我的下载 缓存与下载 离线下载与缓存 已下载 下载任务", sheet = SheetRoute.Downloads)
+    entry("offline", "本机下载与缓存", "我的下载 下载到本机 离线缓存 缓存与下载 离线下载与缓存 已下载 下载任务", sheet = SheetRoute.Downloads)
     if (admin) {
         entry("playing", "连续播放", "单曲播完 随机音乐来源 语音与点歌 speaker-voice")
         field("hours", "音箱自动续播时长", "最长放多久")
@@ -125,8 +125,8 @@ internal fun settingsDirectory(
     if (admin) entry("sources", "在线音源", "外部找歌 在线音源与热评 comments 网易云登录 会员优先 VIP 补全封面和歌词", "find_sources")
     entry("members", "显示会员歌曲", "会员 VIP")
     if (admin) {
-        entry("servers", "Subsonic 服务器", "音乐服务器 Subsonic 外部找歌 sources 添加服务器 缓存格式", "find_sources")
-        entry("acquire", "转存", "转存与热评 下载转存 转存任务 转存音质", "find_extra")
+        entry("servers", "Subsonic 服务器", "音乐服务器 Subsonic 外部找歌 sources 添加服务器 服务器缓存格式 存到本机 听过的存到本机", "find_sources")
+        entry("acquire", "转存到曲库", "全部补齐 转存与热评 下载转存 转存任务 转存音质", "find_extra")
         entry("comments", "歌曲热评", "转存与热评 在线音源与热评 翻唱版", "find_extra")
     }
     group = "device"

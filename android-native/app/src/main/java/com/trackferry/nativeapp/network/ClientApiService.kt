@@ -1409,37 +1409,6 @@ class ClientApiService(
         }
     }
 
-    /** 把在线歌曲加入转存到曲库队列（1:1 对齐 `POST /api/acquire/tasks`）。 */
-    suspend fun enqueueAcquire(
-        baseUrl: String,
-        token: String,
-        key: String,
-        title: String,
-        artist: String,
-        album: String,
-    ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val songObj = JSONObject().apply {
-                put("key", key.removePrefix("online:"))
-                put("title", title)
-                put("artist", artist)
-                if (album.isNotBlank()) put("album", album)
-            }
-            val payload = JSONObject().put("songs", JSONArray().put(songObj)).toString()
-            val req = authorizedBuilder("${baseUrl.trimEnd('/')}/api/acquire/tasks", token)
-                .header("X-Requested-With", "trackferry")
-                .post(payload.toRequestBody(jsonMediaType))
-                .build()
-            baseClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(extractErrorMessage(body, "加入转存失败：HTTP ${resp.code}"))
-                val root = runCatching { JSONObject(body) }.getOrNull()
-                val firstStatus = root?.optJSONArray("tasks")?.optJSONObject(0)?.optString("status").orEmpty()
-                if (firstStatus == "existed") "existed" else "queued"
-            }
-        }
-    }
-
     suspend fun getSpeakerHandoffSnapshot(
         baseUrl: String,
         token: String,

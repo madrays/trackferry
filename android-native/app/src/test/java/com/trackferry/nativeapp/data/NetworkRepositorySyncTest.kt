@@ -406,7 +406,7 @@ class NetworkRepositorySyncTest {
             val songs = org.json.JSONObject(ex.requestBody.bufferedReader().readText()).getJSONArray("songs")
             lengths.add(songs.length())
             if (lengths.size > 1) respond(ex, 409, """{"message":"本地模拟中断"}""")
-            else respond(ex, 202, """{"tasks":[${List(songs.length()) { """{"status":"queued"}""" }.joinToString(",")}]}""")
+            else respond(ex, 202, """{"tasks":[${List(songs.length()) { """{"id":"task-$it","status":"queued"}""" }.joinToString(",")}]}""")
         }
         try {
             repo.awaitMirror()
@@ -422,9 +422,13 @@ class NetworkRepositorySyncTest {
             val retried = report.withRetry(repo.addTracksToPlaylists(report.failedIds, single, single = true))
             assertEquals(listOf(listOf("a", "b"), listOf("b")), requested.toList())
             assertTrue(!retried.incomplete && retried.targets.size == 2)
-            val result = repo.acquireTracks(List(51) { sample.copy(id = "demo:$it", sourceKey = "demo") })
+            val plan = com.trackferry.nativeapp.ui.planAcquire(List(51) {
+                com.trackferry.nativeapp.ui.AcquireSong(sample.copy(id = "demo:$it", title = "歌曲$it", sourceKey = "demo"), "online")
+            }, org.json.JSONObject())
+            val result = com.trackferry.nativeapp.ui.submitAcquire("示例", null, plan, repo.ListSession().acquireWriter())
             assertEquals(listOf(50, 1), lengths.toList())
-            assertTrue(result.exceptionOrNull()?.message?.contains("已确认 50 首") == true)
+            assertTrue(result.issue?.contains("已确认 50 首") == true)
+            assertEquals(50, result.tasks.size)
         } finally { scope.cancel() }
     }
 

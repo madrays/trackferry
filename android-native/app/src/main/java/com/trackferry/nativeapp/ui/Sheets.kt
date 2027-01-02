@@ -916,7 +916,6 @@ internal fun TrackMenuSheetContent(
     val app = remember(context) { context.applicationContext as? TrackFerryApp }
     val scope = rememberCoroutineScope()
     var acquireNote by remember(track.id) { mutableStateOf<String?>(null) }
-    var acquireBusy by remember(track.id) { mutableStateOf(false) }
     val missing = track.sourceKey == "missing"
     val isOnlineTrack = !missing && (searchOnline ?: if (entryMenu) track.id.toLongOrNull() == null && track.sourceKey != "library"
         else track.sourceKey != "library" && track.sourceKey.isNotBlank())
@@ -1065,37 +1064,19 @@ internal fun TrackMenuSheetContent(
                     onClick = { onOpenVersions() },
                 )
             }
-            if (entryMenu && canAcquire && !listen && acquireReady && onAcquireEntry != null) {
-                TrackMenuActionRow(icon = TfIcon.Download, label = "转存到曲库", detail = "经${rememberServersSaid(app)}转存进曲库",
+            if (canAcquire && !listen && acquireReady && onAcquireEntry != null && isLive) {
+                TrackMenuActionRow(icon = TfIcon.Download, label = "转存到曲库",
                     onClick = { onAcquireEntry(track); onDismiss() })
             } else if (!entryMenu && isOnlineTrack && !listen && acquireReady) {
                 TrackMenuActionRow(
                     icon = TfIcon.Download,
                     label = acquireNote ?: "转存到曲库",
                     onClick = {
-                        if (acquireBusy) return@TrackMenuActionRow
                         if (!AdminApiHelper.isLive(app)) {
                             acquireNote = "已加入转存队列（演示）"
                         } else {
-                            acquireBusy = true
-                            acquireNote = "正在提交转存…"
-                            scope.launch {
-                                val cleanKey = track.id.removePrefix("online:").let { raw ->
-                                    if (raw.contains(':')) raw else "${track.sourceKey}:$raw"
-                                }
-                                val songObj = JSONObject()
-                                    .put("key", cleanKey)
-                                    .put("title", track.title)
-                                    .put("artist", track.artist)
-                                    .put("album", track.album)
-                                val body = JSONObject().put("songs", JSONArray().put(songObj))
-                                AdminApiHelper.requestJson(app, "POST", "/api/acquire/tasks", body)
-                                    .onSuccess { res ->
-                                        acquireNote = acquireSubmission(track.title, res.optJSONArray("tasks")?.optJSONObject(0)).second
-                                    }
-                                    .onFailure { acquireNote = it.message ?: "转存提交失败" }
-                                acquireBusy = false
-                            }
+                            onAcquireEntry?.invoke(track)
+                            onDismiss()
                         }
                     },
                 )
@@ -1160,7 +1141,6 @@ internal fun TrackMenuSheetContent(
                     downloading -> "取消下载"
                     downloaded -> if (confirm) "确认移除下载" else "移除下载"
                     failed != null -> "重新下载"
-                    listen -> "下载"
                     else -> "下载到本机"
                 }, detail = failed?.reason, onClick = {
                     when {

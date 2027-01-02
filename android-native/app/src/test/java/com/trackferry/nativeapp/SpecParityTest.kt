@@ -132,6 +132,33 @@ class SpecParityTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun collectionActionsKeepBothDestinationsAlignedAndConfirmSeparately() {
+        val song = SandboxRepository().library.value.tracks.first().copy(id = "1", sourceKey = "library")
+        val plan = com.trackferry.nativeapp.ui.planAcquire(listOf(
+            com.trackferry.nativeapp.ui.AcquireSong(song, "library"),
+            com.trackferry.nativeapp.ui.AcquireSong(null, "missing", "晚风"),
+        ), JSONObject("""{"status":{"ready":true}}"""))
+        var local = false
+        var library = false
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                com.trackferry.nativeapp.ui.CollectionActions(plan, true, false, { library = true }, {}, { local = true })
+            }
+        }
+        val device = rule.onNodeWithTag("acquire.device").assertIsEnabled()
+        val shared = rule.onNodeWithTag("acquire.library").assertIsEnabled()
+        val top = shared.fetchSemanticsNode().boundsInRoot
+        val bottom = device.fetchSemanticsNode().boundsInRoot
+        assertTrue(top.left == bottom.left && top.right == bottom.right && top.bottom == bottom.top)
+        device.performClick()
+        rule.runOnIdle { assertTrue(local && !library) }
+        shared.performClick()
+        rule.onNodeWithTag("appUpdate.dialog", useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle { assertTrue(!library) }
+    }
+
     private val spec: JSONObject by lazy {
         val candidates = listOf(
             File("../../design/parity/spec.json"),

@@ -564,11 +564,12 @@ fun ChartsScreen(
                         onClick = { app?.playbackController?.playInOrder(playableTracks) },
                     )
 
-                    if (!onlyLibrary) {
-                        AcquireAll(
-                            playableVisible.filter { it.state == "online" && it.why.isNullOrBlank() }.map { it.track },
-                        )
+                    fun acquireRows(items: List<com.trackferry.nativeapp.model.ChartItem>) = items.map {
+                        AcquireSong(it.track, it.state, blocked = !it.why.isNullOrBlank())
                     }
+                    CollectionMore("chart:$selectedPlatformKey:${activeBoard.key}", activeBoard.boardName,
+                        remember(activeBoard) { acquireRows(activeBoard.items) },
+                        if (onlyLibrary) remember(visibleItems) { acquireRows(visibleItems) } else null)
 
                     PwaButton(
                         text = if (saving) "正在存…" else "存成歌单",

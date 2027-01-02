@@ -293,14 +293,16 @@ fun HomeScreen(
     val sourceCatalog by SourceCatalog.state.collectAsState()
     val uiScope = rememberCoroutineScope()
     var songTech by remember(track?.id, playback.qualityTier, activeOutput.id) { mutableStateOf<SongTech?>(null) }
-    var acquireBusy by remember(track?.id) { mutableStateOf(false) }
-    var acquireDone by remember(track?.id) { mutableStateOf(false) }
+    val transfers = LocalTransfers.current
+    var acquireBusy by remember(track?.id, transfers) { mutableStateOf(false) }
+    var acquireDone by remember(track?.id, transfers) { mutableStateOf(false) }
     val isLive = AdminApiHelper.rememberIsLive(app)
-    var acquireReady by remember(app, listen, isLive) { mutableStateOf(!listen && !isLive) }
-    LaunchedEffect(app, listen, isLive) {
+    var acquireReady by remember(app, listen, isLive, transfers) { mutableStateOf(!listen && !isLive) }
+    LaunchedEffect(app, listen, isLive, transfers) {
         acquireReady = when {
             listen || app == null -> false
             !isLive -> true
+            transfers == null -> false
             else -> AdminApiHelper.requestJson(app, "GET", "/api/acquire")
                 .getOrNull()?.optJSONObject("status")?.optBoolean("ready", false) == true
         }
@@ -1058,20 +1060,10 @@ fun HomeScreen(
                                         return@clickable
                                     }
                                     acquireBusy = true
-                                    uiScope.launch {
-                                        liveApp.networkRepository.enqueueAcquire(track)
-                                            .onSuccess { status ->
-                                                acquireDone = true
-                                                val msg = if (status == "existed") {
-                                                    "《${track.title}》曲库里已经有了"
-                                                } else {
-                                                    "《${track.title}》已加入转存队列"
-                                                }
-                                                liveApp.playbackStore.showSuccess(msg)
-                                            }
-                                            .onFailure { err ->
-                                                liveApp.playbackStore.setErrorMessage(err.message ?: "加入转存队列失败")
-                                            }
+                                    liveApp.writeScope.launch {
+                                        playbackResult { submitSingle(checkNotNull(transfers).session, AcquireSong(track, "online")) }
+                                            .onSuccess { acquireDone = liveApp.singleReceipt(track.title, it, transfers) }
+                                            .onFailure { if (transfers?.session?.current() == true) liveApp.playbackStore.setErrorMessage(it.message ?: "转存失败") }
                                         acquireBusy = false
                                     }
                                 },

@@ -230,7 +230,9 @@ fun MissingTracksScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var gone by remember { mutableStateOf<MissingTrackItem?>(null) }
     var busyKey by remember { mutableStateOf("") }
-    var batchBusy by remember { mutableStateOf(false) }
+    val transfers = LocalTransfers.current
+    var overviewJson by remember(transfers) { mutableStateOf<JSONObject?>(null) }
+    var confirmation by remember(transfers) { mutableStateOf<AcquirePlan?>(null) }
     var toastMsg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var acquireTasks by remember { mutableStateOf(emptyList<AcquireTaskItem>()) }
     var showAcquireQueueDialog by remember { mutableStateOf(false) }
@@ -243,6 +245,8 @@ fun MissingTracksScreen(
     fun applyAcquireTasks(root: JSONObject) {
         val overview = root.optJSONObject("overview") ?: root
         overview.optJSONObject("status")?.let { status ->
+            overviewJson = overview
+            transfers?.overview(overview)
             acquireReady = status.optBoolean("ready", false)
         }
         parseAcquireTasksJson(overview)?.let { parsed ->
@@ -331,7 +335,7 @@ fun MissingTracksScreen(
     }
 
     var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(isLive, retry, LocalListSession.current) {
+    LaunchedEffect(isLive, retry, LocalListSession.current, transfers?.revision) {
         error = null
         val (loaded, err) = loadMissingTracks(app)
         songs = loaded.takeIf { err == null }
@@ -386,6 +390,15 @@ fun MissingTracksScreen(
         val k = "${item.title}\n${item.artist}"
         if (busyKey.isNotEmpty()) return
         busyKey = k
+        if (transfers != null && app != null) {
+            app.writeScope.launch {
+                playbackResult { submitSingle(transfers.session, AcquireSong(null, "missing", item.title, item.artist)) }
+                    .onSuccess { app.singleReceipt(item.title, it, transfers); transfers.revision++ }
+                    .onFailure { if (transfers.session.current()) app.playbackStore.setErrorMessage(it.message ?: "转存失败") }
+                busyKey = ""
+            }
+            return
+        }
         scope.launch {
             val payload = JSONObject().put(
                 "songs",
@@ -403,25 +416,16 @@ fun MissingTracksScreen(
         }
     }
 
-    fun fillAll() {
-        if (batchBusy) return
-        val total = songs?.size ?: 0
-        if (total == 0) return
-        batchBusy = true
-        scope.launch {
-            val payload = JSONObject().put("limit", 50)
-            val res = postMissingJson(app, "/api/acquire/missing", payload)
-            batchBusy = false
-            if (res.isSuccess) {
-                res.getOrNull()?.let(::applyAcquireTasks)
-                val q = res.getOrNull()?.optInt("queued", total) ?: total
-                toastMsg = true to if (q > 0) "$q 首缺歌已加入转存队列" else "没有要补的缺歌"
-                refreshAcquireQueue()
-            } else {
-                toastMsg = false to (res.exceptionOrNull()?.message ?: "批量补齐失败")
-            }
-        }
+    confirmation?.let { plan ->
+        AcquireConfirmation(plan, { confirmation = null }) { transfers?.submit("缺歌清单", "", plan) }
     }
+    val missingPlan = androidx.compose.runtime.produceState<AcquirePlan?>(null, songs, overviewJson) {
+        val rows = songs.orEmpty()
+        val overview = overviewJson ?: return@produceState
+        value = withContext(Dispatchers.Default) {
+            planAcquire(rows.map { AcquireSong(null, "missing", it.title, it.artist) }, overview)
+        }
+    }.value
 
     val saveCsv = rememberDocumentSave("text/csv") { result ->
         result?.onSuccess { toastMsg = true to "已导出缺歌 CSV" }
@@ -440,7 +444,6 @@ fun MissingTracksScreen(
         }
     }
 
-    val serversSaid = rememberServersSaid(app)
     val sortedSongs = remember(songs) {
         songs.orEmpty().sortedWith(compareByDescending<MissingTrackItem> { it.plays }.thenByDescending { it.lastMs })
     }
@@ -469,13 +472,6 @@ fun MissingTracksScreen(
                         lineHeight = DesignTokens.TypeSize.displayLargeLineHeight,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "最近在线放过、曲库还没有的歌。补进曲库后自动消失。",
-                        color = palette.ink2,
-                        fontSize = DesignTokens.TypeSize.body,
-                        lineHeight = DesignTokens.TypeSize.bodyLargeLineHeight,
-                        modifier = Modifier.padding(top = DesignTokens.Layout.spaceSmDp),
-                    )
                     if (sortedSongs.isNotEmpty()) {
                         FlowRow(
                             itemVerticalAlignment = Alignment.CenterVertically,
@@ -483,13 +479,17 @@ fun MissingTracksScreen(
                             verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.playerCoverRadiusDp),
                             modifier = Modifier.padding(top = DesignTokens.Layout.gutterDp),
                         ) {
-                            if (acquireReady) {
-                                if (batchBusy) PlaybackSpinner()
-                                PwaButton(
-                                    text = if (batchBusy) "正在排队" else "经${serversSaid}全部补齐",
+                            if (transfers != null && missingPlan != null) {
+                                if (missingPlan.songs.isEmpty()) QueueNote(missingPlan.skipped)
+                                else PwaButton(
+                                    text = when {
+                                        transfers.busy -> "提交中…"
+                                        !acquireReady -> "设置转存"
+                                        else -> "转存到曲库（${missingPlan.songs.size} 首）"
+                                    },
                                     kind = PwaBtnKind.Primary,
-                                    enabled = !batchBusy,
-                                    onClick = ::fillAll,
+                                    enabled = !transfers.busy,
+                                    onClick = { if (acquireReady) confirmation = missingPlan else transfers.settings() },
                                 )
                             }
                             PwaButton(
@@ -499,6 +499,7 @@ fun MissingTracksScreen(
                             )
                         }
                     }
+                    RecentTransfers()
                     if (acquireTasks.isNotEmpty()) {
                         Box(
                             modifier = Modifier

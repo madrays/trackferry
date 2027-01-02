@@ -170,9 +170,15 @@ internal fun BatchActionBar(selection: TrackSelection) {
     var pending by remember(selection, LocalListSession.current) { mutableStateOf<List<Track>?>(null) }
     val app = context.applicationContext as? TrackFerryApp
     val owner = LocalListSession.current
+    var downloading by remember(selection, owner) { mutableStateOf<List<Track>?>(null) }
+    downloading?.let { songs ->
+        if (owner != null && app != null) DownloadConfirmation(songs.size, { downloading = null }, { songs }) {
+            app.saveOffline(it, owner)
+            selection.exit()
+        }
+    }
     val download: (() -> Unit)? = if (app == null || owner == null || !AdminApiHelper.rememberIsLive(app)) null else ({
-        app.saveOffline(selection.ordered(), owner)
-        selection.exit()
+        downloading = selection.ordered()
     })
     BatchBar(selection.count, selection.full, selection.paged, download, onAll = {
         if (!selection.toggleAll()) Toast.makeText(context, "一次最多选 2,000 首，先加入这些，再选剩下的", Toast.LENGTH_LONG).show()
@@ -192,7 +198,7 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() ->
         // 按最长状态留空间，选中数变化时按钮不跳。十个按钮汉字，计数含四位数约六个字宽。
         val density = LocalDensity.current
         val normal = DesignTokens.TypeSize.folderNote
-        val letters = if (download == null) 16 else 18
+        val letters = if (download == null) 16 else 21
         val rounding = L.hairlineDp * 3
         val normalPadding = L.space3xlDp + L.spaceSmDp + L.spaceMdDp * 4 + L.space3xlDp * 2
         val compact = with(density) { normal.toDp() * letters + normalPadding + rounding > maxWidth }
@@ -217,7 +223,7 @@ private fun BatchBar(count: Int, full: Boolean, paged: Boolean, download: (() ->
                     modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
                 BatchAction(if (full) "取消全选" else if (paged) "全选本页" else "全选", onAll, font, allPad)
                 BatchAction("取消", onCancel, font, L.spaceMdDp)
-                if (download != null) BatchAction("下载", download, font, allPad, enabled = count > 0)
+                if (download != null) BatchAction("下载到本机", download, font, allPad, enabled = count > 0)
                 BatchAction("加入歌单", onAdd, font, left, primary = true, enabled = count > 0)
             }
         }
@@ -305,27 +311,4 @@ internal fun FolderAddAll(folderId: String, count: Int, enabled: Boolean) {
     if (active) pending?.let { songs ->
         BatchAddSheet(songs, onClose = { pending = null }, onDone = { pending = null })
     }
-}
-
-@Composable
-internal fun AcquireAll(tracks: List<Track>) {
-    val context = LocalContext.current
-    val app = context.applicationContext as? TrackFerryApp ?: return
-    if (tracks.isEmpty() || !AdminApiHelper.rememberIsLive(app) || LocalListening.current) return
-    val scope = rememberCoroutineScope()
-    var ready by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(app) {
-        ready = AdminApiHelper.requestJson(app, "GET", "/api/acquire").getOrNull()?.optJSONObject("status")?.optBoolean("ready") == true
-    }
-    if (!ready) return
-    PwaButton(if (busy) "正在提交…" else "全部转存（${tracks.size} 首）", kind = PwaBtnKind.Quiet, small = true, enabled = !busy, onClick = {
-        busy = true
-        scope.launch {
-            try {
-                val result = app.networkRepository.acquireTracks(tracks)
-                Toast.makeText(context, result.getOrElse { it.message ?: "暂时无法批量转存" }, Toast.LENGTH_LONG).show()
-            } finally { busy = false }
-        }
-    })
 }

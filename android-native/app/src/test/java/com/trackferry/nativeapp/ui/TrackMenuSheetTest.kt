@@ -99,13 +99,13 @@ class TrackMenuSheetTest {
                 }
             }
         }
-        rule.onNodeWithText("下载").assertExists()
+        rule.onNodeWithText("下载到本机").assertExists()
         shown.value = Triple(song, true, false)
-        rule.onNodeWithText("下载").assertExists()
+        rule.onNodeWithText("下载到本机").assertExists()
         shown.value = Triple(song, false, null)
-        rule.onNodeWithText("下载").assertDoesNotExist()
+        rule.onNodeWithText("下载到本机").assertDoesNotExist()
         shown.value = Triple(song.copy(id = "online:wyy:1", sourceKey = "wyy"), true, true)
-        rule.onNodeWithText("下载").assertDoesNotExist()
+        rule.onNodeWithText("下载到本机").assertDoesNotExist()
     }
 
     @Test

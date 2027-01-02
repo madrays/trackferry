@@ -895,6 +895,14 @@ class NetworkRepository(
             response.getOrThrow()
         }
 
+        fun acquireWriter(): suspend (String, JSONObject) -> JSONObject {
+            val generation = syncGeneration.get()
+            return { endpoint, body ->
+                check(homeAllowed && generation == syncGeneration.get()) { "服务端或播放模式已切换" }
+                request("POST", "/api/acquire/$endpoint", body)
+            }
+        }
+
         suspend fun reportOnlineProgress(key: String, play: Long, positionMs: Long): Boolean {
             val (base, token) = connection()
             return apiService.reportOnlineProgress(base, token, key, play, positionMs) && current()
@@ -1038,41 +1046,6 @@ class NetworkRepository(
         }.mapTo(mutableSetOf()) { it.id })
         scope.launch { if (session.current()) refreshPlaylists() }
         return results
-    }
-
-    /** 转存任务按服务端上限分批。一次操作只能写入开始时选定的服务器。 */
-    suspend fun acquireTracks(tracks: List<Track>): Result<String> = withContext(Dispatchers.IO) {
-        val generation = syncGeneration.get()
-        val connection = resolveConnection() ?: return@withContext Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        val pending = tracks.distinctBy { it.id }
-        var confirmed = 0
-        var existing = 0
-        var failed = 0
-        try {
-            for (chunk in pending.chunked(50)) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                check(homeAllowed && generation == syncGeneration.get()) { "服务端或播放模式已切换" }
-                val songs = JSONArray()
-                for (track in chunk) {
-                    val item = JSONObject().put("title", track.title).put("artist", track.artist).put("album", track.album)
-                    val key = resolveOnlineKeyForTrack(track)
-                    if (key.isNotBlank() && !key.startsWith("name:")) item.put("key", key)
-                    songs.put(item)
-                }
-                val result = postAdminJson(connection.first, connection.second, "POST", "/api/acquire/tasks", JSONObject().put("songs", songs)).getOrThrow()
-                val tasks = result.getJSONArray("tasks")
-                check(tasks.length() == chunk.size) { "部分任务未确认" }
-                for (i in 0 until tasks.length()) when (tasks.getJSONObject(i).optString("status")) {
-                    "existed" -> existing++
-                    "failed" -> failed++
-                }
-                confirmed += chunk.size
-            }
-            Result.success("队列中 ${confirmed - existing - failed} 首，曲库已有 $existing 首，失败 $failed 首")
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) {
-            Result.failure(IllegalStateException("已确认 $confirmed 首，剩余 ${pending.size - confirmed} 首请核对队列后重试。${e.message}"))
-        }
     }
 
     override suspend fun addTrackToPlaylist(playlistId: String, trackId: String) {
@@ -1328,7 +1301,7 @@ class NetworkRepository(
             val sleepTimer = path.startsWith("/api/devices/") && path.endsWith("/sleep-timer")
             val reqBody = body?.toString()?.toRequestBody(media)?.let { payload ->
                 // 也禁止 OkHttp 按 503 Retry-After 自动重放改时或取消。
-                if (sleepTimer) payload.oneShot() else payload
+                if (sleepTimer || path.startsWith("/api/acquire/") || path == "/api/lists/playlist-writes/batch") payload.oneShot() else payload
             }
             val builder = okhttp3.Request.Builder()
                 .url("${baseUrl.trimEnd('/')}$path")
@@ -2034,14 +2007,6 @@ class NetworkRepository(
         val (baseUrl, token) = resolveConnection()
             ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
         return apiService.getSpeakerControlState(baseUrl, token, deviceId)
-    }
-
-    suspend fun enqueueAcquire(track: Track): Result<String> {
-        if (!homeAllowed) return Result.failure(IllegalStateException("当前使用纯听模式"))
-        val (baseUrl, token) = resolveConnection()
-            ?: return Result.failure(IllegalStateException("未连接到 TrackFerry 服务端"))
-        val onlineKey = resolveOnlineKeyForTrack(track)
-        return apiService.enqueueAcquire(baseUrl, token, onlineKey, track.title, track.artist, track.album)
     }
 
     suspend fun resolveCoverUrlForLive(rawCover: String): String? {
