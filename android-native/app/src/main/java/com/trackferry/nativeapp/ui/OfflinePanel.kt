@@ -40,7 +40,7 @@ internal fun TrackFerryApp.saveOffline(tracks: List<Track>, owner: NetworkReposi
 
 @Composable
 internal fun DownloadCollection(
-    tracks: List<Track> = emptyList(), catalog: AllSongsState? = null,
+    tracks: List<Track> = emptyList(), catalog: AllSongsState? = null, range: String = "",
 ) {
     val app = LocalContext.current.applicationContext as? TrackFerryApp ?: return
     if (!AdminApiHelper.rememberIsLive(app)) return
@@ -54,7 +54,7 @@ internal fun DownloadCollection(
     QueueTool("下载到本机", songCount = total) { confirm = true }
     if (!confirm) return
     val sort = catalog?.sort ?: "added"
-    DownloadConfirmation(total, onDismiss = { confirm = false }, read = {
+    DownloadConfirmation(total, range = range, onDismiss = { confirm = false }, read = {
         val songs = when {
             catalog == null -> downloads
             catalog.fromServer -> PlaySessions(owner).legacyLibrary(sort, total)
@@ -67,7 +67,7 @@ internal fun DownloadCollection(
 
 @Composable
 internal fun DownloadConfirmation(
-    total: Int, onDismiss: () -> Unit, read: suspend () -> List<Track>, save: (List<Track>) -> Unit,
+    total: Int, onDismiss: () -> Unit, read: suspend () -> List<Track>, range: String = "", save: (List<Track>) -> Unit,
 ) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -80,7 +80,8 @@ internal fun DownloadConfirmation(
     Dialog(onDismissRequest = ::cancel, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         GlassBottomSheet(visible = true, title = "下载到本机", onDismiss = ::cancel) {
             Column(Modifier.fillMaxWidth().spec("downloads.confirm").verticalScroll(rememberScrollState())) {
-                QueueNote("共 $total 首。只保存允许下载的曲库歌曲，已有下载会保留。下载可能占用较多空间和流量。")
+                if (range.isBlank()) QueueNote("共 $total 首。只保存允许下载的曲库歌曲，已有下载会保留。下载可能占用较多空间和流量。")
+                else QueueNote("$range · 可存 $total 首，跳过已有下载，注意空间和流量。")
                 if (error.isNotEmpty()) QueueNote(error, true)
                 ListenOption(if (busy) "正在读取列表…" else "开始下载", enabled = !busy) {
                     if (busy) return@ListenOption

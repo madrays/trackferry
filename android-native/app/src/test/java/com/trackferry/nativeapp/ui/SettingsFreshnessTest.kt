@@ -200,6 +200,20 @@ class SettingsFreshnessTest {
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
+    @Test fun chartDownloadWithoutTransferRightsHonorsFilterAndBlockedEntries() {
+        app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320))
+        val song = librarySong
+        val selection = listOf(AcquireSong(song, "library"), AcquireSong(song, "library"),
+            AcquireSong(song.copy(id = "44"), "library", blocked = true), AcquireSong(song.copy(id = "45"), "missing"))
+        show { CollectionMore("chart:demo:hot", "示例榜", selection + AcquireSong(song.copy(id = "43"), "library"), selection) }
+        rule.onNodeWithText(FeatureTerms.LOCAL).performClick()
+        rule.onNodeWithTag("downloads.confirm", true).assertExists()
+        rule.onNodeWithText("开始下载", useUnmergedTree = true).performClick()
+        until { count("GET /api/client/v1/download/42") == 1 && app.networkRepository.offlineDownloads.state.value.active == null }
+        assertEquals(1, calls.count { "/download/" in it })
+        assertEquals(0, count("GET /api/acquire"))
+    }
+
     @Test fun choosingTheOriginalOnlyOverridesThisDownload() {
         app.updateServerConfig(app.serverConfig.value.copy(lanQuality = QualityTier.High320, wifiOnlyLosslessDownload = false))
         show {
