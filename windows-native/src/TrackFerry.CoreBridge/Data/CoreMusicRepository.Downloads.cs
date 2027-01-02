@@ -9,7 +9,7 @@ public sealed partial class CoreMusicRepository
     // 失败项和已保存文件分开。重试沿用原请求的用途，不能用兼容副本顶替手选原件。
     public sealed record FailedDownload(TrackItem Song, AudioQuality Quality, bool ForPlayback, string Reason, string Scope)
     {
-        public string Description => $"{Song.Title} · {(ForPlayback ? "离线缓存" : Quality == AudioQuality.Original ? "原件" : "指定音质")} · {Reason}";
+        public string Description => $"{Song.Title} · {(ForPlayback ? "下载到本机" : Quality == AudioQuality.Original ? "原件" : "指定音质")} · {Reason}";
     }
 
     private readonly List<FailedDownload> _failedDownloads = [];

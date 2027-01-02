@@ -706,7 +706,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
-                            <TextBlock Text="听过的歌留一份" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
+                            <TextBlock Text="服务器缓存" FontSize="13.5" FontWeight="SemiBold" Foreground="{ThemeResource TfInkBrush}" />
                             <TextBlock TextWrapping="Wrap" Text="线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。" FontSize="11.5" Foreground="{ThemeResource TfInk3Brush}" />
                         </StackPanel>
                         <ToggleSwitch x:Name="KeepOnlineSongSwitch" Grid.Column="1" OnContent="" OffContent="" Toggled="OnCacheSongsToggled" />
@@ -1108,7 +1108,7 @@
                             <ComboBoxItem Content="50 GB" Tag="51200" />
                             <ComboBoxItem Content="不限" Tag="-1" />
                         </ComboBox>
-                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="线上听过的歌留一份" ToolTipService.ToolTip="线上歌听满约 20 秒后，服务器会存下整首。" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
+                        <ToggleSwitch x:Name="AutoCacheOnlineSwitch" Grid.Column="1" Header="服务器缓存" ToolTipService.ToolTip="线上歌听满约 20 秒后，服务器会存下整首。" OnContent="开启" OffContent="关闭" Toggled="OnCacheSongsToggled" />
                     </Grid>
 
                     <Grid x:Name="CacheMountPlaceGrid" ColumnSpacing="16" Visibility="Collapsed">

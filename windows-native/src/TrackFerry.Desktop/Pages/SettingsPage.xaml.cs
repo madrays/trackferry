@@ -1239,8 +1239,8 @@ public sealed partial class SettingsPage : Page
             stack.Children.Add(head);
 
             var opts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
-            var keepChk = new CheckBox { Content = "听过的存到本机", IsChecked = cur.Keep };
-            ToolTipService.SetToolTip(keepChk, "需开启「听过的歌留一份」。听满约 20 秒后，整首存到 TrackFerry 服务器。");
+            var keepChk = new CheckBox { Content = "服务器缓存", IsChecked = cur.Keep };
+            ToolTipService.SetToolTip(keepChk, "需开启「服务器缓存」。听满约 20 秒后，整首存到 TrackFerry 服务器。");
             keepChk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keep: keepChk.IsChecked == true)).Message);
             var keepMp3Chk = new CheckBox { Content = "存本机转 MP3", IsChecked = cur.KeepMp3 };
             keepMp3Chk.Click += async (_, _) => NotifyFeedback((await _services.ApiClient.UpdateSubsonicKeepAsync(cur.Id, keepMp3: keepMp3Chk.IsChecked == true)).Message);
@@ -2732,7 +2732,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_isInitializing || sender is not ToggleSwitch sw) return;
         var on = sw.IsOn;
-        // 同步两处“听过的歌留一份”开关
+        // 同步两处服务器缓存开关
         _isInitializing = true;
         KeepOnlineSongSwitch.IsOn = on;
         AutoCacheOnlineSwitch.IsOn = on;

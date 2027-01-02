@@ -579,7 +579,7 @@ public sealed partial class TrackTableView : UserControl
         flyout.Items.Add(commentsItem);
         if (selected.Count == 1) AddRemoveCommand(flyout, clicked);
 
-        var downloadItem = new MenuFlyoutItem { Text = "离线缓存" };
+        var downloadItem = new MenuFlyoutItem { Text = "下载到本机" };
         downloadItem.Click += async (_, _) =>
         {
             var result = await _services.ActiveRepository.DownloadSelectionAsync(selected);
