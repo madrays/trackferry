@@ -127,6 +127,17 @@ internal fun CarKeepHint(issue: KeepIssue?, room: Dp, modifier: Modifier, left: 
 }
 
 @Composable
+internal fun CarBatchDownload(nas: NasConnection, title: String, count: Int, read: suspend () -> List<NasTrack>) {
+    if (LocalCarFrame.current == null || count <= 0) return
+    val context = LocalContext.current
+    val busy by CarPicks.busy.collectAsState()
+    TvButton("下载到本机", glyph = TvGlyph.Download, trailing = "$count 首",
+        enabled = !carOffline() && CarPicks.BATCH !in busy) {
+        CarPicks.batch(context, nas, title, read = read)
+    }
+}
+
+@Composable
 internal fun CarQueueDownload(nas: NasConnection, player: androidx.media3.common.Player) {
     if (LocalCarFrame.current == null) return
     val context = LocalContext.current
@@ -202,7 +213,7 @@ internal fun CarKeepScreen(nas: NasConnection, shelf: Shelf?, busy: Boolean, gut
             if (!short || lists.isEmpty()) item("lists", whole) { PartTitle("歌单", if (lists.isNotEmpty()) "勾上就开始存" + room?.let { "，车机还能放 ${size(it)}" }.orEmpty() else if (busy) "正在读取…" else if (shelf == null) "连上后显示" else "还没有歌单") }
             keyedItemsIndexed(lists, key = { _, it -> it.pick.key.toString() }, contentType = { _, _ -> "source" }) { _, row -> SourceTile(nas, row) }
             if (others.isNotEmpty()) {
-                item("others", whole) { PartTitle("另外存的", "专辑、歌手和单曲，点一下可以取消") }
+                item("others", whole) { PartTitle("另外存的", "") }
                 keyedItemsIndexed(others, key = { _, it -> it.pick.key.toString() }, contentType = { _, _ -> "source" }) { _, row -> SourceTile(nas, row) }
             }
         }

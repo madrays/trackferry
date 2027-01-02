@@ -178,6 +178,22 @@ class LargeFolderTest {
         assertEquals(MvItem(3, "初雪", "mkv", "hevc", "aac", 0, 0, 0), d.videos.single())
     }
 
+    @Test fun directDownloadReadsFilteredPagesWithoutVideosOrSubfolders() = runBlocking {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val offset = request.url.queryParameter("track_from")!!.toInt()
+            assertEquals("歌曲", request.url.queryParameter("track_q"))
+            val rows = (offset + 1..minOf(offset + TV_BROWSE_PAGE, 501)).joinToString(",") { """{"id":$it,"title":"歌曲$it"}""" }
+            val body = """{"folder":{"id":"f","name":"山谷","direct_tracks":25000,"total_tracks":35000},
+                "children":[{"id":"c","name":"子目录","direct_tracks":10000}],"videos":[{"id":900,"name":"歌曲"}],
+                "track_from":$offset,"track_total":501,"tracks":[$rows]}"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val nas = NasConnection(CarPageKit.link(), http)
+        val first = nas.folderDetail("f", page = FolderPage(500, "歌曲"))
+        assertEquals((1L..501L).toList(), nas.directDownload(first, "歌曲").map { it.id })
+    }
+
     @Test fun matchingNamesKeepsOnlyLocalVideosAndSongsInServerOrder() {
         val d = folder("""{"folder":{"id":"music","source":"files","direct_tracks":2,"total_tracks":3,
             "direct_mvs":3,"total_mvs":4},"children":[{"id":"sub","name":"Lake","total_mvs":1}],

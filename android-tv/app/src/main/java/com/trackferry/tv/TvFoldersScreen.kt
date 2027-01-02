@@ -320,6 +320,21 @@ internal class TvFoldersState {
     }
 }
 
+/** 长目录按相同的本层查询从头读齐，内容变化时不提交半份。 */
+internal suspend fun NasConnection.directDownload(detail: TvFolderDetail, query: String): List<NasTrack> {
+    if (detail.trackTotal == detail.tracks.size) return detail.tracks
+    val all = ArrayList<NasTrack>()
+    while (all.size < detail.trackTotal) {
+        val part = if (detail.trackOffset == all.size) detail else
+            folderDetail(detail.folder.id, page = FolderPage(all.size, query.trim()))
+        check(part.folder.id == detail.folder.id && part.trackTotal == detail.trackTotal &&
+            part.trackOffset == all.size && part.tracks.isNotEmpty()) { "目录已变化，请刷新" }
+        all.addAll(part.tracks)
+    }
+    check(all.size == detail.trackTotal && all.distinctBy { it.id }.size == all.size) { "目录已变化，请刷新" }
+    return all
+}
+
 /** 查找只改变本层显示和 MV 选集，整目录的播放和加入歌单仍用原始数据。 */
 internal fun TvFolderDetail.matching(text: String): TvFolderDetail {
     val query = text.trim()
@@ -745,6 +760,12 @@ internal fun TvFoldersScreen(
                                     }
                                 }
                                 if (songActions) TvBatchAction(nas, d.tracks, folder = folder, changed = changed)
+                                if (!loading && error.isEmpty()) {
+                                    val range = if (filtering) "本层 · $query" else "本层"
+                                    CarBatchDownload(nas, "${folder.name} · $range", d.trackTotal) {
+                                        nas.directDownload(d, query)
+                                    }
+                                }
                                 if (folder.directTracks > MAX_QUEUE) TvPageButtons(d.trackOffset, d.trackTotal) {
                                     state.clearMedia(folder.id)
                                     state.pages[target] = page.copy(offset = it)

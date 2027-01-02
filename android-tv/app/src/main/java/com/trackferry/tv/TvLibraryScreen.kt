@@ -265,7 +265,11 @@ internal fun TvLibraryScreen(
         state.carPages = state.carPages.filter { it != page } + page
     }
     fun closeCar() { state.carPages = state.carPages.dropLast(1) }
-    fun playInCar(tracks: List<NasTrack>, index: Int, listening: ListeningQueue?, position: Long) = play(tracks, index, listening = listening, position = position)
+    fun playInCar(tracks: List<NasTrack>, index: Int, listening: ListeningQueue?, position: Long) {
+        val from = (index - MAX_QUEUE / 2).coerceIn(0, (tracks.size - MAX_QUEUE).coerceAtLeast(0))
+        val part = tracks.subList(from, minOf(tracks.size, from + MAX_QUEUE))
+        play(part, index - from, listening = listening?.copy(tracks = part, total = tracks.size), position = position)
+    }
     fun openKeep() { state.carPages = listOf(CarPage.Keep) }
     // 车机没网：上面一行字说明，首页改列存在本机的歌；连上后自己恢复
     val offline = carOffline()

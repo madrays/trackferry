@@ -260,6 +260,8 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                         if (hasOnline && acquire?.let { it.on && it.ready } == true) {
                             TvButton(if (batchAcquiring) "加入中…" else if (state.show == ChartShow.All) "全部转存" else "转存所示", enabled = !batchAcquiring, glyph = TvGlyph.Download, onClick = ::downloadAllOnline)
                         }
+                        val local = remember(rows) { rows.mapNotNull { it.playable?.takeIf { song -> song.id > 0 } } }
+                        CarBatchDownload(nas, "$title · ${state.show.label}", local.distinctBy { it.id }.size) { local }
                         TvButton(if (saving) "正在存…" else if (state.show == ChartShow.All) "存成歌单" else "全榜存成歌单", enabled = !saving, glyph = TvGlyph.SaveList) {
                             saving = true; said = ""
                             scope.launch {
