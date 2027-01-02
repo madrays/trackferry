@@ -111,6 +111,19 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task DirectAcquireDoesNotRequireAutomaticPlaylistWrites()
+    {
+        var track = (await new SandboxMusicRepository().GetLibraryTracksAsync())[0] with { Id = "demo:5" };
+        _reply = _ => (200, """{"status":{"ready":true},"settings":{"auto_playlist":false}}""");
+        var available = await PlaylistTargets.ForAsync(_repository, [track]);
+        Assert.True(available.AcquireReady);
+        Assert.False(available.Server);
+        Assert.False((await PlaylistTargets.ForAsync(_repository, [track with { Restricted = true }])).AcquireReady);
+        _reply = _ => (403, "{}");
+        Assert.False((await PlaylistTargets.ForAsync(_repository, [track])).AcquireReady);
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

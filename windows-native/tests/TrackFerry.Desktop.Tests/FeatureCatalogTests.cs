@@ -176,9 +176,10 @@ public sealed class FeatureCatalogTests
         var download = Assert.Single(downloads);
         Assert.Equal("(selected)", Calls(download, "DownloadSelectionAsync").Single().ArgumentList.ToString());
         Check("song.download", downloads.Length, BoundTitle(menu, download, "Text"), "离线缓存");
-        var acquire = handlers.Count(h => h.Right.DescendantTokens().Any(t => t.ValueText.Contains("Acquire")));
-        var labels = menu.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => a.Left.ToString() == "Text");
-        Check("song.acquire", Math.Max(acquire, labels.Count(a => Strings(a.Right).Contains(FeatureTerms.Library))));
+        var acquire = handlers.Where(h => Calls(h, "AcquireTrackToLibraryAsync").Any()).ToArray();
+        var single = Assert.Single(acquire);
+        Assert.Equal("primary.Id", Calls(single, "AcquireTrackToLibraryAsync").Single().ArgumentList.Arguments.Last().Expression.ToString());
+        Check("song.acquire", acquire.Length, BoundTitle(menu, single, "Text"));
 
         var queue = Page("MainWindow").Descendants().Single(e => (string?)e.Attribute("Click") == "OnQueueActions");
         Assert.Single(Calls(Method("MainWindow.xaml", queue.Attribute("Click")!.Value), "Open"), c => c.Expression.ToString() == "QueueActions.Open");

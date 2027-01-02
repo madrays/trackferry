@@ -326,18 +326,18 @@ public sealed partial class TrackTableView : UserControl
         DurationHeaderText.Text = Mark(TrackSortColumn.Duration, "操作 / 时长");
     }
 
-    private async Task<List<PlaylistItem>> WritablePlaylistsAsync(IReadOnlyList<TrackItem> tracks)
+    private async Task<(List<PlaylistItem> Lists, bool AcquireReady)> WritablePlaylistsAsync(IReadOnlyList<TrackItem> tracks)
     {
         var repository = _services.ActiveRepository;
         var targets = await PlaylistTargets.ForAsync(repository, tracks);
-        return (await repository.GetPlaylistsAsync()).Where(targets.CanAdd).ToList();
+        return ((await repository.GetPlaylistsAsync()).Where(targets.CanAdd).ToList(), targets.AcquireReady);
     }
 
     private async void OnRowAddToPlaylistClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.DataContext is not TrackItem { CanPlay: true } track || _services.MainWindow is not { } window) return;
         var searchRevision = _searchRevision;
-        var playlists = await WritablePlaylistsAsync([track]);
+        var (playlists, _) = await WritablePlaylistsAsync([track]);
         if (!IsLoaded || fe.XamlRoot is null || !ReferenceEquals(fe.DataContext, track) || searchRevision != _searchRevision) return;
         if (playlists.Count == 0)
         {
@@ -535,7 +535,11 @@ public sealed partial class TrackTableView : UserControl
             choose.Click += async (_, _) => await window.ChoosePlaylistForTracksAsync(selected);
             flyout.Items.Add(choose);
         }
-        var playlists = await WritablePlaylistsAsync(selected);
+        var owner = _services.LiveApiClient;
+        var account = _services.SearchScope;
+        var (playlists, ready) = await WritablePlaylistsAsync(selected);
+        bool Current() => IsLoaded && account == _services.SearchScope && owner == _services.LiveApiClient && searchRevision == _searchRevision;
+        if (!Current()) return;
         if (searchRevision != _searchRevision || searchRevision != 0 && !SelectedSearchTracks().SetEquals(selected)) return;
         if (playlists.Count > 0 && _services.MainWindow is not null)
         {
@@ -553,6 +557,18 @@ public sealed partial class TrackTableView : UserControl
                 addSub.Items.Add(plItem);
             }
             flyout.Items.Add(addSub);
+        }
+
+        if (selected.Count == 1 && primary.IsOnlineSource && ready && _services.CanSettings && owner != null)
+        {
+            var acquire = new MenuFlyoutItem { Text = "转存到曲库" };
+            acquire.Click += async (_, _) =>
+            {
+                if (!Current() || !_services.CanSettings) return;
+                var result = await owner.AcquireTrackToLibraryAsync(primary.Title, primary.ArtistName, primary.Id);
+                if (Current()) _services.MainWindow?.ShowToast(result.Message);
+            };
+            flyout.Items.Add(acquire);
         }
 
         var commentsItem = new MenuFlyoutItem { Text = "查看热评" };

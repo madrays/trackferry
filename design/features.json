@@ -32,8 +32,7 @@
     },
     {
       "id": "song.acquire", "surface": "song", "when": "onlineReady", "term": "library",
-      "required": ["web", "phone", "tv", "car"],
-      "gap": {"windows": "在线歌曲右键菜单缺单首转存"}
+      "required": ["web", "phone", "tv", "car", "windows"]
     },
     {
       "id": "song.download", "surface": "song", "when": "localEligible", "term": "local",
