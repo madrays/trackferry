@@ -568,6 +568,7 @@ private fun SoundPane(sound: String, short: Boolean, focus: FocusRequester, onCh
     }
 
     EqPresets(sound, focus = focus, onLook = { previewName = it }, onChoose = onChoose)
+    PlaybackEffects()
 }
 
 /* ==================== 3. 在家 / 在外音质 ==================== */

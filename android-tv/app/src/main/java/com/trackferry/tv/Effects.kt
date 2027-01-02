@@ -15,18 +15,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.pow
+import androidx.media3.common.Metadata
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import androidx.media3.extractor.metadata.id3.InternalFrame
+import androidx.media3.extractor.metadata.flac.VorbisComment
 
 /** The preset this television plays with, kept on the television. */
 internal object SoundSettings {
     private val chosen = MutableStateFlow("flat")
     val preset: StateFlow<String> = chosen
+    val normalize = MutableStateFlow(false)
     @Volatile var current = "flat"
         private set
 
     fun load(context: Context) {
+        normalize.value = context.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("normalize", false)
         val name = eqPreset(context.getSharedPreferences("sound", Context.MODE_PRIVATE).getString("eq", "flat").orEmpty()).name
         current = name
         chosen.value = name
+    }
+
+    fun normalize(context: Context, on: Boolean) {
+        normalize.value = on
+        context.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().putBoolean("normalize", on).apply()
     }
 
     fun choose(context: Context, name: String) {
@@ -37,14 +49,47 @@ internal object SoundSettings {
     }
 }
 
+/** 只采用当前音轨配套的增益和峰值，转码或换曲缺失标签时归一。 */
+@UnstableApi
+internal class TrackLevels : androidx.media3.common.Player.Listener {
+    @Volatile var gain = 1f
+        private set
+
+    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+        val audio = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+        val format = audio?.let { group -> (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) }
+        update(format?.metadata)
+    }
+
+    @Suppress("DEPRECATION")
+    fun update(tags: Metadata?) {
+        var db: Double? = null
+        var peak: Double? = null
+        if (tags != null) for (i in 0 until tags.length()) {
+            val (name, raw) = when (val tag = tags[i]) {
+                is VorbisComment -> tag.key to tag.value
+                is TextInformationFrame -> tag.description.orEmpty() to tag.values.firstOrNull().orEmpty()
+                is InternalFrame -> tag.description to tag.text
+                else -> continue
+            }
+            val value = raw.trim().lowercase().removeSuffix("db").trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: continue
+            when (name.uppercase()) {
+                "REPLAYGAIN_TRACK_GAIN" -> db = value.takeIf { it in -100.0..100.0 }
+                "REPLAYGAIN_TRACK_PEAK" -> peak = value.takeIf { it > 0 }
+            }
+        }
+        gain = if (db == null || peak == null) 1f else minOf(10.0.pow(db / 20), 1 / peak).toFloat()
+    }
+}
+
 /** Plays through the preset chain and measures what it plays. */
 @UnstableApi
-internal class SoundRenderers(context: Context) : DefaultRenderersFactory(context) {
+internal class SoundRenderers(context: Context, private val levels: TrackLevels) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         TapSink(DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioProcessors(arrayOf<AudioProcessor>(EqProcessor()))
+            .setAudioProcessors(arrayOf<AudioProcessor>(EqProcessor(levels)))
             .build())
 }
 
@@ -53,7 +98,7 @@ internal class SoundRenderers(context: Context) : DefaultRenderersFactory(contex
  * is, and a fault in the arithmetic lets the sound through untouched rather than stopping it.
  */
 @UnstableApi
-internal class EqProcessor : BaseAudioProcessor() {
+internal class EqProcessor(private val levels: TrackLevels) : BaseAudioProcessor() {
     private val eq = Equalizer()
     private var rate = 0
     private var samples = FloatArray(0)
@@ -74,7 +119,8 @@ internal class EqProcessor : BaseAudioProcessor() {
             rate = format.sampleRate
         }
         val out = replaceOutputBuffer(size)
-        if (eq.flat) { out.put(inputBuffer); out.flip(); return }
+        val gain = if (SoundSettings.normalize.value) levels.gain else 1f
+        if (eq.flat && gain == 1f) { out.put(inputBuffer); out.flip(); return }
         val start = inputBuffer.position()
         try {
             val float = format.encoding == C.ENCODING_PCM_FLOAT
@@ -83,6 +129,7 @@ internal class EqProcessor : BaseAudioProcessor() {
             val input = inputBuffer.duplicate().order(ByteOrder.nativeOrder())
             if (float) for (i in 0 until count) samples[i] = input.getFloat()
             else for (i in 0 until count) samples[i] = input.getShort() / 32768f
+            if (gain != 1f) for (i in 0 until count) samples[i] = (samples[i] * gain).coerceIn(-1f, 1f)
             eq.process(samples, count / format.channelCount, format.channelCount)
             if (float) for (i in 0 until count) out.putFloat(samples[i])
             else for (i in 0 until count) out.putShort(Math.round(samples[i] * 32767f).coerceIn(-32768, 32767).toShort())

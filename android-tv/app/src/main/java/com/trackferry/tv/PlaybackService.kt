@@ -125,7 +125,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun buildPlayer(): ExoPlayer {
         carReady = CarMode.offered.value
-        val built = ExoPlayer.Builder(this, SoundRenderers(this))
+        val levels = TrackLevels()
+        val built = ExoPlayer.Builder(this, SoundRenderers(this, levels))
             .apply {
                 val media = DefaultMediaSourceFactory(this@PlaybackService, MusicExtractors())
                 media.setDataSourceFactory { LocalFormats.wrap(ahead.source()) }
@@ -139,6 +140,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        built.addListener(levels)
         TvOrder.keepListOrder(built)
         built.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = built.refreshRates()
