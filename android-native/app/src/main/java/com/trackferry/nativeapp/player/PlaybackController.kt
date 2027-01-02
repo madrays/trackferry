@@ -91,6 +91,9 @@ class PlaybackController(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preferences by lazy { AppPreferences(context) }
+    internal val normalizeVolume get() = preferences.normalizeVolume
+    internal fun setNormalizeVolume(enabled: Boolean) = preferences.saveNormalizeVolume(enabled)
+
     internal val listening by lazy { ListeningSession(context.filesDir, this, scope) }
     internal val nextAudio = audioCacheManager?.let {
         NextAudio(scope, store, it, preferences, ::activeNetworkRepository,
@@ -970,12 +973,15 @@ class PlaybackController(
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val renderers = object : DefaultRenderersFactory(context) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean) =
-                DefaultAudioSink.Builder(context)
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParameters: Boolean): SpectrumSink {
+                val processor = TrackFerryPcmProcessor(dsp) { normalizeVolume.value }
+                val output = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
-                    .setAudioProcessors(arrayOf(TrackFerryPcmProcessor(dsp)))
-                    .build().let { SpectrumSink(it, store) }
+                    .setAudioProcessors(arrayOf(processor))
+                    .build()
+                return SpectrumSink(output, store, processor)
+            }
         }
         val builder = ExoPlayer.Builder(context, renderers)
             .setLoadControl(AudioLoadControl { networkStream && nextAudio?.settings?.value?.weakNetwork == true })

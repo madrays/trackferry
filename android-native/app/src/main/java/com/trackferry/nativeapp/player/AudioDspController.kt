@@ -184,7 +184,10 @@ class AudioDspController {
 }
 
 @OptIn(UnstableApi::class)
-internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : BaseAudioProcessor() {
+internal class TrackFerryPcmProcessor(
+    private val dsp: AudioDspController, private val normalize: () -> Boolean = { false },
+) : BaseAudioProcessor() {
+    var gain = 1f
     private var handle = 0L
     private var failed = false
     private var previous: EqState? = null
@@ -214,6 +217,7 @@ internal class TrackFerryPcmProcessor(private val dsp: AudioDspController) : Bas
         if (length == 0) return
         val output = replaceOutputBuffer(length)
         output.put(inputBuffer).flip()
+        if (gain != 1f && normalize() && !dsp.eqState.value.bypassed) applyReplayGain(output, gain)
         if (failed) return
         if (handle == 0L) {
             format = "PCM16 · ${inputAudioFormat.sampleRate} Hz · ${inputAudioFormat.channelCount} 声道"

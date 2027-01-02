@@ -85,7 +85,7 @@ internal fun settingsDirectory(
         field("cast-format", "投屏格式", "电视 投屏 投放 无损转MP3")
         field("online-quality", "在线音质", "省流量")
     }
-    entry("eq", "均衡器", "音效 音质与音效 原声对比 前级 增益 低音 立体声场 声道平衡", sheet = SheetRoute.Eq)
+    entry("eq", "均衡器", "音效 音质与音效 原声对比 响度均衡 前级 增益 低音 立体声场 声道平衡", sheet = SheetRoute.Eq)
     if (preload) entry("preload", "预加载与缓存", "弱网 网络状况 预加载时机 提前准备下一首 播放缓冲 临时预缓存",
         sheet = SheetRoute.Preload.takeIf { listen })
     entry("offline", "本机下载与缓存", "我的下载 下载到本机 离线缓存 缓存与下载 离线下载与缓存 已下载 下载任务", sheet = SheetRoute.Downloads)

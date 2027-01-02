@@ -218,6 +218,12 @@ class AppPreferences(private val context: Context) {
         prefs.edit().putLong("lyric_offset_ms", offsetMs.coerceIn(-60_000L, 60_000L)).apply()
     }
 
+    val normalizeVolume = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("normalize_volume", false))
+    fun saveNormalizeVolume(enabled: Boolean) {
+        prefs.edit().putBoolean("normalize_volume", enabled).apply()
+        normalizeVolume.value = enabled
+    }
+
     val keepPlayerAwake = kotlinx.coroutines.flow.MutableStateFlow(prefs.getBoolean("player_keep_awake", false))
 
     fun saveKeepPlayerAwake(enabled: Boolean) {

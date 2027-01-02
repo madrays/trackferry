@@ -3275,6 +3275,11 @@ internal fun EqSheetContent(
             )
         }
 
+        (LocalContext.current.applicationContext as? TrackFerryApp)?.playbackController?.let { controller ->
+            val normalize by controller.normalizeVolume.collectAsState()
+            ListenSwitch("响度均衡", normalize, tag = "eq.normalize", change = controller::setNormalizeVolume)
+        }
+
         // 2. 12 套专业预设胶囊（含原版 8 套官方预设 + 4 套发烧场景 + 自定义状态）
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Layout.trackCoverRadiusDp),

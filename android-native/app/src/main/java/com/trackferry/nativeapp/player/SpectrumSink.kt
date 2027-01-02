@@ -15,13 +15,16 @@ import kotlin.math.sin
 
 /** 只旁读解码器送给原音频链的 PCM。播放线程不做频谱计算，也不改缓冲区位置。 */
 @UnstableApi
-internal class SpectrumSink(sink: AudioSink, private val store: PlaybackStore) : ForwardingAudioSink(sink) {
+internal class SpectrumSink(
+    sink: AudioSink, private val store: PlaybackStore, private val processor: TrackFerryPcmProcessor? = null,
+) : ForwardingAudioSink(sink) {
     private var format: Format? = null
     private var lastPts = C.TIME_UNSET
 
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
         format = inputFormat.takeIf { it.sampleMimeType == MimeTypes.AUDIO_RAW }
+        processor?.gain = replayGain(format?.metadata)
         clear()
     }
 
