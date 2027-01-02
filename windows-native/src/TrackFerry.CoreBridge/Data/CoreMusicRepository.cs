@@ -1371,7 +1371,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         // 在线接口会按歌名和歌手重新选曲。撤销沿用本次核实的编号，原在线键仍用于同步红心。
         var targetId = favorite ? trackId : before.TrackLink?.LibraryId ?? trackId;
         var isLib = long.TryParse(targetId, out var numId) && numId > 0;
-        if (!favorite && !isLib && reqTargets is not ["local"])
+        if (!favorite && !isLib && reqTargets is not ["local"] && before.Locations.Any(l => l.Id != "local"))
             return new(false, before.IsFavorite, [], "无法确认曲库中的录音，请从收藏页选择对应版本后再试");
         var favKey = StripOnlinePrefix(trackId);
         // v1.21.0～1.21.2 的 DELETE 可能漏报部分失败。有位置时全撤也走逐项回执的 PUT。

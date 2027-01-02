@@ -260,6 +260,40 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlineRemovalWithoutLibraryIdAllowsLegacyDeleteButProtectsRemoteFavorites(bool hasRemote)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        var track = await SampleTrackAsync("online:demo:7", sourceKey: "demo");
+        _reply = path => _calls.Last() switch
+        {
+            _ when hasRemote && ReadingFavorite => FavoriteRead(path, track, "local", "emby"),
+            "GET /api/library/online/favorite" => (200, """{"favorite":true}"""),
+            "GET /api/client/v1/favorites" => (200, """{"total":1,"tracks":[{"key":"demo:7"}]}"""),
+            "DELETE /api/client/v1/favorites" => (200, """{"favorite":false}"""),
+            _ => (404, "{}")
+        };
+
+        var ask = await store.ToggleTrackFavoriteAsync(track);
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+
+        var result = await store.SubmitFavoriteWriteAsync(track, false, previous: ask);
+        Assert.Equal(hasRemote ? FavoriteStepKind.Failed : FavoriteStepKind.Completed, result.Kind);
+        Assert.Equal(hasRemote, result.IsFavorite);
+        Assert.Equal(hasRemote, _repository.IsTrackFavorited(track));
+        if (hasRemote) Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+        else
+        {
+            Assert.Equal("DELETE /api/client/v1/favorites", Assert.Single(_calls, call => !call.StartsWith("GET ")));
+            using var sent = JsonDocument.Parse(_bodies.Last());
+            Assert.Equal("demo:7", sent.RootElement.GetProperty("online").GetString());
+        }
+    }
+
+    [Theory]
     [InlineData(404, "404 page not found")]
     [InlineData(500, """{"message":"曲库暂时不可用"}""")]
     [InlineData(404, """{"error":"no_track","message":"曲库里没有这首歌了"}""")]
