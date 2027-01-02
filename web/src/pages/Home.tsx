@@ -38,6 +38,7 @@ import { Buttons, HereButtons, watchText } from '../components/Speaker';
 import { clock, day, deviceTitle, length, singer } from '../copy';
 import { scrollBehavior, type Place } from '../nav';
 import { isServer, learnSources, line, ms, onlineFrom, outcome, pushed, resolveOrigin, sourceDisplayName, stopLabel, tally } from '../route';
+import { FollowSong } from '../components/FollowSong';
 import { Spectrum } from '../components/Spectrum';
 import { brandPicture, playingPicture, useWater } from '../stage/Stage';
 import { useBrand } from '../brand';
@@ -521,6 +522,7 @@ export function Home({ devices, navigate, onRelink }: HomeProps) {
           {r && native && <p className="by">{r.reason || '由小爱处理'}</p>}
           {r && !native && (r.track_id || r.online) ? <div className="acts">
             <Heart key={`h${r.track_id || r.online}/${kept?.key}`} trackID={r.track_id} online={r.online} title={t} />
+            {isHere && mineHere && <FollowSong key={mineHere.key} song={mineHere} />}
             <AddTo cover={r.cover} song={r.track_id ? { track_id: r.track_id } : { key: r.online! }} title={t} />
             {r.track_id ? <MVTag className="mv-tag-big" song={{ id: r.track_id, title: t, artist: r.artist ?? '', album: r.album, cover: r.cover }} /> : null}
             {!words && <FindLyricsButton trackID={r.track_id} onlineKey={r.online} title={t} />}

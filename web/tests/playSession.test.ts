@@ -951,3 +951,16 @@ test('整份队列拒绝换轮、异版、重复槽位、缺页和途中切歌',
     await assert.rejects(p.line.whole());
   }
 });
+
+test('顺着听一组只发一次，不抢播，手选队列重建时保留整组顺序', async () => {
+  const nas = new NAS(), p = page(nas);
+  await p.start({ source: songs(1,2) });
+  p.at = { ms: 600, paused: true };
+  p.line.insert([song(3), song(4), song(5)], true);
+  await p.line.sent();
+  assert.deepEqual(p.next, [2,3,4,5]);
+  assert.equal(p.on, 1);
+  assert.deepEqual(p.played, []);
+  assert.deepEqual(p.line.save().make.source.songs.map((s) => s.id), [1,2,3,4,5]);
+  assert.equal(nas.sent.flatMap((s) => s.body?.ops ?? []).filter((op) => op.op === 'insert').length, 1);
+});

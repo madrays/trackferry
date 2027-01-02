@@ -1,4 +1,4 @@
-import type { HereSong } from './here';
+import type { HereSong, New } from './here';
 import type { PlayMode } from './api';
 import * as list from './playlist.ts';
 import { songID, type Hand, type Turn } from './playlist.ts';
@@ -403,10 +403,14 @@ export class PlaySession implements Hand<HereSong> {
 
   // ---- 用户动列表。手里的先改，再发
 
-  insert(song: Omit<HereSong, 'index'>, last: boolean): boolean {
-    if (!this.on || songID(this.on) === songID(song)) return false;
-    this.take(list.put(this, { ...song, slot: this.slotOf({ id: songID(song) }), automatic: undefined, why: undefined }, last));
-    this.push({ op: 'insert', where: last ? 'end' : 'next', source: { type: 'songs', songs: [wire(song)] } });
+  insert(input: New | New[], last: boolean): boolean {
+    const songs = Array.isArray(input) ? input : [input];
+    const on = this.on;
+    if (!on || !songs.length || songs.some((song) => songID(on) === songID(song))) return false;
+    for (const song of last ? songs : [...songs].reverse()) {
+      this.take(list.put(this, { ...song, slot: this.slotOf({ id: songID(song) }), automatic: undefined, why: undefined }, last));
+    }
+    this.push({ op: 'insert', where: last ? 'end' : 'next', source: { type: 'songs', songs: songs.map(wire) } });
     return true;
   }
   /** 移出一首不在放的。 */
@@ -624,9 +628,12 @@ export class PlaySession implements Hand<HereSong> {
         const on = songs[index(x.on?.id)];
         if (on) songs.splice(0, songs.length, on);
       } else if (x.op === 'insert') {
-        const song = x.source!.songs[0], old = index(wireID(song));
-        if (old >= 0) songs.splice(old, 1);
-        songs.splice(x.where === 'end' ? songs.length : index(x.on?.id) + 1, 0, song);
+        const group = x.source!.songs;
+        for (const song of group) {
+          const old = index(wireID(song));
+          if (old >= 0) songs.splice(old, 1);
+        }
+        songs.splice(x.where === 'end' ? songs.length : index(x.on?.id) + 1, 0, ...group);
       } else if (x.entry) {
         const at = index(x.entry.id);
         if (at < 0) continue;

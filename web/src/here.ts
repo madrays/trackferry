@@ -1421,6 +1421,12 @@ export const here = {
     start(s.i, at, s.on);
   },
   jump: (key: string) => { const i = s.songs.findIndex((x) => x.key === key); if (i >= 0) { newIntent(); start(i); } },
+  append(songs: New[]) {
+    if (!line?.on || !songs.length) return;
+    cancelPendingList();
+    claim();
+    if (line.insert(songs, true)) say(`已放到本机队尾 · ${songs.length} 首`);
+  },
   whole: (signal?: AbortSignal) => line?.whole(signal) ?? Promise.reject<never>(new Error('没有播放列表')),
   get findVersion() { return line?.findVersion; },
   find: (q: string, signal: AbortSignal) => line?.find(q, signal),

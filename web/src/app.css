@@ -2384,3 +2384,9 @@ html.flat .tech-pill, html.flat .quality { -webkit-backdrop-filter: blur(8px) !i
 .stage-wave { position: absolute; z-index: 2; bottom: 5%; left: 7%; width: 86%; height: 17%; opacity: .84; filter: drop-shadow(0 1px 3px #0007); pointer-events: none; }
 .fx-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; border-top: 1px solid rgb(var(--ink-rgb) / .09); }
 .fx-option input { accent-color: var(--stone); }
+.follow-group header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.follow-group header button { flex: none; }
+.follow-group ol { display: flex; overflow-x: auto; gap: 12px; padding: 12px 0; margin: 0 0 12px; list-style: none; }
+.follow-group li { flex: 0 0 94px; min-width: 0; font-size: 13px; }
+.follow-group .cover { width: 100%; aspect-ratio: 1; border-radius: 9px; margin-bottom: 5px; }
+.follow-group b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
