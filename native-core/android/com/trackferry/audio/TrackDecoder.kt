@@ -62,7 +62,7 @@ internal object LocalFormats {
     fun accepts(bytes: ByteArray, size: Int = bytes.size): Boolean {
         val buffer = ByteBuffer.wrap(bytes)
         return when (buffer.int) {
-            0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b, // MAC , wvpk, DSD , TTA1, tBaK, MPCK
+            0x4d414320, 0x7776706b, 0x44534420, 0x54544131, 0x7442614b, 0x4d50434b -> true // MAC , wvpk, DSD , TTA1, tBaK, MPCK
             0x52494646 -> wave(bytes) && dtsWave(bytes, size)
             0x464f524d -> buffer.getInt(8) == 0x41494646 || buffer.getInt(8) == 0x41494643
             0x46524d38 -> buffer.getInt(12) == 0x44534420
