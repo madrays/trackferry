@@ -388,6 +388,14 @@ internal object CarStore {
     }
 
     /** 没网时这个条目放不放得出来。放到一半的只认原来那一份。 */
+    fun hasChosenCopy(uri: Uri): Boolean {
+        val id = uri.getQueryParameter("track")?.toLongOrNull() ?: return false
+        val want = uri.getQueryParameter("kbps")?.toIntOrNull() ?: 0
+        val mine = owner()
+        val rate = pins[uri.toString()] ?: chooseCopy(id, uri, want, mine) ?: return false
+        return rate in eligible(id, uri, mine) && (CarMode.keep.value != CarKeep.Off || kept(id))
+    }
+
     fun playable(uri: Uri?): Boolean {
         val track = uri?.getQueryParameter("track")?.toLongOrNull() ?: return false
         val have = eligible(track, uri)
@@ -883,7 +891,7 @@ internal object CarStore {
     }
 
     /** 播放器用的入口。一个实例只服务一次播放：放出过声音数据后，从头到尾都是同一份。 */
-    class Source(private val plain: DataSource, private val context: Context? = null) : DataSource {
+    class Source(private val plain: DataSource, private val context: Context? = null, private val warming: () -> Boolean = { false }) : DataSource {
         private val listeners = mutableListOf<TransferListener>()
         private var fixed: Int? = null
         private var made: Pair<String, DataSource>? = null
@@ -911,6 +919,7 @@ internal object CarStore {
         }
 
         override fun open(spec: DataSpec): Long {
+            if (warming() && !hasChosenCopy(spec.uri)) throw IOException("存歌副本已失效")
             asked = spec.uri.toString()
             fallback?.let { (source, version) ->
                 on = source

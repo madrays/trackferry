@@ -22,6 +22,9 @@ internal object TvOrder {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun keepListOrder(player: ExoPlayer) = player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(player.mediaItemCount))
 
+    /** 切换输出引擎时保留已经排好的顺序和取消随机所需的原始位置。 */
+    fun transfer(source: Player, target: Player) = target.applyMode(source.modeName())
+
     /** A new list was just put on. arranged: it is already in the order to play, as one restored is. */
     fun started(player: Player, mode: String, arranged: Boolean = false) {
         before = null

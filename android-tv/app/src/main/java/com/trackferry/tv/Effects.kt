@@ -26,14 +26,24 @@ internal object SoundSettings {
     private val chosen = MutableStateFlow("flat")
     val preset: StateFlow<String> = chosen
     val normalize = MutableStateFlow(false)
+    val fadeSeconds = MutableStateFlow(0)
+    val fades = listOf(0, 1, 2, 3, 5, 8)
     @Volatile var current = "flat"
         private set
 
     fun load(context: Context) {
+        fadeSeconds.value = context.getSharedPreferences("sound", Context.MODE_PRIVATE).getInt("fade", 0)
+            .takeIf { it in fades } ?: 0
         normalize.value = context.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("normalize", false)
         val name = eqPreset(context.getSharedPreferences("sound", Context.MODE_PRIVATE).getString("eq", "flat").orEmpty()).name
         current = name
         chosen.value = name
+    }
+
+    fun fade(context: Context, seconds: Int) {
+        require(seconds in fades)
+        fadeSeconds.value = seconds
+        context.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().putInt("fade", seconds).apply()
     }
 
     fun normalize(context: Context, on: Boolean) {
@@ -84,13 +94,13 @@ internal class TrackLevels : androidx.media3.common.Player.Listener {
 
 /** Plays through the preset chain and measures what it plays. */
 @UnstableApi
-internal class SoundRenderers(context: Context, private val levels: TrackLevels) : DefaultRenderersFactory(context) {
+internal class SoundRenderers(context: Context, private val levels: TrackLevels, private val output: FadeOutput) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         TapSink(DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(arrayOf<AudioProcessor>(EqProcessor(levels)))
-            .build())
+            .build(), output).also { output.sink = it }
 }
 
 /**
@@ -152,7 +162,14 @@ internal class EqProcessor(private val levels: TrackLevels) : BaseAudioProcessor
  * spectrum on screen is the one being heard. It never changes the sound.
  */
 @UnstableApi
-internal class TapSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+internal class TapSink(sink: AudioSink, private val output: FadeOutput = FadeOutput()) : ForwardingAudioSink(sink) {
+    private var volume = 1f
+    override fun setVolume(volume: Float) {
+        this.volume = volume
+        applyLevel()
+    }
+    fun applyLevel() = super.setVolume(volume * output.level)
+
     private val analyzer = Analyzer(1024)
     private val mono = FloatArray(1024)
     private val levels = FloatArray(Spectrum.BANDS)
@@ -177,10 +194,11 @@ internal class TapSink(sink: AudioSink) : ForwardingAudioSink(sink) {
         rate = inputFormat.sampleRate
         filled = 0
         super.configure(inputFormat, specifiedBufferSize, outputChannels)
+        applyLevel()
     }
 
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        if (presentationTimeUs != lastPts) {
+        if (output.primary && presentationTimeUs != lastPts) {
             lastPts = presentationTimeUs
             try { look(buffer, presentationTimeUs) } catch (_: RuntimeException) { filled = 0 }
         }
@@ -221,19 +239,19 @@ internal class TapSink(sink: AudioSink) : ForwardingAudioSink(sink) {
 
     override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
         val at = super.getCurrentPositionUs(sourceEnded)
-        if (at != AudioSink.CURRENT_POSITION_NOT_SET) Spectrum.playoutUs = at
+        if (output.primary && at != AudioSink.CURRENT_POSITION_NOT_SET) Spectrum.playoutUs = at
         return at
     }
 
     override fun flush() {
         filled = 0; lastPts = Long.MIN_VALUE; expectUs = Long.MIN_VALUE
-        Spectrum.clear()
+        if (output.primary) Spectrum.clear()
         super.flush()
     }
 
     override fun reset() {
         filled = 0; lastPts = Long.MIN_VALUE; expectUs = Long.MIN_VALUE
-        Spectrum.clear()
+        if (output.primary) Spectrum.clear()
         super.reset()
     }
 }

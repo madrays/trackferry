@@ -245,9 +245,15 @@ internal class TvRemote(
     }
 
     fun replacePlayer(next: ExoPlayer) {
+        val changed = player.currentMediaItem?.mediaId != next.currentMediaItem?.mediaId
         player.removeListener(this)
         player = next
         player.addListener(this)
+        if (changed) {
+            onMediaItemTransition(next.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+            recordPlaying()
+            save(true)
+        }
     }
 
     /** 在发布新连接之前清掉旧条目，避免用新服务器解析旧编号。快照仍按各自的公钥保存。 */

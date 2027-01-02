@@ -38,9 +38,24 @@ internal fun SoundPanel(short: Boolean, first: FocusRequester, modifier: Modifie
 @Composable
 internal fun PlaybackEffects() {
     val context = LocalContext.current
+    val seconds by SoundSettings.fadeSeconds.collectAsState()
+    var picking by remember { mutableStateOf(false) }
+    fun label(n: Int) = if (n == 0) "关闭" else "$n 秒"
+    if (picking) CarSheet("切歌淡化", { picking = false }) { first ->
+        SoundSettings.fades.chunked(2).forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (n in pair) TvButton(label(n), Modifier.weight(1f).then(if (n == seconds) Modifier.focusRequester(first) else Modifier), selected = n == seconds) {
+                    SoundSettings.fade(context, n)
+                    picking = false
+                }
+            }
+        }
+        CarBack("取消") { picking = false }
+    }
     val on by SoundSettings.normalize.collectAsState()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvButton("响度均衡", selected = on, trailing = if (on) "开" else "关") { SoundSettings.normalize(context, !on) }
+        TvButton("切歌淡化", selected = seconds > 0, trailing = label(seconds)) { picking = true }
     }
 }
 
