@@ -264,6 +264,7 @@ public sealed partial class CoreMusicRepository
         string conflict,
         bool includeFallback,
         IReadOnlyList<PlaylistImportCommitList> playlists,
+        bool acquireMissing = false,
         CancellationToken ct = default)
     {
         if (IsSandboxMode) return (false, null, "演示模式不支持导入");
@@ -271,6 +272,7 @@ public sealed partial class CoreMusicRepository
         {
             conflict,
             include_fallback = includeFallback,
+            acquire_missing = acquireMissing,
             playlists = playlists.Select(p => new
             {
                 name = p.Name,
@@ -309,7 +311,17 @@ public sealed partial class CoreMusicRepository
                         Warning: GetStr(o, "warning") ?? ""));
                 }
             }
-            return (true, new PlaylistImportCommitResult(outList), "");
+            var root = doc.RootElement;
+            return (true, new PlaylistImportCommitResult(
+                Imported: outList,
+                AcquireRequested: GetBool(root, "acquire_requested"),
+                AcquireBatchId: GetStr(root, "acquire_batch_id") ?? "",
+                AcquireBatchName: GetStr(root, "acquire_batch_name") ?? "",
+                AcquireSubmitted: GetInt(root, "acquire_submitted"),
+                AcquireExisting: GetInt(root, "acquire_existing"),
+                AcquireSkipped: GetInt(root, "acquire_skipped"),
+                AcquireTotal: GetInt(root, "acquire_total"),
+                AcquireError: GetStr(root, "acquire_error") ?? ""), "");
         }
         catch (Exception ex)
         {

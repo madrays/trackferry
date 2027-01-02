@@ -1135,4 +1135,147 @@ public sealed class TrackFerryApiClientTests
         listener.Stop();
         await Task.WhenAny(server, Task.Delay(300));
     }
+
+    [Fact]
+    public async Task ImportAcquireCapabilityBatchAndCommitResult_ShouldHandleModernUnreadyAndLegacyServers()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        var url = $"http://127.0.0.1:{port}";
+
+        var mode = "legacy";
+        string? lastCommitBody = null;
+        using var listener = new HttpListener();
+        listener.Prefixes.Add(url + "/");
+        listener.Start();
+        var cts = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                var path = ctx.Request.Url?.AbsolutePath ?? "";
+                string body;
+                var status = 200;
+                if (path == "/api/client/v1/ping")
+                {
+                    body = """{"server_id":"srv-1","name":"Mock","version":"1.36.0","protocol_version":1}""";
+                }
+                else if (path == "/healthz/ready")
+                {
+                    body = """{"ok":true}""";
+                }
+                else if (path == "/api/acquire")
+                {
+                    body = mode switch
+                    {
+                        "legacy" => """{"status":{"ready":true}}""",
+                        "unready" => """{"batch_supported":true,"status":{"ready":false,"error":"还没加或没打开音乐服务器"}}""",
+                        _ => """{"batch_supported":true,"status":{"ready":true}}"""
+                    };
+                }
+                else if (path == "/api/acquire/batches/b-9")
+                {
+                    body = """{"batch_id":"b-9","name":"QQ红心","total":3,"existing":1,"submitted":2,"imported":1,"pending_scan":0,"unsynced":0,"failed":1,"finished":true,"tasks":[{"id":"t1","title":"抽离","artist":"徐良 / 刘丹萌","status":"done","track_id":9,"message":"已入库"},{"id":"t2","title":"晴天 (Live)","artist":"周杰伦","status":"failed","message":"下载失败：未找到"}]}""";
+                }
+                else if (path == "/api/acquire/batches/expired")
+                {
+                    status = 404;
+                    body = """{"error":"batch_expired","message":"进度已失效，请重新核对曲库"}""";
+                }
+                else if (path == "/api/client/v1/playlists/import/commit")
+                {
+                    using var sr = new System.IO.StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                    lastCommitBody = await sr.ReadToEndAsync();
+                    body = mode == "legacy"
+                        ? """{"imported":[{"id":"local:1","name":"QQ红心","action":"created","added":2,"skipped":0,"total":2}]}"""
+                        : """{"imported":[{"id":"local:1","name":"QQ红心","action":"created","added":3,"skipped":0,"total":3}],"acquire_requested":true,"acquire_batch_id":"b-9","acquire_batch_name":"QQ红心","acquire_submitted":2,"acquire_existing":1,"acquire_total":3}""";
+                }
+                else
+                {
+                    status = 404;
+                    body = """{"error":"not_found"}""";
+                }
+                var bytes = Encoding.UTF8.GetBytes(body);
+                ctx.Response.StatusCode = status;
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.ContentLength64 = bytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(bytes);
+                ctx.Response.Close();
+            }
+        });
+
+        using var client = new HttpTrackFerryApiClient(url, bearerToken: "tok") { HomeControlAllowed = true };
+        var legacyCap = await client.GetAcquireBatchCapabilityAsync();
+        Assert.False(legacyCap.Supported);
+        Assert.False(legacyCap.Ready);
+
+        mode = "unready";
+        var unreadyCap = await client.GetAcquireBatchCapabilityAsync();
+        Assert.True(unreadyCap.Supported);
+        Assert.False(unreadyCap.Ready);
+        Assert.Equal("还没加或没打开音乐服务器", unreadyCap.Error);
+
+        mode = "ready";
+        var readyCap = await client.GetAcquireBatchCapabilityAsync();
+        Assert.True(readyCap.Supported);
+        Assert.True(readyCap.Ready);
+
+        client.HomeControlAllowed = false;
+        Assert.False((await client.GetAcquireBatchCapabilityAsync()).Supported);
+        client.HomeControlAllowed = true;
+
+        var (batchOk, batch, batchErr) = await client.GetAcquireBatchAsync("b-9");
+        Assert.True(batchOk, batchErr);
+        Assert.NotNull(batch);
+        Assert.Equal("QQ红心", batch!.Name);
+        Assert.Equal(2, batch.Submitted);
+        Assert.Equal(2, batch.Tasks.Count);
+        Assert.Equal("已入库 1 · 待扫描 0 · 未完成 1", batch.SummaryText());
+
+        var (expiredOk, _, expiredErr) = await client.GetAcquireBatchAsync("expired");
+        Assert.False(expiredOk);
+        Assert.Contains("失效", expiredErr);
+
+        var testDataDir = Path.Combine(Path.GetTempPath(), "tf-win-import-acquire-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(testDataDir);
+        var router = new NetworkRouteManager();
+        using var repo = new CoreMusicRepository(testDataDir, "test-pc", router);
+        repo.ConfigureServer(new ServerEndpointConfig("srv-1", "Mock", url, "", "tok"));
+        await router.EvaluateRouteAsync(forceWan: false);
+        repo.AttachApiClient(client);
+        var items = new[]
+        {
+            new PlaylistImportCommitList("QQ红心", false, new[]
+            {
+                new PlaylistImportCommitItem(0, "", "抽离", "徐良 / 刘丹萌", "", 0, false),
+                new PlaylistImportCommitItem(0, "", "晴天 (Live)", "周杰伦", "", 0, false)
+            })
+        };
+        var (commitOk, commitRes, commitErr) = await repo.CommitPlaylistImportAsync("merge", true, items, acquireMissing: true);
+        Assert.True(commitOk, commitErr);
+        Assert.NotNull(commitRes);
+        Assert.True(commitRes!.AcquireRequested);
+        Assert.Equal("b-9", commitRes.AcquireBatchId);
+        Assert.Equal("QQ红心", commitRes.AcquireBatchName);
+        Assert.Equal(2, commitRes.AcquireSubmitted);
+        Assert.Equal(1, commitRes.AcquireExisting);
+        Assert.Equal(3, commitRes.AcquireTotal);
+        Assert.Contains("\"acquire_missing\":true", lastCommitBody);
+
+        mode = "legacy";
+        var (legacyCommitOk, legacyCommitRes, _) = await repo.CommitPlaylistImportAsync("merge", true, items);
+        Assert.True(legacyCommitOk);
+        Assert.False(legacyCommitRes!.AcquireRequested);
+        Assert.Equal("", legacyCommitRes.AcquireBatchId);
+
+        cts.Cancel();
+        listener.Stop();
+        await Task.WhenAny(server, Task.Delay(300));
+        try { Directory.Delete(testDataDir, recursive: true); } catch { }
+    }
 }
