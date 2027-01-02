@@ -306,6 +306,38 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void ShowAvatar()
+    {
+        var scope = _services.SearchScope;
+        AvatarMenu.Visibility = !_services.IsSandboxMode && scope.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AccountAvatar.ProfilePicture = null;
+        ClearAvatarItem.Visibility = Visibility.Collapsed;
+        try
+        {
+            if (AvatarMenu.Visibility == Visibility.Visible && _services.Avatars.Read(scope) is { } image)
+            {
+                AccountAvatar.ProfilePicture = BrandAssets.CoverFor("data:image/jpeg;base64," + Convert.ToBase64String(image), null);
+                ClearAvatarItem.Visibility = Visibility.Visible;
+            }
+        }
+        catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+    }
+
+    private async void OnAvatar(object sender, RoutedEventArgs args)
+    {
+        var scope = _services.SearchScope;
+        if (!Current || scope.Length == 0 || _services.IsSandboxMode) return;
+        try
+        {
+            var clear = sender is MenuFlyoutItem { Tag: "clear" };
+            var image = clear ? null : await SquarePicture.PickAsync(256);
+            if (!Current || scope != _services.SearchScope || image == null && !clear) return;
+            _services.Avatars.Set(scope, image);
+            ShowAvatar();
+        }
+        catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+    }
+
     private async Task RefreshAccountAsync()
     {
         if (!Current || !_access.Allows("password")) return;
@@ -313,6 +345,8 @@ public sealed partial class SettingsPage : Page
         var role = user.IsAdmin ? "管理员" : user.Role == "member" ? "家庭成员" : "身份待确认";
         var name = string.IsNullOrWhiteSpace(user.Name) ? user.Username : user.Name;
         AccountIdentity.Text = string.Join(" · ", new[] { name, user.Username, role }.Where(t => t.Length > 0).Distinct());
+        AccountAvatar.DisplayName = name;
+        ShowAvatar();
         Status("password", role);
         var devicesTask = _owner.GetMyDevicesAsync();
         var usersTask = _access.Family && CanAdmin ? _owner.GetUsersAsync() : null;
@@ -3432,13 +3466,23 @@ public sealed partial class SettingsPage : Page
 
     private async void OnLogoutServerClick(object sender, RoutedEventArgs e)
     {
+        if (!Current) return;
+        var scope = _services.SearchScope;
+        void Forget()
+        {
+            try { _services.ForgetProfile(scope); }
+            catch (Exception ex) { NotifyFeedback(ex.Message, true); }
+        }
         if (_services.IsLocalPlayer && _services.LiveApiClient is { } client)
         {
+            Forget();
             _services.HandleTokenRevoked("已退出登录");
             await client.LogoutDeviceAsync();
             return;
         }
-        NotifyFeedback((await _services.ApiClient.LogoutAsync()).Message);
+        var result = await _owner.LogoutAsync();
+        if (result.Ok) Forget();
+        if (Current) { ShowAvatar(); NotifyFeedback(result.Message); }
     }
 
     private async void OnSaveUpdateProxyClick(object sender, RoutedEventArgs e) => await SaveProxyAsync(clear: false);

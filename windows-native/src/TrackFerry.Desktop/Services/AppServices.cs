@@ -1010,6 +1010,19 @@ public sealed partial class AppServices : IDisposable
         MainWindow?.DispatcherQueue.TryEnqueue(() => { if (IsCurrent(client)) SyncServerNetworkUrls(client, addresses); });
     }
 
+    internal LocalAvatars Avatars { get; } = new(Path.GetDirectoryName(PrefsPath)!);
+
+    internal void ForgetProfile(string scope)
+    {
+        if (scope.Length == 0) return;
+        Avatars.Set(scope, null);
+        if (_follows.RemoveAll(x => x.Scope == scope) > 0)
+        {
+            RestartDownloads();
+            SaveLocalPrefs();
+        }
+    }
+
     public void ClearSavedServerConfig()
     {
         try { if (File.Exists(ConnectionPath)) File.Delete(ConnectionPath); } catch { }

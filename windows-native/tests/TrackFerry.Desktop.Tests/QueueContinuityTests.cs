@@ -57,6 +57,25 @@ public sealed class QueueContinuityTests
     }
 
     [Fact]
+    public void AvatarIsLocalToOneServerAndMemberAndCanBeForgotten()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var avatars = new LocalAvatars(root.FullName);
+            avatars.Set("one:1", [1]);
+            avatars.Set("one:2", [2]);
+            avatars.Set("two:1", [3]);
+            avatars.Set("one:1", null);
+            Assert.Null(avatars.Read("one:1"));
+            Assert.Equal(new byte[] { 2 }, avatars.Read("one:2"));
+            Assert.Equal(new byte[] { 3 }, new LocalAvatars(root.FullName).Read("two:1"));
+            Assert.Throws<ArgumentException>(() => avatars.Set("", [0]));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public async Task ArchiveRestoresLastPageAndKeepsDuplicatePositions()
     {
         var tracks = Enumerable.Range(1, 734).Select(Song).Append(Song(2)).ToArray();

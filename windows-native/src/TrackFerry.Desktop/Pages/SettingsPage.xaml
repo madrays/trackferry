@@ -940,7 +940,24 @@
                 </StackPanel>
 
                 <StackPanel Tag="password" Spacing="12">
-                    <TextBlock x:Name="AccountIdentity" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <PersonPicture x:Name="AccountAvatar" />
+                        <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock x:Name="AccountIdentity" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <DropDownButton x:Name="AvatarMenu" Content="本机头像" Visibility="Collapsed">
+                                <DropDownButton.Flyout>
+                                    <MenuFlyout>
+                                        <MenuFlyoutItem Text="选择图片" Click="OnAvatar" />
+                                        <MenuFlyoutItem x:Name="ClearAvatarItem" Text="恢复默认" Tag="clear" Click="OnAvatar" />
+                                    </MenuFlyout>
+                                </DropDownButton.Flyout>
+                            </DropDownButton>
+                        </StackPanel>
+                    </Grid>
                     <Button x:Name="MyDevicesButton" Click="OnMyDevices" Content="登录设备" />
                     <Expander x:Name="PasswordEditor" Header="修改密码" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                         <StackPanel Spacing="10">
