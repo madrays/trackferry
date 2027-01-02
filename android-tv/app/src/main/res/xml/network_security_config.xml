@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 手填的网页地址可能是任意域名或 IP。直连端口仍走固定公钥的 TLS。 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

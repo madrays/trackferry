@@ -63,6 +63,7 @@ class CarCacheTest {
     private var onAudio: (() -> Unit)? = null
     private var infoCode = 200
     private var syncCode = 401
+    private var syncError = """{"error":"tv_unauthorized"}"""
     private var onInfo: (() -> Unit)? = null
     private val requests = mutableListOf<String>()
     private val rates = mutableListOf<Int>()
@@ -79,7 +80,7 @@ class CarCacheTest {
                     onInfo?.invoke()
                     infoCode to """{"id":"${"a".repeat(64)}","protocol":1,"name":"家","web":true}"""
                 }
-                "sync" -> syncCode to "{}"
+                "sync" -> syncCode to if (syncCode == 401) syncError else "{}"
                 else -> 200 to "<html>"
             }
             return@addInterceptor Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -268,6 +269,52 @@ class CarCacheTest {
             assertEquals(0, player.currentMediaItemIndex)
             assertFalse(CarNet.stuck.value)
         } finally { driver.stop(); player.release() }
+    }
+
+    @Test fun explicitHttpProbesTheWebPortAndChecksIdentity() {
+        val address = requireNotNull(webAddress("http://music.example.com:18561/music"))
+        val server = TvClient.probe(address, "a".repeat(64), true, fake)
+        assertTrue(server.web)
+        assertEquals(address, server.address)
+        assertThrows(IdentityMismatch::class.java) { TvClient.probe(address, "b".repeat(64), true, fake) }
+        assertThrows(IllegalArgumentException::class.java) { TvClient.probe(address, web = false) }
+        assertEquals(listOf("info", "info"), requests)
+    }
+
+    @Test fun proxyLoginCannotRevokeEvenIfInfoRemainsPublic() = runBlocking {
+        syncError = "<html>login</html>"
+        val nas = NasConnection(link.copy(server = link.server.copy(pin = "a".repeat(64))), fake)
+        NasPlayback.connection = nas
+        val credentials = app.getSharedPreferences("tv_connection", 0)
+        credentials.edit().putString("link", "test").apply()
+        CarStore.writer(1, 320)!!.cache()
+        val player = ExoPlayer.Builder(app).build()
+        try {
+            player.setMediaItem(NasTrack(1, "歌", "", "", "", 0).mediaItem(true))
+            player.play()
+            coroutineScope {
+                val remote = TvRemote(app, player, this) {}
+                remote.begin()
+                try { withTimeout(5_000) { combine(CarNet.offline, NasPlayback.revoked) { off, revoked -> off || revoked }.first { it } } }
+                finally { remote.close() }
+            }
+            assertEquals(listOf("sync", "info"), requests)
+            assertSame(nas, NasPlayback.connection)
+            assertFalse(NasPlayback.revoked.value)
+            assertEquals("test", credentials.getString("link", null))
+            assertEquals(1, player.mediaItemCount)
+            assertEquals(setOf(320), CarStore.stored(1))
+            CarMode.choose(app, false)
+            val error = assertThrows(TvHttpError::class.java) { NasConnection(nas.link.copy(server = nas.link.server.copy()), fake).sync(org.json.JSONObject()) }
+            assertFalse(error.handedOver { fail("普通 401 不应解除电视配对") })
+            assertTrue(error.tvMessage("").contains("反代"))
+        } finally { player.release() }
+    }
+
+    @Test fun blockedHttpAndDnsGiveDifferentAdvice() {
+        val blocked = java.net.UnknownServiceException("CLEARTEXT communication to demo.invalid not permitted")
+        assertTrue(blocked.tvMessage("").contains("HTTPS"))
+        assertTrue(java.net.UnknownHostException().tvMessage("").contains("DNS"))
     }
 
     @Test fun brokenInfoBodyAlsoRequiresVerification() {

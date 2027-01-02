@@ -296,11 +296,11 @@ class ClientApiService(
         runCatching {
             client.newCall(req).execute().use { resp ->
                 val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-                if (!resp.isSuccessful) return@use PingResult(reachable = false, latencyMs = elapsedMs)
+                if (!resp.isSuccessful) return@use PingResult(false, latencyMs = elapsedMs, error = serviceError(resp.code))
                 parsePingJson(resp.body?.string().orEmpty(), elapsedMs)
             }
         }.getOrElse {
-            PingResult(reachable = false)
+            PingResult(reachable = false, error = connectErrorText(it))
         }
     }
 
@@ -361,18 +361,20 @@ class ClientApiService(
         val client = baseClient.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         var answered: String? = null
         var unreachable: String? = null
+        fun probe(url: String): JSONObject? = client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            if (resp.code >= 500 || resp.code == 401 || resp.code == 403) throw ServerResponseError(resp.code)
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string().orEmpty()
+            runCatching { JSONObject(body) }.getOrNull()
+        }
         for (base in candidates) {
             val result = runCatching {
-                val session = client.newCall(Request.Builder().url("$base/api/session").get().build()).execute().use { resp ->
-                    runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()?.takeIf { resp.isSuccessful && it.has("setup_required") }
-                }
+                val session = probe("$base/api/session")?.takeIf { it.has("setup_required") }
                 if (session == null) {
                     answered = answered ?: "这个地址不是 TrackFerry"
                     return@runCatching null
                 }
-                val ping = client.newCall(Request.Builder().url("$base/api/client/v1/ping").get().build()).execute().use { resp ->
-                    runCatching { JSONObject(resp.body?.string().orEmpty()) }.getOrNull()?.takeIf { resp.isSuccessful && it.optString("server_id").isNotBlank() }
-                }
+                val ping = probe("$base/api/client/v1/ping")?.takeIf { it.optString("server_id").isNotBlank() }
                 if (ping == null) {
                     answered = "服务端版本太旧，不支持手机客户端，请先更新服务端"
                     return@runCatching null
@@ -395,7 +397,8 @@ class ClientApiService(
                     supportsUsers = caps?.optBoolean("users", false) ?: false,
                 )
             }.getOrElse { err ->
-                unreachable = unreachable ?: connectErrorText(err)
+                if (err is ServerResponseError) answered = err.message
+                else unreachable = unreachable ?: connectErrorText(err)
                 null
             }
             if (result != null) return@withContext result
@@ -416,13 +419,6 @@ class ClientApiService(
                 if (resp.isSuccessful) null else extractErrorMessage(resp.body?.string().orEmpty(), "设置失败：HTTP ${resp.code}")
             }
         }.getOrElse { connectErrorText(it) }
-    }
-
-    private fun connectErrorText(err: Throwable): String = when (err) {
-        is javax.net.ssl.SSLException -> "HTTPS 证书有问题，连不上"
-        is java.net.UnknownHostException -> "找不到这个地址，检查有没有写错"
-        is java.io.IOException -> "连不上服务端，检查地址、端口，以及手机和它是否在同一个网络"
-        else -> err.message ?: "连不上服务端"
     }
 
     suspend fun startPairing(
@@ -453,7 +449,7 @@ class ClientApiService(
                 parsePairingJson(body)
             }
         }.getOrElse { err ->
-            PairingSession(status = "error", error = err.message ?: "无法连接服务端")
+            PairingSession(status = "error", error = connectErrorText(err))
         }
     }
 
@@ -478,7 +474,7 @@ class ClientApiService(
                 parsePairingJson(body)
             }
         }.getOrElse { err ->
-            PairingSession(pairId = pairId, status = "error", error = err.message ?: "网络异常")
+            PairingSession(pairId = pairId, status = "error", error = connectErrorText(err))
         }
     }
 
@@ -575,7 +571,7 @@ class ClientApiService(
                 .get().build()
             baseClient.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) error(extractErrorMessage(body, "获取账号信息失败：HTTP ${resp.code}"))
+                if (!resp.isSuccessful) throw ServerResponseError(resp.code)
                 val root = JSONObject(body)
                 val userObj = root.getJSONObject("user")
                 val canObj = root.getJSONObject("can")

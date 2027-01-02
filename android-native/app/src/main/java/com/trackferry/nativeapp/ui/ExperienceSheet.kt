@@ -45,9 +45,10 @@ import org.json.JSONObject
 @Composable
 internal fun IdentityGate(app: TrackFerryApp) {
     val failed by app.identityError.collectAsState()
+    val hint by app.identityHint.collectAsState()
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Layout.spaceLgDp, Alignment.CenterVertically)) {
-        Text(if (failed) "暂时无法确认播放权限" else "正在连接…", color = LocalPalette.current.ink,
+        Text(if (failed) "登录已保留。$hint" else "正在连接…", color = LocalPalette.current.ink,
             fontSize = DesignTokens.TypeSize.body)
         if (failed) {
             SubActionPill("重试", accent = true) { app.refreshCurrentMe() }

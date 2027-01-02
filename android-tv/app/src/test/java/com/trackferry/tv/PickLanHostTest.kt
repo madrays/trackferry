@@ -12,7 +12,10 @@ class PickLanHostTest {
         assertEquals(443, serverAddress("https://demo.invalid")?.port)
         assertEquals("https://demo.invalid:8443/music/api/tv/v1/info",
             serverAddress("https://demo.invalid:8443/music/")?.newBuilder()?.addPathSegments("api/tv/v1/info")?.build()?.toString())
-        assertEquals(null, serverAddress("http://demo.invalid"))
+        assertEquals("http://demo.invalid:18561/music/", webAddress("http://demo.invalid:18561/music/").toString())
+        assertEquals("http://192.168.1.20:18561/", webAddress("http://192.168.1.20:18561").toString())
+        assertEquals(null, webAddress("demo.invalid:18562"))
+        assertEquals(null, serverAddress("ftp://demo.invalid"))
         assertEquals(null, serverAddress("https://demo.invalid/?token=demo"))
         assertEquals(null, serverAddress("https://user@demo.invalid"))
     }

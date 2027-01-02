@@ -88,7 +88,7 @@ internal object AdminApiHelper {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    // 从应用的主客户端派生：共用连接池，也共用 ServerGate（明文限制、令牌归属、令牌失效回登录页）
+    // 从应用的主客户端派生：共用连接池，也共用 ServerGate（令牌归属、令牌失效回登录页）
     private var owner: TrackFerryApp? = null
     private lateinit var jsonClient: OkHttpClient
     private lateinit var streamClient: OkHttpClient

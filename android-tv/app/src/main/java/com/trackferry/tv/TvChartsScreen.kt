@@ -175,7 +175,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                 acquire = a
                 acquirePoll++
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (e is TvHttpError && e.status == 401) revoked() else missed[k] = true }
+            catch (e: Exception) { if (e is TvHttpError && e.pairingRejected) revoked() else missed[k] = true }
         }
     }
     fun downloadAllOnline() {
@@ -193,7 +193,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                 acquirePoll++
                 said = result.message
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (e is TvHttpError && e.status == 401) revoked() else said = e.tvMessage("暂时无法批量转存") }
+            catch (e: Exception) { if (e is TvHttpError && e.pairingRejected) revoked() else said = e.tvMessage("暂时无法批量转存") }
             finally { batchAcquiring = false }
         }
     }
@@ -270,7 +270,7 @@ internal fun TvChartsScreen(nas: NasConnection, player: Player, state: TvChartsS
                                     said = "存好了：歌单「$name」，$added 首"
                                     saved()
                                 } catch (e: CancellationException) { throw e }
-                                catch (e: Exception) { if (e is TvHttpError && e.status == 401) revoked() else said = e.tvMessage("没存上") }
+                                catch (e: Exception) { if (e is TvHttpError && e.pairingRejected) revoked() else said = e.tvMessage("没存上") }
                                 finally { saving = false }
                             }
                         }

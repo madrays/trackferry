@@ -229,9 +229,9 @@ internal class TvRemote(
                 val probe = CarMode.on.value && player.playWhenReady && player.playerError.carNetworkFailure()
                 val keeping = CarMode.on.value && CarKeeper.downloading
                 val reconnect = CarMode.on.value && CarKeeper.waitingForNetwork
-                if (nas != null && CarMode.on.value && CarKeeper.rejected === nas) {
-                    handleRejection(nas, true)
-                } else if (nas != null && (NasPlayback.visible || keeping || reconnect || probe || player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null)) {
+                // 取流的 401 可能来自网关。sync 先核对身份，再用当前配对请求确认。
+                val recheck = CarMode.on.value && CarKeeper.rejected === nas
+                if (nas != null && (recheck || NasPlayback.visible || keeping || reconnect || probe || player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playerError == null)) {
                     report(nas)
                 }
                 if (!CarMode.on.value) save(false)
@@ -456,7 +456,10 @@ internal class TvRemote(
             if (NasPlayback.connection !== nas) return
             val reconnecting = failures > 0
             failures = 0
-            if (CarMode.on.value) CarNet.back()
+            if (CarMode.on.value) {
+                if (CarKeeper.rejected === nas && !nas.link.server.verifyBeforeUse) CarKeeper.checked(nas)
+                CarNet.back()
+            }
             // 确认与撤回分开。换歌后仍重发成功回执，但只认当前条目的加载。
             confirmedLoad?.let { load ->
                 if (receipt?.optString("id") == load.id && !update.optBoolean("result_accepted", true)) {
@@ -477,7 +480,7 @@ internal class TvRemote(
         catch (e: Exception) {
             if (NasPlayback.connection?.link?.server?.pin?.let { it != nas.link.server.pin } == true) return
             if (e is TvHttpError && e.status == 401) {
-                handleRejection(nas, reportingInCar)
+                handleRejection(nas, reportingInCar, e.pairingRejected)
             } else {
                 reportFailed(nas)
                 if (CarMode.on.value && failures >= 3 && linkState(e) == LinkState.Lost) CarNet.lost()
@@ -485,7 +488,7 @@ internal class TvRemote(
         }
     }
 
-    private suspend fun handleRejection(nas: NasConnection, reportingInCar: Boolean) {
+    private suspend fun handleRejection(nas: NasConnection, reportingInCar: Boolean, confirmed: Boolean) {
         try {
             if (reportingInCar && !CarMode.on.value) return
             if (CarMode.on.value) {
@@ -498,12 +501,14 @@ internal class TvRemote(
                 }
                 // 同一服务器也可能换了线路或重新配对。只处理发出上报的那份连接。
                 if (!CarMode.on.value || NasPlayback.connection !== nas) return
-                if (!verified) {
+                if (!verified || !confirmed) {
                     CarNet.lost()
                     reportFailed(nas)
                     return
                 }
             }
+            if (NasPlayback.connection !== nas) return
+            if (!confirmed) return reportFailed(nas)
             NasPlayback.revoked.value = true
             NasPlayback.connection = null
             if (CarMode.on.value) player.pause()

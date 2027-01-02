@@ -139,9 +139,9 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
     }
 
     fun saveAway() {
-        val address = serverAddress(draft)
-        if (address == null || !draft.trim().startsWith("https://", ignoreCase = true)) {
-            trouble = "填完整的 https 地址，例如 https://music.example.com"
+        val address = webAddress(draft)
+        if (address == null) {
+            trouble = "填完整的 HTTP 或 HTTPS 地址"
             return
         }
         if (busy) return
@@ -152,8 +152,12 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
                 // Its identity is public, so answering with it proves nothing. The TV's credentials go to an
                 // https address only when the server itself lists it as its away address, asked over the line
                 // already trusted; any other address gets a pairing of its own, approved in the web page.
-                val listed = withContext(Dispatchers.IO) { runCatching { nas.network().awayUrl }.getOrDefault("") }
-                if (serverAddress(listed)?.toString()?.trimEnd('/') == address.toString().trimEnd('/')) {
+                if (!address.isHttps || !link.server.address.isHttps) {
+                    unlisted = server
+                    return@launch
+                }
+                val listed = withContext(Dispatchers.IO) { nas.network().awayUrl }
+                if (webAddress(listed)?.toString()?.trimEnd('/') == address.toString().trimEnd('/')) {
                     keep(if (link.server.web) link.copy(server = server) else link.copy(alternate = server))
                     editing = false
                     note = "在外地址已保存"
@@ -199,9 +203,9 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
             if (editing && unlisted != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("在这个网址上配对一次", color = Ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${shown(unlisted!!.address)} 能连上「${link.server.name}」，但还不是服务器登记的在外地址。为了不把电视的登录凭据交给没核实过的网站，要从这个网址配对一次：电视显示配对码，在网页上输入并验证管理密码。在家地址照旧保留。",
+                    Text("${shown(unlisted!!.address)} 能连上「${link.server.name}」。为保护原来的登录凭据，请重新配对。电视显示配对码，在网页上输入并验证管理密码。在家地址照旧保留。",
                         color = Muted, fontSize = 16.sp)
-                    Text("也可以先在网页「设置 → 设备与安全 → 连接」里把它填为在外地址，电视会自己同步，不用配对。", color = Muted, fontSize = 15.sp)
+                    if (unlisted!!.address.isHttps && link.server.address.isHttps) Text("也可以先在网页「设置 → 设备与安全 → 连接」里把它填为在外地址，电视会自己同步，不用配对。", color = Muted, fontSize = 15.sp)
                     Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton("用这个网址配对", Modifier.focusRequester(field), primary = true) { unlisted?.let(repairAt) }
                         TvButton("取消") { unlisted = null; editing = false }
@@ -211,7 +215,7 @@ internal fun TvConnectionScreen(nas: NasConnection, onBack: () -> Unit, repair: 
             } else if (editing) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvInput(draft, { draft = it; trouble = "" }, "https://music.example.com", Modifier.focusRequester(field).focusProperties { down = save }, editFirst = true, submit = ::saveAway)
-                    Text("填 TrackFerry 网页在外用的那个 https 网址。和服务器登记的在外地址一样就直接保存，不一样要在那个网址上配对一次。", color = Muted, fontSize = 15.sp)
+                    Text("填完整的网页地址。HTTP 不加密，需要单独配对，建议用 HTTPS。", color = Muted, fontSize = 15.sp)
                     Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvButton(if (busy) "正在核对…" else "保存", Modifier.focusRequester(save), enabled = !busy && draft.isNotBlank(), primary = true, onClick = ::saveAway)
                         TvButton("取消", enabled = !busy) { editing = false; trouble = "" }

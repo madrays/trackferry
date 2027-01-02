@@ -31,6 +31,7 @@ import com.trackferry.nativeapp.model.SyncedPlaylistSummary
 import com.trackferry.nativeapp.model.TalkLoadStatus
 import com.trackferry.nativeapp.model.TalkUiState
 import com.trackferry.nativeapp.model.Track
+import com.trackferry.nativeapp.network.connectionHint
 import com.trackferry.nativeapp.network.ClientApiService
 import com.trackferry.nativeapp.network.FolderDetailPayload
 import com.trackferry.nativeapp.network.FolderTreePayload
@@ -1470,7 +1471,8 @@ class NetworkRepository(
         owner.checkCurrent()
         if (request.automatic?.invoke() == false) return
         cache.downloadTrack(id, audio.url(url).toString(), audio.quality, isPinned = true, authToken = auth,
-            wifiOnlyLossless = unmeteredLosslessOnly, originalFormat = format, stillCurrent = { owner.current() && generation == syncGeneration.get() })
+            wifiOnlyLossless = unmeteredLosslessOnly, originalFormat = format,
+            paused = { request.paused }, stillCurrent = { owner.current() && generation == syncGeneration.get() })
             .getOrThrow()
         owner.checkCurrent()
         updateDownload(id, true, generation)
@@ -1567,7 +1569,7 @@ class NetworkRepository(
             try {
                 // 几万首的合并不能占着主线程
                 withContext(Dispatchers.Default) { syncLibraryPages(gen) }
-                    .onFailure { error = it.message ?: "同步曲库失败" }
+                    .onFailure { error = it.connectionHint() ?: it.message ?: "同步曲库失败" }
             } finally {
                 _library.update { if (gen == syncGeneration.get()) it.copy(isSyncing = false, syncError = error) else it }
             }
@@ -1637,7 +1639,7 @@ class NetworkRepository(
             return (probed ?: active).takeIf { it.serverId == serverId }?.baseUrlFor(now)
         }
         val firstBase = pageBase()
-            ?: return Result.failure(IllegalStateException("服务端地址不可达，已保持本地曲库镜像"))
+            ?: return Result.failure(IllegalStateException(probed?.bannerMessage ?: "服务端地址不可达，已保持本地曲库镜像"))
         val handle = ensureSqliteMirror()
         if (handle != 0L) return syncSqlitePages(handle, gen, token, ::pageBase)
 
