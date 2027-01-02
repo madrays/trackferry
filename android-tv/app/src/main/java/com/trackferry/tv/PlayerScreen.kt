@@ -614,6 +614,7 @@ internal fun PlayerScreen(player: MediaController, back: () -> Unit, libraryChan
                         TopTool("舞台", TvGlyph.Screen, Modifier.focusRequester(stageFocus)) { stageOpen = true }
                         TopTool("全屏", TvGlyph.Lyrics, Modifier.focusRequester(lyricsFocus)) { panel = PlayerPanel.Lyrics }
                     } else if (panel == PlayerPanel.Lyrics) {
+                        TranslationButton()
                         if (lyrics.isNotEmpty()) {
                             Text(when {
                                 offset == 0L -> "这首歌未调整"
@@ -1069,6 +1070,8 @@ internal enum class StageLyrics(override val id: String, override val label: Str
 internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, offset: Long, loading: Boolean, tone: Color, modifier: Modifier,
                       size: androidx.compose.ui.unit.TextUnit, gap: androidx.compose.ui.unit.Dp, lead: Float,
                       style: StageLyrics = StageLyrics.Left, playing: Boolean = true) {
+    val translate = translationPreference().first
+    val displayLines = remember(lines, translate) { lyricText(lines, translate) }
     val centered = style != StageLyrics.Left
     val large = style == StageLyrics.Large
     val air = style == StageLyrics.Air
@@ -1150,7 +1153,7 @@ internal fun LyricFlow(lines: List<LyricLine>, index: Int, position: LongState, 
                 if (coming) RestDots(rest!!, position, offset, font, playing)
                 var sweep by remember { mutableStateOf<Pair<TextLayoutResult, List<SweepRow>>?>(null) }
                 val ink = if (lit) remember(sung) { SweepInk(sung) } else null
-                Text(line.text, alignment.graphicsLayer {
+                Text(displayLines[i], alignment.graphicsLayer {
                     this.alpha = alpha; scaleX = scale; scaleY = scale
                     transformOrigin = TransformOrigin(if (centered) .5f else 0f, .5f)
                 }.then(if (ink == null) Modifier else Modifier.drawWithContent {

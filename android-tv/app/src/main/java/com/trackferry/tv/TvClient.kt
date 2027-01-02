@@ -916,7 +916,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             TvClient.json(http, TvClient.request(link.server.address, "lyrics/$id", link.token, emptyList()), preload)
                 .also { preload?.check() }
         } else get("lyrics/$id")
-        return TrackLyrics(readLyrics(response.optString("lyrics")), response.optLong("offset_ms"))
+        return response.trackLyrics()
     }
     /** 读取当前曲目的多条内置与在线歌词候选（支持自定义关键词重搜）。 */
     fun lyricsCandidates(trackId: Long?, onlineKey: String?, query: String? = null): TvLyricCandidates {
@@ -964,7 +964,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
                 .put("lyrics", cand?.lyrics.orEmpty())
             write("PUT", "online-lyrics/choice", body)
         }
-        return TrackLyrics(readLyrics(o.optString("lyrics")), o.optLong("offset_ms"))
+        return o.trackLyrics()
     }
     /** 歌曲热评的一页，按点赞排；online 是在线歌的 key，曲库的歌只给歌名和歌手。 */
     fun comments(title: String, artist: String, online: String?, offset: Int = 0) = TvComments.of(get("comments",
@@ -981,7 +981,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             TvPrep(p.optString("state"), p.optString("why"), v?.optString("source").orEmpty(), v?.optString("origin").orEmpty())
         }
     }
-    fun onlineLyrics(key: String) = TrackLyrics(readLyrics(get("online-lyrics", "key" to key).optString("lyrics")), 0)
+    fun onlineLyrics(key: String) = get("online-lyrics", "key" to key).trackLyrics()
     /** 能跟随的音箱和电视，在放的排前面（#57）。 */
     fun follows(): List<FollowDevice> = get("follow").optJSONArray("devices").objects().map(::followDevice)
     /** 一台设备此刻在放什么、放到哪；它已不在时是 404。 */
@@ -1190,6 +1190,9 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         return client.newCall(request.newBuilder().url(url.build()).header("Authorization", "Bearer ${link.token}").build())
     }
 }
+
+private fun JSONObject.trackLyrics() =
+    TrackLyrics(withTranslations(readLyrics(optString("lyrics")), optString("translation")), optLong("offset_ms"))
 
 internal class NotOriginal : IOException("未取得可播放的原件")
 

@@ -31,6 +31,28 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 
+@Composable
+internal fun translationPreference(): Pair<Boolean, () -> Unit> {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val disk = remember(context) { context.getSharedPreferences("tv_stage", Context.MODE_PRIVATE) }
+    var on by remember(disk) { mutableStateOf(disk.getBoolean("translation", true)) }
+    androidx.compose.runtime.DisposableEffect(disk) {
+        val watch = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "translation") on = prefs.getBoolean(key, true)
+        }
+        disk.registerOnSharedPreferenceChangeListener(watch)
+        on = disk.getBoolean("translation", true)
+        onDispose { disk.unregisterOnSharedPreferenceChangeListener(watch) }
+    }
+    return on to { disk.edit { putBoolean("translation", !on) } }
+}
+
+@Composable
+internal fun TranslationButton() {
+    val (on, toggle) = translationPreference()
+    TopTool(if (on) "隐藏译文" else "显示译文", null, onClick = toggle)
+}
+
 internal enum class StageGroup(val title: String, val choices: List<StageChoice>, val current: (StageStyle) -> StageChoice) {
     Scene("背景", StageScene.entries, { it.scene }),
     Cover("封面", StageCover.entries, { it.cover }),
