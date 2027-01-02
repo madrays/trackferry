@@ -505,6 +505,15 @@ internal object CarStore {
         return available(if (dir.exists()) dir else dir.parentFile ?: return 0L)
     }
     @Synchronized fun busy(track: Long) = writing.any { it.track == track }
+    /** 老版本可能把兼容流存在 0 档，单次指定原件前还要核对已有片段。 */
+    @Synchronized fun checkOriginal(owner: String, track: Long, format: String) {
+        val span = cache?.getCachedSpans(carKey(owner, track, 0))?.firstOrNull() ?: return
+        if (span.position != 0L) throw NotOriginal()
+        val bytes = ByteArray(16)
+        val count = span.file?.inputStream()?.use { it.read(bytes) } ?: 0
+        if (count < bytes.size || !originalHeader(format, bytes)) throw NotOriginal()
+    }
+
     @Synchronized fun originalBytes(track: Long, mine: String) = version(carKey(mine, track, 0))?.total
     @Synchronized fun progress(track: Long, kbps: Int, mine: String): Pair<Long, Long> {
         val key = carKey(mine, track, kbps)

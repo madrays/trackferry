@@ -156,6 +156,11 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                 if (LocalCarFrame.current != null && !online) {
                     val (words, press) = rememberCarSong(track) { said = it }
                     ActionRow(words.label, TvGlyph.Download, mod(), on = words.on, note = words.note, onClick = press)
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    if (!carOffline()) ActionRow("本次存原件", TvGlyph.SaveList, mod(), enabled = !locked) {
+                        onDismiss()
+                        CarPicks.original(context, nas, track)
+                    }
                 }
                 if (mv != null && hasMv(track.id)) ActionRow("看 MV", TvGlyph.Film, mod()) {
                     onDismiss()

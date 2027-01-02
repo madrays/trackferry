@@ -211,7 +211,7 @@ internal object CarLibrary {
     }
 
     /** 列表可能因某个来源断线变短。按本次顺序补新歌，没返回的仍留在末尾。 */
-    @Synchronized fun select(owner: String, key: KeepKey, name: String, cover: String, queue: ListeningQueue, kbps: Int): Int {
+    @Synchronized fun select(owner: String, key: KeepKey, name: String, cover: String, queue: ListeningQueue, kbps: Int, original: Boolean = false): Int {
         val songs = queue.tracks.filter { it.id > 0 }
         val skipped = queue.tracks.size - songs.size
         val args = arrayOf(owner, key.type, key.id)
@@ -240,6 +240,11 @@ internal object CarLibrary {
                 }
             }
             for (song in songs) insertSong(owner, song, kbps)
+            if (original) {
+                require(key.type == "song" && kbps == 0)
+                db.execSQL("""UPDATE task SET kbps=0,exact=1,phase='Pending',attempts=0,restarts=0,reason='',bytes=0,total=0
+                    WHERE owner=? AND track=?""", arrayOf<Any>(owner, songs.single().id))
+            }
         }
         index()
         return skipped

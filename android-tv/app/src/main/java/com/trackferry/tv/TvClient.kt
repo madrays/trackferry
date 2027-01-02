@@ -892,6 +892,16 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
             if (digest.digest().hex() != expected) { into.delete(); throw IOException("新版应用下载不完整，请重试") }
         }
     }
+    fun originalFormat(id: Long): String {
+        val data = get("tech", "track" to id.toString())
+        val format = data.optString("original_format").ifBlank { data.optString("format") }.lowercase()
+        if (format.isBlank() || data.optBoolean("cue") || data.optBoolean("strm") ||
+            data.optBoolean("dts") && !format.startsWith("dts") ||
+            format == "wma" && !LocalFormats.available ||
+            data.optBoolean("compatibility") && format !in LocalFormats.supported) throw NotOriginal()
+        return format
+    }
+
     fun tech(ref: String): TvTech = (if (ref.toLongOrNull() != null) get("tech", "track" to ref) else get("tech", "online" to ref)).tech()
     fun versions(title: String, artist: String, fresh: Boolean = false): List<TvVersion> {
         sourceLabels()
@@ -1145,7 +1155,7 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
     }
 
     /** 在线音源取流可能需等待上游解析，给音频专用客户端更宽裕的读超时且独立于普通接口。 */
-    fun audio(request: Request, keeping: Boolean = false, preload: NextRequest? = null): Call {
+    fun audio(request: Request, keeping: Boolean = false, preload: NextRequest? = null, original: String? = null): Call {
         val url = link.server.address.newBuilder().addPathSegments("$API/audio")
         for (key in listOf("track","online","title","artist")) request.url.queryParameter(key)?.let { url.addQueryParameter(key,it) }
         val lockedParam = request.url.queryParameter("kbps")?.toIntOrNull()
@@ -1162,10 +1172,39 @@ internal class NasConnection(val link: TvLink, private val transport: OkHttpClie
         }
         val client = when {
             preload != null -> clients.audioHttp.newBuilder().apply { interceptors().add(0, preload) }.build()
+            original != null -> keepHttp.newBuilder().apply {
+                interceptors().add(0) { chain ->
+                    val response = chain.proceed(chain.request())
+                    if (response.isSuccessful) try {
+                        val atStart = response.code == 200 || response.header("Content-Range")?.startsWith("bytes 0-") == true
+                        if (response.header("X-TrackFerry-DTS-Fallback") == "1" ||
+                            response.header("Content-Type")?.startsWith("audio/mpeg") == true && original != "mp3" ||
+                            atStart && !originalHeader(original, response.peekBody(16).bytes())) throw NotOriginal()
+                    } catch (e: Exception) { response.close(); throw e }
+                    response
+                }
+            }.build()
             keeping -> keepHttp
             else -> clients.audioHttp
         }
         return client.newCall(request.newBuilder().url(url.build()).header("Authorization", "Bearer ${link.token}").build())
+    }
+}
+
+internal class NotOriginal : IOException("未取得可播放的原件")
+
+internal fun originalHeader(format: String, bytes: ByteArray): Boolean {
+    if (bytes.size < 16) return false
+    val head = bytes.toString(Charsets.ISO_8859_1)
+    val frame = bytes[0].toInt() == -1 && bytes[1].toInt() and 0xe0 == 0xe0
+    return when (format) {
+        "mp3" -> head.startsWith("ID3") || frame
+        "flac" -> head.startsWith("fLaC")
+        "mp4", "m4a", "alac" -> head.substring(4, 8) == "ftyp"
+        "wav", "wave", "dts-wav" -> head.startsWith("RIFF") && head.substring(8, 12) == "WAVE"
+        "opus", "ogg", "vorbis" -> head.startsWith("OggS")
+        "aac" -> frame && bytes[1].toInt() and 6 == 0
+        else -> LocalFormats.accepts(bytes)
     }
 }
 

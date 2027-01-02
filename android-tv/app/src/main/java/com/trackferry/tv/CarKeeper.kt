@@ -136,6 +136,17 @@ internal object CarKeeper {
         add(context, current(), KeepKey.song(song.id), song.title, song.cover, ListeningQueue(listOf(song)))
     }
 
+    suspend fun selectOriginal(context: Context, nas: NasConnection, song: NasTrack) = withContext(Dispatchers.IO) {
+        require(song.id > 0)
+        val format = nas.originalFormat(song.id)
+        synchronized(CarStore) {
+            check(current().pairing == nas.pairing)
+            CarStore.open(context, nas.link)
+            CarStore.checkOriginal(CarLibrary.owner(nas.link), song.id, format)
+            add(context, nas, KeepKey.song(song.id), song.title, song.cover, ListeningQueue(listOf(song)), original = true)
+        }
+    }
+
     suspend fun selectBatch(context: Context, nas: NasConnection, key: KeepKey, title: String, tracks: List<NasTrack>) =
         withContext(Dispatchers.IO) { add(context, nas, key, title, tracks.first().cover, ListeningQueue(tracks)) }
 
@@ -144,13 +155,13 @@ internal object CarKeeper {
         return checkNotNull(NasPlayback.connection)
     }
 
-    private fun add(context: Context, nas: NasConnection, key: KeepKey, name: String, cover: String, queue: ListeningQueue): Int {
+    private fun add(context: Context, nas: NasConnection, key: KeepKey, name: String, cover: String, queue: ListeningQueue, original: Boolean = false): Int {
         val skipped = synchronized(CarStore) {
             check(current().pairing == nas.pairing) // 同一份配对只换了线路，读到的列表照样能用
             CarStore.open(context, nas.link, force = true)
             check(CarLibrary.trusted)
             val owner = CarLibrary.owner(nas.link)
-            val result = CarLibrary.select(owner, key, name, cover, queue, CarMode.keepKbps.value)
+            val result = CarLibrary.select(owner, key, name, cover, queue, if (original) 0 else CarMode.keepKbps.value, original)
             for (song in queue.tracks) if (song.id > 0) CarStore.describe(song, owner)
             CarStore.selectionChanged()
             result
@@ -442,9 +453,11 @@ internal object CarKeeper {
                         if (extra) CarStore.dress(nas, id)
                         else if (!CarStore.satisfied(id, owner)) {
                             CarStore.describe(t.song, owner)
+                            val exact = t.kbps == 0 && CarLibrary.target(owner, id)?.exact == true
+                            val format = if (exact) nas.originalFormat(id) else null
                             val calls = Call.Factory { request ->
                                 if (!allowed() || !CarStore.kept(id)) throw IOException("任务已停止")
-                                nas.audio(request, keeping = true).also { transfer.call = it }
+                                nas.audio(request, keeping = true, original = format).also { transfer.call = it }
                             }
                             // 等第一段数据到达后才开始下一首，三条传输只占一个等待转码的位置。
                             CarStore.writer(id, t.kbps, calls) { _, _, added ->
@@ -498,6 +511,7 @@ internal object CarKeeper {
                         val reset = t.copy(restarts = old.restarts + 1, attempts = 0, next = 0, bytes = 0, total = 0)
                         if (reset.restarts >= 3) reset.copy(phase = KeepPhase.Failed, reason = "音频长度或版本反复变化") else reset
                     }
+                    causes.any { it is NotOriginal } -> t.copy(phase = KeepPhase.Failed, reason = "未取得可播放的原件")
                     refusal != null -> t.copy(phase = KeepPhase.Failed, next = 0, reason = refusal)
                     status == 404 -> t.copy(phase = KeepPhase.Missing, reason = "曲库里没有了")
                     status != null && !temporaryStatus(status) -> t.copy(phase = KeepPhase.Failed, reason = "HTTP $status")

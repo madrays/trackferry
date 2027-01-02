@@ -376,6 +376,21 @@ internal object CarPicks {
 
     val BATCH = KeepKey("batch", "")
 
+    fun original(context: Context, nas: NasConnection, song: NasTrack) {
+        if (pairing() != nas.pairing || CarNet.offline.value) return
+        val before = last
+        last = work(KeepKey.song(song.id), "未取得可播放的原件") {
+            before?.join()
+            stay(nas.pairing)
+            val estimate = CarKeeper.estimate(context, listOf(song), 0)
+            val room = CarKeeper.available(context)
+            if (!confirm(nas.pairing, CarAsk.Batch("本次存原件", 1, 0, 0, estimate, room, nas.link.server.web))) return@work ""
+            stay(nas.pairing)
+            try { CarKeeper.selectOriginal(context, nas, song) } catch (_: NotOriginal) { return@work "未取得可播放的原件" }
+            "已选择原件 · ${song.title}"
+        } ?: last
+    }
+
     fun toggle(context: Context, pick: CarPick) {
         if (CarKeeper.state.value.byKey[pick.key] != null) askDrop(pick.key, pick.title) else add(context, pick)
     }
