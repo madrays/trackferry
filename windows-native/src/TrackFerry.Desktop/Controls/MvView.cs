@@ -1065,14 +1065,14 @@ public sealed class MvView : UserControl
     {
         _awake = on;
         var animate = _ui.AnimationsEnabled;
-        foreach (var part in new UIElement[] { _close, _bottom, _shadeTop, _shadeBottom })
+        foreach (var part in new UIElement[] { _close, _detach, _bottom, _shadeTop, _shadeBottom })
         {
             part.OpacityTransition = animate ? new ScalarTransition { Duration = FadeDuration } : null;
             part.Opacity = on ? 1 : 0;
         }
         _bottom.TranslationTransition = animate ? new Vector3Transition { Duration = FadeDuration } : null;
         _bottom.Translation = on ? Vector3.Zero : new Vector3(0, 14, 0);
-        _close.IsHitTestVisible = _bottom.IsHitTestVisible = on;
+        _close.IsHitTestVisible = _detach.IsHitTestVisible = _bottom.IsHitTestVisible = on;
         _danmaku.SetControlsVisible(on);
     }
 
