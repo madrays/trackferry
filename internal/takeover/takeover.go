@@ -55,7 +55,7 @@ type Track struct {
 	Label    string
 	// Endless: radio, or music made as it is heard. It is watched for longer than any song lasts.
 	Endless   bool
-	Fetched   <-chan struct{} // closed when the speaker requests the stream
+	Fetched   <-chan struct{} // closed on first request (including probes), nil if unobservable
 	Restarted <-chan struct{} // closed when the speaker requests it from the start again (looping); optional
 	// Release lets a replay the stream holds back through, when the song is to start over after all; optional.
 	Release  func()
@@ -860,7 +860,13 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		obs.add(e.now().UnixMilli()-run.StartedMS, "下发 "+routeLabel(route)+" "+xiaomi.PlayAPIMethod(api)+" "+prof.Summary()+" "+prof.Ext+" · "+reply(err))
 
 	}
+	// Only compare positions read after the same push. The volume check can
+	// still describe the previous song. Progress rules out a silent retry,
+	// but cannot identify our stream for confirmation or learning.
+	var lastPosition int64
+	var advanced bool
 	push := func(name string) error {
+		lastPosition, advanced = -1, false
 		prof := InspectStreamURL(curURL)
 		err := e.playURLWithAPI(ctx, dev, req.Hardware, curAPI, curURL, req.AudioID)
 		recordAttempt(curAPI, curRoute, prof, err)
@@ -917,6 +923,7 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 	tick := time.NewTimer(fast)
 	defer tick.Stop()
 	fetched := req.Track.Fetched
+	var altFetched <-chan struct{}
 	altPrepared := false
 	ensureAltTrack := func() {
 		if altPrepared || req.Track.AltPrepare == nil {
@@ -935,25 +942,12 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 					fallbackCandidates[i].url = prepared.URL
 				}
 			}
-			// 合并新旧流句柄的取流信号：无论音箱取了旧流还是新转码流都能立刻感知
-			origFetched := fetched
-			newFetched := prepared.Fetched
-			merged := make(chan struct{})
-			go func() {
-				select {
-				case <-origFetched:
-				case <-newFetched:
-				case <-ctx.Done():
-					return
-				}
-				close(merged)
-			}()
-			fetched = merged
+			altFetched = prepared.Fetched
 			altTrack = &prepared
 		}
 	}
 	onFetched := func() {
-		fetched = nil
+		fetched, altFetched = nil, nil
 		fetchedAt = e.now()
 		if switchedAPI {
 			r.step(StepFetched, true, fmt.Sprintf("经 %s 取流成功", xiaomi.PlayAPIMethod(curAPI)))
@@ -979,6 +973,17 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 			go recordPlayAPIOutcome(bg, e.st, dev, req.Hardware, apiUsed, apiSwitched, wasHard)
 		}
 	}
+	// A request can arrive while a status read completes or while the away
+	// copy is prepared. Check both streams before changing the route or API.
+	checkFetch := func() {
+		select {
+		case <-fetched:
+			onFetched()
+		case <-altFetched:
+			onFetched()
+		default:
+		}
+	}
 	// The stream is being pulled: do not keep the user waiting on a status that is late.
 	statusOrUnmute := func() (p xiaomi.PlayStatus, err error) {
 		done := make(chan struct{})
@@ -998,8 +1003,12 @@ func (e *Engine) execute(ctx context.Context, req Request, run *store.TakeoverRu
 		for {
 			select {
 			case <-done:
+				checkFetch()
 				return p, err
 			case <-fetched:
+				onFetched()
+				arm()
+			case <-altFetched:
 				onFetched()
 				arm()
 			case <-due:
@@ -1016,6 +1025,10 @@ guard:
 			cancelled()
 			return
 		case <-fetched:
+			onFetched()
+			tick.Reset(fast / 2)
+			continue
+		case <-altFetched:
 			onFetched()
 			tick.Reset(fast / 2)
 			continue
@@ -1071,21 +1084,30 @@ guard:
 				e.setWatching(dev, heard, false)
 				continue
 			}
+			if p.Playing() && p.Position >= 0 {
+				advanced = advanced || lastPosition >= 0 && p.Position > lastPosition
+				lastPosition = p.Position
+			}
 		}
-		// Accepted, but the speaker neither came for it nor plays anything: try remaining (API, route) combinations first.
+		// Some players report playing even when they never requested the
+		// stream. Only challenge that status at zero or missing position.
 		cand, hasCand := nextCandidate()
 		canRetry := retry && (hasCand || replays < e.timing.MaxReplays)
-		if fetched != nil && (err != nil || !p.Playing()) && canRetry && e.now().Sub(pushed) >= e.timing.Guard*3/8 {
-			replays++
-			if hasCand {
-				if cand.route == store.RouteAway {
-					ensureAltTrack()
-					if refreshed, ok := nextCandidate(); ok {
-						cand = refreshed
-					}
+		silent := !advanced && (err != nil || !p.Playing() || p.Position <= 0)
+		retryDue := fetched != nil && silent && canRetry && e.now().Sub(pushed) >= e.timing.Guard*3/8
+		if retryDue {
+			if hasCand && cand.route == store.RouteAway {
+				ensureAltTrack()
+				if refreshed, ok := nextCandidate(); ok {
+					cand = refreshed
 				}
-				prevAPI := curAPI
-				prevURL := curURL
+			}
+			checkFetch()
+		}
+		if retryDue && fetched != nil {
+			replays++
+			prevAPI, prevURL := curAPI, curURL
+			if hasCand {
 				curAPI = cand.api
 				curURL = cand.url
 				curRoute = cand.route
@@ -1093,17 +1115,14 @@ guard:
 					switchedAPI = true
 				}
 				r.setPlayAPI(curAPI)
-				switch {
-				case curAPI != prevAPI && curURL != prevURL:
-					r.step(StepReplay, true, fmt.Sprintf("%s 未收到取流，自动改用 %s 并切换线路重试", xiaomi.PlayAPIMethod(prevAPI), xiaomi.PlayAPIMethod(curAPI)))
-				case curAPI != prevAPI:
-					r.step(StepReplay, true, fmt.Sprintf("%s 未收到取流，自动改用 %s 重试", xiaomi.PlayAPIMethod(prevAPI), xiaomi.PlayAPIMethod(curAPI)))
-				default:
-					r.step(StepReplay, true, "未收到取流，换另一条线路重发")
-				}
 				if leftTime := deadline.Sub(e.now()); leftTime < e.timing.Guard/2 {
 					deadline = e.now().Add(e.timing.Guard / 2)
 				}
+			}
+			detail := retryDetail(err == nil && p.Playing(), prevAPI, curAPI, curRoute, curURL != prevURL)
+			obs.add(e.now().UnixMilli()-run.StartedMS, detail)
+			if hasCand {
+				r.step(StepReplay, true, detail)
 			}
 			push(StepReplay)
 			pushed = e.now()

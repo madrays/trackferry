@@ -98,6 +98,24 @@ func routeLabel(route string) string {
 	return map[string]string{store.RouteHome: "在家", store.RouteAway: "在外"}[route]
 }
 
+func retryDetail(playing bool, prevAPI, api, route string, changedURL bool) string {
+	reason := xiaomi.PlayAPIMethod(prevAPI) + " 未收到取流"
+	if playing {
+		reason = "音箱报在播，但没取歌、进度没动"
+	}
+	var changes []string
+	if api != prevAPI {
+		changes = append(changes, xiaomi.PlayAPIMethod(api))
+	}
+	if changedURL {
+		changes = append(changes, cmp.Or(routeLabel(route), "备用")+"线路")
+	}
+	if len(changes) == 0 {
+		return reason + "，按原方式重发"
+	}
+	return reason + "，自动改用 " + strings.Join(changes, " 和 ") + " 重试"
+}
+
 func pushStepDetail(api, route string, p URLProfile, err error) string {
 	var parts []string
 	if rl := routeLabel(route); rl != "" {
