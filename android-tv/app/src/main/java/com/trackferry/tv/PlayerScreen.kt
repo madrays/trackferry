@@ -885,6 +885,9 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
     val coming = remember(playback.items.size, playback.itemIndex, mode) { ListRules.upcoming(playback.items.size, playback.itemIndex, mode) }
     var finding by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var selecting by remember(playback.items, playback.mediaId) { mutableStateOf(false) }
+    val picked = remember(playback.items, playback.mediaId) { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
+    var asking by remember(selecting) { mutableStateOf(false) }
     val field = remember { FocusRequester() }
     val search = remember { FocusRequester() }
     var returning by remember { mutableStateOf(false) }
@@ -898,6 +901,7 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
         finding = false
     }
     BackHandler(finding) { endSearch() }
+    BackHandler(selecting) { selecting = false; picked.clear() }
     LaunchedEffect(finding, query) {
         list.scrollToItem(0)
         if (finding && query.isEmpty()) { withFrameNanos {}; field.take() }
@@ -913,6 +917,33 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
         } else {
             FitText("播放队列 · ${playback.items.size} 首", Modifier.weight(1f), color = Ink, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
             TvButton("查找", Modifier.focusRequester(search), glyph = TvGlyph.Search) { finding = true }
+            if (!selecting && nas != null && playback.items.size > 1) TvButton("多选") { selecting = true; finding = true }
+        }
+    }
+    if (selecting && nas != null) {
+        val options = remember(rows, playback.itemIndex) { rows.filterNot { it == playback.itemIndex } }
+        val all = options.isNotEmpty() && options.all(picked::containsKey)
+        Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvButton("取消") { selecting = false; picked.clear() }
+            TvButton(if (all) "取消全选" else "全选所示", enabled = options.isNotEmpty()) {
+                for (i in options) if (all) picked.remove(i) else picked[i] = true
+            }
+            TvButton("移出 ${picked.size} 首", enabled = picked.isNotEmpty()) { asking = true }
+        }
+        if (asking) {
+            val hidden = picked.size - options.count(picked::containsKey)
+            CarSheet("移出 ${picked.size} 首？", { asking = false }) { focus ->
+                if (hidden > 0) FitText("其中 $hidden 首不在当前结果中", color = Accent, fontSize = 16.sp)
+                Row(Modifier.hang(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvButton("取消", Modifier.focusRequester(focus)) { asking = false }
+                    TvButton(if (hidden > 0) "连同隐藏项移出" else "确认移出", primary = true) {
+                        nas.queuePlayer(playback)?.let { TvOrder.remove(it, playback, picked.keys.toSet()) }
+                        asking = false
+                        selecting = false
+                        picked.clear()
+                    }
+                }
+            }
         }
     }
     if (matches?.isEmpty() == true) FitText("没找到匹配的歌", color = Muted, fontSize = 16.sp)
@@ -957,12 +988,15 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             val extras = item.mediaMetadata.extras
             val source = p?.source?.ifBlank { null } ?: extras?.getString("source").orEmpty()
             val origin = if (p?.source.isNullOrBlank()) extras?.getString("origin").orEmpty() else p!!.origin
-            val more: (() -> Unit)? = if (nas != null && !current) ({ editing = i }) else null
+            val more: (() -> Unit)? = if (nas != null && !current && !selecting) ({ editing = i }) else null
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FerryTile(Modifier.weight(1f).then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }),
-                { choose(i) }, selected = current, onLongClick = more) {
+                {
+                    if (!selecting) choose(i)
+                    else if (!current && picked.remove(i) == null) picked[i] = true
+                }, selected = if (selecting) i in picked else current, onLongClick = more) {
                 Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (current) "▶" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
+                    Text(if (current) "▶" else if (selecting && i in picked) "✓" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
                     Column(Modifier.weight(1f)) {
                         TrackTitle(item.mediaMetadata.title?.toString().orEmpty(), current, current && playback.playing, 18.sp)
                         item.mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }?.let { FitText(it, color = Muted, fontSize = 13.sp) }

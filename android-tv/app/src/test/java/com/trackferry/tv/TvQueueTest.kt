@@ -47,6 +47,19 @@ class TvQueueTest {
         assertFalse(player.enqueue(listOf(song(8).copy(restricted = true))))
     }
 
+    @Test fun removeBySlotKeepsCurrentAndRejectsStaleSelection() = withQueue { player ->
+        val before = player.snapshot()
+        assertFalse(TvOrder.remove(player, before, setOf(0, 1)))
+        assertTrue(TvOrder.remove(player, before, setOf(0, 2)))
+        assertEquals(before.mediaId, player.currentMediaItem?.mediaId)
+        assertEquals(1, player.mediaItemCount)
+        assertEquals(5400L, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        player.enqueue(listOf(song(1), song(1)))
+        assertFalse(TvOrder.remove(player, before, setOf(2)))
+        assertEquals(3, player.mediaItemCount)
+    }
+
     @Test fun relatedGroupsAndAppend() = withQueue { player ->
         val now = player.snapshot()
         val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },

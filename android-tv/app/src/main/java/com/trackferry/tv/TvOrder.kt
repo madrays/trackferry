@@ -105,11 +105,22 @@ internal object TvOrder {
         reorder(player, order.map(items::get), order.indexOf(on))
     }
 
+    /** 批量移出时只重排当前条目两侧，避免逐项删除导致后续下标变化。 */
+    fun remove(player: Player, snapshot: Playback, slots: Set<Int>): Boolean {
+        if (!player.matches(snapshot) || slots.isEmpty() || snapshot.itemIndex in slots ||
+            slots.any { it !in snapshot.items.indices }) return false
+        val keep = snapshot.items.indices.filterNot(slots::contains)
+        val at = keep.indexOf(snapshot.itemIndex)
+        if (at < 0) return false
+        reorder(player, keep.map(player::getMediaItemAt), at)
+        return true
+    }
+
     /** Puts target in place around the song playing (target[at]), which plays on untouched. */
     private fun reorder(player: Player, target: List<MediaItem>, at: Int) {
         val count = player.mediaItemCount
         val on = player.currentMediaItemIndex
-        if (count != target.size || on !in 0 until count || at !in target.indices) return
+        if (on !in 0 until count || at !in target.indices || player.currentMediaItem?.mediaId != target[at].mediaId) return
         if (on + 1 < count) player.removeMediaItems(on + 1, count)
         if (on > 0) player.removeMediaItems(0, on)
         if (at > 0) player.addMediaItems(0, target.subList(0, at))
