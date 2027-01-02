@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   api,
   ApiError,
@@ -8,6 +8,8 @@ import {
   type ImportPreviewResult,
 } from '../api';
 import { listsChanged } from './Heart';
+import { acquireChanged, BatchSheet } from './Acquire';
+import { useSession } from '../session';
 import { Sheet } from './Sheet';
 
 const FORMAT_LABELS: Record<string, string> = {
@@ -112,6 +114,8 @@ interface ItemDraft {
 }
 
 export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => void; onImported: (firstID?: string) => void }) {
+  const { canSettings, isAdmin } = useSession();
+  const canAcquire = canSettings && isAdmin;
   const [tab, setTab] = useState<'file' | 'paste'>('file');
   const [filename, setFilename] = useState('');
   const [fileSize, setFileSize] = useState(0);
@@ -130,8 +134,37 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
   const [visibleLimit, setVisibleLimit] = useState(200);
   const [readingFile, setReadingFile] = useState(false);
   const [result, setResult] = useState<ImportCommitResult | null>(null);
+  const [acquireMissing, setAcquireMissing] = useState(false);
+  const [acquireTarget, setAcquireTarget] = useState('');
+  const [acquireInfo, setAcquireInfo] = useState<{ supported: boolean; ready: boolean; reason: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const readSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!canAcquire) {
+      setAcquireInfo(null);
+      setAcquireMissing(false);
+      return;
+    }
+    let live = true;
+    void api.acquire().then((overview) => {
+      if (!live) return;
+      const supported = overview.batch_supported === true;
+      const ready = supported && overview.status.ready;
+      setAcquireInfo({
+        supported,
+        ready,
+        reason: overview.status.error || '转存目录或 Subsonic 音源尚未就绪',
+      });
+      if (!ready) setAcquireMissing(false);
+    }).catch(() => {
+      if (live) {
+        setAcquireInfo(null);
+        setAcquireMissing(false);
+      }
+    });
+    return () => { live = false; };
+  }, [canAcquire]);
 
   const readFile = (file: File) => {
     const seq = ++readSeqRef.current;
@@ -306,13 +339,16 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
       });
       // 如果用户改了歌单名或已无预检确认的冲突目标，禁止沿用旧的 replace 覆盖策略
       const effectiveConflict = hasConflict ? conflict : (conflict === 'replace' ? 'merge' : conflict);
+      const wantAcquire = canAcquire && !!acquireInfo?.ready && acquireMissing;
       const res = await api.commitPlaylistImport({
         conflict: effectiveConflict,
         include_fallback: includeFallback,
+        acquire_missing: wantAcquire,
         playlists: payload,
       });
       setResult(res);
       listsChanged();
+      if (res.acquire_batch_id) acquireChanged();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : '导入落库失败');
     } finally {
@@ -331,7 +367,7 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
   const stepNum = result ? 3 : preview ? 2 : 1;
 
   return (
-    <Sheet title={result ? '已导入清单，未转存歌曲' : '导入歌单'} className="sheet-wide" onClose={onClose}>
+    <Sheet title={result ? '歌单已导入' : '导入歌单'} className="sheet-wide" onClose={onClose}>
       <div className="pt-wrap">
         {!result && (
           <div className="pt-steps" aria-label="导入步骤">
@@ -356,6 +392,25 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
                 </li>
               ))}
             </ul>
+            {result.acquire_error && <p className="field-error" role="alert">转存未发起：{result.acquire_error}</p>}
+            {result.acquire_requested && !result.acquire_error && (
+              <div className="pt-acquire-result" role="status">
+                <span>
+                  {result.acquire_submitted ? (
+                    <>已发起 <b className="num">{result.acquire_submitted}</b> 首转存到曲库</>
+                  ) : result.acquire_batch_id ? (
+                    <>没有需要新提交的歌，已在转存队列或已去重</>
+                  ) : (
+                    <>歌单里的歌都已在曲库中，无需转存</>
+                  )}
+                </span>
+                {result.acquire_batch_id && (
+                  <button type="button" className="btn btn-small" onClick={() => setAcquireTarget(result.acquire_batch_id ?? '')}>
+                    看进度
+                  </button>
+                )}
+              </div>
+            )}
             <div className="pt-actions">
               <button type="button" className="btn btn-quiet" onClick={onClose}>关闭</button>
             </div>
@@ -569,6 +624,20 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
               <input type="checkbox" checked={includeFallback} onChange={(e) => setIncludeFallback(e.target.checked)} />
               <span>保留曲库未找到的歌（在线兜底，日后补进曲库自动点亮）</span>
             </label>
+            {canAcquire && acquireInfo?.supported && (
+              <label className={`pt-check pt-acquire-check${acquireInfo.ready ? '' : ' is-disabled'}`}>
+                <input
+                  type="checkbox"
+                  checked={acquireMissing && acquireInfo.ready}
+                  disabled={!acquireInfo.ready}
+                  onChange={(e) => setAcquireMissing(e.target.checked)}
+                />
+                <span>
+                  <b>导入后把曲库没有的歌转存到曲库</b>
+                  <small>{acquireInfo.ready ? '仅提交不在曲库的歌，复用转存队列在后台下载入库' : acquireInfo.reason}</small>
+                </span>
+              </label>
+            )}
 
             {(replaceBlockedReason || error) && <p className="field-error" role="alert">{replaceBlockedReason || error}</p>}
 
@@ -588,6 +657,7 @@ export function PlaylistImportSheet({ onClose, onImported }: { onClose: () => vo
           </>
         ) : null}
       </div>
+      {acquireTarget && <BatchSheet target={acquireTarget} onClose={() => setAcquireTarget('')} />}
     </Sheet>
   );
 }

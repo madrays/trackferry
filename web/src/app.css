@@ -1505,6 +1505,13 @@ a.lib-search { display: flex; align-items: center; gap: 11px; min-height: 52px; 
 .pt-conflict > span { white-space: nowrap; }
 .pt-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.5; color: var(--ink2); cursor: pointer; }
 .pt-check input { accent-color: var(--stone); margin-top: 2px; flex: none; }
+.pt-acquire-check { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgb(var(--ink-rgb) / .028); color: var(--ink); }
+.pt-acquire-check.is-disabled { opacity: .68; cursor: default; }
+.pt-acquire-check b { display: block; font-weight: 540; color: var(--ink); }
+.pt-acquire-check small { display: block; color: var(--ink3); margin-top: 2px; line-height: 1.45; }
+.pt-acquire-result { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgb(var(--ink-rgb) / .032); color: var(--ink2); font-size: 13px; }
+.pt-acquire-result b { color: var(--ink); font-weight: 600; }
+.pt-acquire-result .btn { flex: none; white-space: nowrap; }
 .pt-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; }
 .pt-actions .btn { white-space: nowrap; }
 .pt-done-list { list-style: none; margin: 0; padding: 0; }

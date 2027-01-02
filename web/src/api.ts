@@ -923,6 +923,14 @@ export interface ImportCommitResult {
     total: number;
     warning?: string;
   }[];
+  acquire_requested?: boolean;
+  acquire_batch_id?: string;
+  acquire_batch_name?: string;
+  acquire_submitted?: number;
+  acquire_existing?: number;
+  acquire_skipped?: number;
+  acquire_total?: number;
+  acquire_error?: string;
 }
 export interface NonMusicWords { builtin: string[]; off?: string[]; custom: string[]; max: number }
 export interface Example { say: string; then: string; kind: string }
@@ -1517,7 +1525,7 @@ export const api = {
   saveNonMusicWords: (words: string[], off?: string[]) => request<NonMusicWords>('PUT', '/api/intent/non-music', { words, off }),
   previewPlaylistImport: (body: { format?: string; filename?: string; content: string; playlist_name?: string }) =>
     request<ImportPreviewResult>('POST', '/api/lists/import/preview', body),
-  commitPlaylistImport: (body: { conflict: 'merge' | 'copy' | 'replace'; include_fallback: boolean; playlists: ImportCommitPlaylist[] }) =>
+  commitPlaylistImport: (body: { conflict: 'merge' | 'copy' | 'replace'; include_fallback: boolean; acquire_missing?: boolean; playlists: ImportCommitPlaylist[] }) =>
     request<ImportCommitResult>('POST', '/api/lists/import/commit', body),
   tryRoute: (text: string) => request<{ intent: Intent; route: Route }>('POST', '/api/route/try', { text }),
   servers: () => request<MusicServers>('GET', '/api/sources/subsonic'),
