@@ -71,6 +71,11 @@ public sealed class PlaybackCache(CoreMusicRepository repository, TimeProvider? 
         }
     }
 
+    internal bool BoundTo(string scope)
+    {
+        lock (_gate) return scope.Length > 0 && scope == _owner;
+    }
+
     public void Bind(string owner)
     {
         lock (_gate)

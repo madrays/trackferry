@@ -125,6 +125,34 @@ public sealed partial class PlaybackPreloadTests
             Assert.False(s.Repo.ParseMirrorTrack(row).IsLibraryWma());
     }
 
+    [Theory]
+    [InlineData("favorites")]
+    [InlineData("local:7")]
+    public async Task FollowingAddsNewSongsAndRespectsExplicitRemoval(string list)
+    {
+        using var s = new Scene();
+        var follow = new DownloadFollow("demo:7", list, "通勤");
+        var path = "/api/client/v1/playlists/" + Uri.EscapeDataString(list);
+        s.Http.JsonReplies[path] = """{"entries":[{"track":{"id":101,"format":"flac"}},{"track":{"id":102,"format":"flac"}}]}""";
+        s.Network = PreloadConnection.Metered;
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Equal(0, s.Http.Downloads);
+        s.Network = PreloadConnection.Unmetered;
+        await s.Repo.FillDownloadsAsync(follow, default);
+        var first = Assert.Single(await s.Repo.GetDownloadTasksAsync(), x => x.TrackId == "101");
+        await s.Repo.RemoveDownloadAsync(first);
+        follow.Skip(first);
+        s.Http.JsonReplies[path] = """{"entries":[{"track":{"id":101,"format":"flac"}},{"track":{"id":103,"format":"flac"}}]}""";
+        await s.Repo.FillDownloadsAsync(JsonSerializer.Deserialize<DownloadFollow>(JsonSerializer.Serialize(follow))!, default);
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Equal(3, s.Http.Downloads);
+        Assert.Equal(["102", "103"], (await s.Repo.GetDownloadTasksAsync()).Select(x => x.TrackId).Order());
+        s.Cache.Bind("demo:8");
+        await s.Repo.FillDownloadsAsync(follow, default);
+        Assert.Empty(await s.Repo.GetDownloadTasksAsync());
+        Assert.Equal(3, s.Http.Downloads);
+    }
+
     [Fact]
     public async Task AutomaticDownloadsWaitForUnmeteredAndKeepRemovedSongs()
     {

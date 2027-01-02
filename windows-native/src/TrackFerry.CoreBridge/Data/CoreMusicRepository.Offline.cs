@@ -61,7 +61,10 @@ public sealed partial class CoreMusicRepository
     public sealed record DownloadPlan(IReadOnlyList<TrackItem> Pending, int Saved, int Skipped,
         long? Estimate, long? Free, PreloadConnection Network, string Scope, string Directory);
 
-    public async Task<DownloadPlan> PlanDownloadsAsync(IReadOnlyList<TrackItem> songs, CancellationToken ct = default)
+    public Task<DownloadPlan> PlanDownloadsAsync(IReadOnlyList<TrackItem> songs, CancellationToken ct = default) =>
+        PlanDownloadsAsync(songs, ct, null);
+
+    private async Task<DownloadPlan> PlanDownloadsAsync(IReadOnlyList<TrackItem> songs, CancellationToken ct, IReadOnlySet<string>? removed)
     {
         var scope = PlaybackCache.WmaScope;
         var folder = DownloadsDir;
@@ -69,6 +72,7 @@ public sealed partial class CoreMusicRepository
             .ToLookup(d => d.FileKey);
         var pending = new List<TrackItem>();
         var keys = new HashSet<string>();
+        var network = PlaybackCache.DownloadConnection;
         int saved = 0;
         long? bytes = 0;
         foreach (var song in songs)
@@ -82,13 +86,15 @@ public sealed partial class CoreMusicRepository
             var original = wma && await CanUseOriginalAsync(quality, ct).ConfigureAwait(false);
             var key = wma ? PlaybackCache.WmaDownloadKey(track, quality, original)
                 : PlaybackCache.DownloadKey(track, quality.ToString() + Originals(track, quality));
-            if (!keys.Add(key)) continue;
+            if (removed?.Contains(key) == true || !keys.Add(key)) continue;
             lock (_localDownloads)
             {
                 if (_offlinePaths.TryGetValue(key, out var path) && File.Exists(path) &&
                     files[key].Any(d => d.TotalBytes > 1024 && d.TotalBytes == new FileInfo(path).Length) &&
                     (!wma || MatchesWmaFile(path, original))) { saved++; continue; }
             }
+            if (network is PreloadConnection.Offline or PreloadConnection.Restricted ||
+                network != PreloadConnection.Unmetered && RestrictLossless(track, quality)) continue;
             pending.Add(track);
             bytes = track.Duration.TotalSeconds > 0 && track.BitrateKbps > 0
                 ? bytes + (long)(track.Duration.TotalSeconds * track.BitrateKbps * 125) : null;
@@ -97,13 +103,13 @@ public sealed partial class CoreMusicRepository
         try { free = new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
         if (scope != PlaybackCache.WmaScope || folder != DownloadsDir) throw new OperationCanceledException();
-        return new(pending, saved, songs.Count - keys.Count, bytes, free, PlaybackCache.DownloadConnection, scope, folder);
+        return new(pending, saved, songs.Count - saved - pending.Count, bytes, free, network, scope, folder);
     }
 
     public Task<string> DownloadAsync(DownloadPlan plan, CancellationToken ct = default, bool automatic = false)
     {
         bool Current() => plan.Scope == PlaybackCache.WmaScope && plan.Directory == DownloadsDir &&
-            (!automatic || CanAutoDownload);
+            plan.Network == PlaybackCache.DownloadConnection && (!automatic || CanAutoDownload);
         if (!Current()) throw new OperationCanceledException();
         return IMusicRepository.SaveSelectionAsync(plan.Pending, track => SaveDownloadAsync(track,
             track.IsLibraryWma() ? PlaybackQuality(_routeManager.ResolveEffectiveQuality()) : AudioQuality.Original,

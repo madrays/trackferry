@@ -35,6 +35,15 @@ public sealed partial class AppServices
         RestartDownloads();
     }
 
+    internal void DownloadRemoved(CoreBridge.Models.DownloadTaskItem song)
+    {
+        var active = Following;
+        if (active.Length == 0) return;
+        RestartDownloads();
+        foreach (var entry in active) entry.Skip(song);
+        SaveLocalPrefs();
+    }
+
     private void RestartDownloads()
     {
         _fill?.Cancel();
@@ -59,7 +68,7 @@ public sealed partial class AppServices
             foreach (var entry in selected)
             {
                 if (run.IsCancellationRequested || SearchScope != entry.Scope || !CoreRepository.CanAutoDownload) break;
-                try { await CoreRepository.FillDownloadsAsync(entry.Id, run.Token); }
+                try { await CoreRepository.FillDownloadsAsync(entry, run.Token); }
                 catch (OperationCanceledException) { break; }
                 catch (Exception e) when (e is InvalidOperationException or IOException or HttpRequestException or System.Text.Json.JsonException)
                 {

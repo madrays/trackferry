@@ -182,6 +182,7 @@ public sealed partial class DownloadsPage : Page
         try
         {
             await _services.CoreRepository.RemoveDownloadAsync(song);
+            if (scope == _services.SearchScope) _services.DownloadRemoved(song);
             if (IsLoaded && scope == _services.SearchScope) await RefreshAsync();
         }
         catch (OperationCanceledException) { }
