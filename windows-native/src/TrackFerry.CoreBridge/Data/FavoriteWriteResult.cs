@@ -5,10 +5,9 @@ namespace TrackFerry.CoreBridge.Data;
 
 public sealed record FavoriteLocation(string Id, string Name);
 
-public sealed record FavoriteState(bool IsFavorite, IReadOnlyList<FavoriteLocation> Locations, bool HasLocations)
+public sealed record FavoriteState(bool IsFavorite, IReadOnlyList<FavoriteLocation> Locations)
 {
-    public bool NeedsChoice => Locations.Count > 1;
-    public bool NeedsConfirm => Locations.Count > 1 || (IsFavorite && !HasLocations);
+    public bool NeedsConfirm => IsFavorite && Locations.Count != 1;
 }
 
 public sealed record FavoriteWriteTarget(string Id, string Name, string Status, string Message = "")
@@ -20,62 +19,51 @@ public sealed record FavoriteWriteTarget(string Id, string Name, string Status, 
 }
 
 public sealed record FavoriteWriteOutcome(
-    bool Confirmed, bool IsFavorite, IReadOnlyList<FavoriteWriteTarget> Targets, bool HasTargets = true, string? Error = null)
+    bool Confirmed, bool IsFavorite, IReadOnlyList<FavoriteWriteTarget> Targets, string? Error = null)
 {
     public bool Incomplete => Targets.Any(t => !t.Ok);
     public bool Queued => Targets.Any(t => t.Status == "queued");
     public IReadOnlyList<string> FailedIds => Targets.Where(t => t.Retryable).Select(t => t.Id).ToArray();
     public string Problems => string.Join("；", Targets.Where(t => !t.Ok).Select(t => $"{t.Name}：{t.FailureDetail}"));
 
-    private static FavoriteWriteOutcome Fail(bool favorite, string error, bool hasTargets = false) =>
-        new(false, favorite, Array.Empty<FavoriteWriteTarget>(), hasTargets, error);
+    private static FavoriteWriteOutcome Fail(bool favorite, string error) =>
+        new(false, favorite, [], error);
 
     private static string Str(JsonElement el, string prop) =>
         el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()?.Trim() ?? "" : "";
 
-    private static bool TryBool(JsonElement root, string prop, out bool value)
-    {
-        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(prop, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            value = el.GetBoolean();
-            return true;
-        }
-        value = false;
-        return false;
-    }
+    private static bool Favorite(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty("favorite", out var flag) &&
+        flag.ValueKind is JsonValueKind.True or JsonValueKind.False ? flag.GetBoolean() : throw new JsonException();
 
-    public FavoriteWriteOutcome WithRetry(FavoriteWriteOutcome retry, IReadOnlyList<string> retriedIds)
+    // Parse 已核对本次回执与请求的位置完全一致，保留此前无须重试的结果。
+    public FavoriteWriteOutcome WithRetry(FavoriteWriteOutcome retry)
     {
-        if (!retry.Confirmed) return this with { Error = retry.Error };
         var byId = retry.Targets.ToDictionary(t => t.Id, StringComparer.Ordinal);
-        if (retriedIds.Count == 0 || byId.Count != retriedIds.Count || !retriedIds.All(byId.ContainsKey))
-            return this with { Error = "未收到全部重试结果，请刷新后核对" };
-        return new(true, retry.IsFavorite, Targets.Select(t => byId.TryGetValue(t.Id, out var u) ? u : t).ToArray(), HasTargets: true);
+        return retry with { Targets = Targets.Select(t => byId.GetValueOrDefault(t.Id, t)).ToArray() };
     }
 
-    internal static List<FavoriteLocation> ParseLocations(JsonElement arr, bool strict)
+    internal static List<FavoriteLocation> ParseLocations(JsonElement root)
     {
+        if (!root.TryGetProperty("locations", out var arr) || arr.ValueKind == JsonValueKind.Null) return [];
+        if (arr.ValueKind != JsonValueKind.Array) throw new InvalidOperationException("无法确认收藏位置");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var list = new List<FavoriteLocation>();
         foreach (var item in arr.EnumerateArray())
         {
             var id = item.ValueKind == JsonValueKind.Object ? Str(item, "id") : "";
-            if (id.Length == 0) { if (strict) throw new InvalidOperationException("无法确认收藏位置"); continue; }
+            if (id.Length == 0) throw new InvalidOperationException("无法确认收藏位置");
             var name = Str(item, "name");
             if (seen.Add(id)) list.Add(new(id, name.Length > 0 ? name : id));
         }
         return list;
     }
 
-    public static FavoriteState ParseState(string json)
+    public static FavoriteState ParseState(JsonElement root)
     {
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        if (!TryBool(root, "favorite", out var favorite)) throw new InvalidOperationException("无法确认收藏状态");
-        if (!root.TryGetProperty("locations", out var locEl) || locEl.ValueKind != JsonValueKind.Array)
-            return new(favorite, Array.Empty<FavoriteLocation>(), HasLocations: false);
-        var locations = ParseLocations(locEl, strict: true);
-        return new(favorite, locations, HasLocations: !favorite || locations.Count > 0);
+        var favorite = Favorite(root);
+        var locations = ParseLocations(root);
+        return new(favorite || locations.Count > 0, locations);
     }
 
     public static FavoriteWriteOutcome Parse(string json, bool desired, IReadOnlyList<string> requestedTargets)
@@ -84,11 +72,11 @@ public sealed record FavoriteWriteOutcome(
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (!TryBool(root, "favorite", out var actual)) return Fail(!desired, "服务端未确认收藏状态");
+            var actual = Favorite(root);
             if (!root.TryGetProperty("targets", out var targetsEl) || targetsEl.ValueKind == JsonValueKind.Null)
                 return requestedTargets.Count > 0 || actual != desired ? Fail(!desired, "服务端未确认收藏状态")
-                    : new(true, actual, Array.Empty<FavoriteWriteTarget>(), HasTargets: false);
-            if (targetsEl.ValueKind != JsonValueKind.Array) return Fail(actual, "未收到有效的收藏结果", true);
+                    : new(true, actual, []);
+            if (targetsEl.ValueKind != JsonValueKind.Array) return Fail(actual, "未收到有效的收藏结果");
 
             var parsed = new List<FavoriteWriteTarget>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -97,25 +85,27 @@ public sealed record FavoriteWriteOutcome(
                 var id = item.ValueKind == JsonValueKind.Object ? Str(item, "id") : "";
                 var status = item.ValueKind == JsonValueKind.Object ? Str(item, "status") : "";
                 if (id.Length == 0 || status is not ("changed" or "unchanged" or "queued" or "failed" or "skipped") || !seen.Add(id))
-                    return Fail(actual, "未收到有效的收藏结果", true);
+                    return Fail(actual, "未收到有效的收藏结果");
                 var name = Str(item, "name");
                 parsed.Add(new(id, name.Length > 0 ? name : id, status, Str(item, "message")));
             }
             if (parsed.Count == 0 || (requestedTargets.Count > 0 && !seen.SetEquals(requestedTargets)))
-                return Fail(actual, "未收到全部收藏结果，请刷新后核对", true);
-            if (parsed.All(t => t.Ok) && ((desired && !actual && !parsed.All(t => t.Status == "queued")) || (!desired && requestedTargets.Count == 0 && actual)))
-                return Fail(!desired, "服务端未确认收藏状态", true);
-            return new(true, actual, parsed, HasTargets: true);
+                return Fail(actual, "未收到全部收藏结果，请刷新后核对");
+            var queuedOnly = desired && parsed.All(t => t.Status == "queued");
+            var checkTotal = desired || requestedTargets.Count == 0;
+            if (checkTotal && actual != desired && !queuedOnly && parsed.All(t => t.Ok))
+                return Fail(!desired, "服务端未确认收藏状态");
+            return new(true, actual, parsed);
         }
         catch (JsonException) { return Fail(!desired, "收藏结果无法读取"); }
     }
 }
 
-public enum FavoriteStepKind { Completed, NeedsChoice, NeedsRetry, Failed }
+public enum FavoriteStepKind { Completed, Queued, NeedsChoice, NeedsRetry, Failed }
 
 public sealed record FavoriteStepResult(
     FavoriteStepKind Kind, bool IsFavorite, string Message, IReadOnlyList<FavoriteLocation>? Choices = null,
-    FavoriteWriteOutcome? Outcome = null, bool Desired = false, bool LegacyAll = false, string? PickedName = null, string? SessionKey = null);
+    FavoriteWriteOutcome? Outcome = null, bool Desired = false, string? PickedName = null, string? SessionKey = null);
 
 public static class FavoriteRules
 {
@@ -124,9 +114,18 @@ public static class FavoriteRules
 
     public static bool CanFavorite(TrackItem track) => BlockReason(track) is null;
 
-    public static string FormatSuccess(TrackItem track, bool desired, FavoriteWriteOutcome outcome, string? pickedName) => desired
-        ? (outcome.Queued ? $"已收藏《{track.Title}》，部分曲库正在转存，完成后自动同步" : $"已收藏《{track.Title}》")
-        : !string.IsNullOrWhiteSpace(pickedName)
-            ? $"已从「{pickedName}」移除《{track.Title}》的收藏"
-            : $"已从所有收藏位置移除《{track.Title}》";
+    public static FavoriteStepResult Result(TrackItem track, bool desired, FavoriteWriteOutcome outcome, string? pickedName, string session)
+    {
+        var title = $"《{track.Title}》";
+        var (kind, message) = outcome switch
+        {
+            { Incomplete: true } => (FavoriteStepKind.NeedsRetry, $"{title}的收藏没有全部完成"),
+            { IsFavorite: false } when desired => (FavoriteStepKind.Queued, $"{title}已加入转存队列，待同步收藏"),
+            _ when desired => (FavoriteStepKind.Completed, $"已收藏{title}" + (outcome.Queued ? "，部分曲库正在转存" : "")),
+            _ when pickedName != null => (FavoriteStepKind.Completed, $"已从「{pickedName}」移除{title}的收藏"),
+            { IsFavorite: true } => (FavoriteStepKind.Failed, $"{title}仍有收藏，请刷新后核对"),
+            _ => (FavoriteStepKind.Completed, $"已从所有收藏位置移除{title}")
+        };
+        return new(kind, outcome.IsFavorite, message, Outcome: outcome, Desired: desired, PickedName: pickedName, SessionKey: session);
+    }
 }

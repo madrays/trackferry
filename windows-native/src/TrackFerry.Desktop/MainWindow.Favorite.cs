@@ -43,9 +43,14 @@ public sealed partial class MainWindow
 
     private async Task PresentFavoriteStepAsync(TrackItem track, FavoriteSession session, FavoriteStepResult step, bool fromMiniPlayer)
     {
-        if (step.Kind is FavoriteStepKind.Completed or FavoriteStepKind.Failed)
+        if (step.Kind is FavoriteStepKind.Completed or FavoriteStepKind.Queued or FavoriteStepKind.Failed)
         {
-            ShowToast(step.Message, step.Kind == FavoriteStepKind.Completed ? ToastKind.Success : ToastKind.Error);
+            ShowToast(step.Message, step.Kind switch
+            {
+                FavoriteStepKind.Completed => ToastKind.Success,
+                FavoriteStepKind.Queued => ToastKind.Info,
+                _ => ToastKind.Error
+            });
             return;
         }
         if (fromMiniPlayer) _services.ShowMainWindow();
@@ -66,59 +71,61 @@ public sealed partial class MainWindow
             {
                 Text = text, FontSize = size, Foreground = (Brush)res[brush], TextWrapping = TextWrapping.Wrap
             };
-            body.Children.Add(Note($"《{track.Title}》", "TfInk2Brush"));
-            if (initial.LegacyAll) body.Children.Add(Note("服务端未提供收藏位置，继续将移除全部收藏", "TfBadBrush"));
+            var choices = initial.Choices ?? [];
+            var confirm = choices.Count == 0;
+            if (!confirm) body.Children.Add(Note($"《{track.Title}》", "TfInk2Brush"));
             var errorBlock = Note("", "TfBadBrush", 12);
             errorBlock.Visibility = Visibility.Collapsed;
-            var buttons = new List<Button>();
             var busy = false;
             var dialog = new ContentDialog
             {
-                Title = "从哪里移除收藏", CloseButtonText = "取消", DefaultButton = ContentDialogButton.None,
+                Title = confirm ? $"要在所有位置取消《{track.Title}》的收藏吗？" : "从哪里移除收藏",
+                CloseButtonText = confirm ? "保留" : "取消", PrimaryButtonText = confirm ? "全部移除" : "",
+                DefaultButton = confirm ? ContentDialogButton.Close : ContentDialogButton.None,
                 RequestedTheme = DialogLook.Theme, Foreground = DialogLook.Ink, BorderBrush = DialogLook.Line,
                 CornerRadius = DialogLook.Corner, XamlRoot = RootShell.XamlRoot,
                 Content = new ScrollViewer { Content = body, MaxHeight = 420 }
             };
             dialog.Closing += (_, args) => { if (busy) args.Cancel = true; };
 
-            void SetBusy(bool value, string error = "")
+            async Task RemoveAsync(FavoriteLocation? location)
             {
-                busy = value;
-                foreach (var b in buttons) b.IsEnabled = !value;
-                errorBlock.Text = error;
-                errorBlock.Visibility = string.IsNullOrWhiteSpace(error) ? Visibility.Collapsed : Visibility.Visible;
-            }
-
-            void AddPick(string label, IReadOnlyList<string>? targets, string? pickedName, bool legacyAll)
-            {
-                var btn = new Button
+                if (busy) return;
+                busy = true;
+                errorBlock.Visibility = Visibility.Collapsed;
+                try
                 {
-                    Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                    MinHeight = 38, Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0)
-                };
-                btn.Click += async (_, _) =>
-                {
-                    if (busy) return;
-                    if (!IsCurrentSession(session)) { SetBusy(false, "服务器已切换，请关闭后重新操作"); return; }
-                    SetBusy(true);
-                    try
+                    if (IsCurrentSession(session))
+                        followUp = await _services.PlaybackStore.SubmitFavoriteWriteAsync(
+                            track, false, location == null ? null : [location.Id], location?.Name, expectedSession: session.Key);
+                    if (!IsCurrentSession(session)) followUp = null;
+                    if (followUp == null || followUp.Kind == FavoriteStepKind.Failed)
                     {
-                        var next = await _services.PlaybackStore.SubmitFavoriteWriteAsync(
-                            track, false, targets, legacyAll, pickedName, expectedSession: session.Key);
-                        if (!IsCurrentSession(session)) { SetBusy(false, "服务器已切换，请关闭后重新操作"); return; }
-                        if (next.Kind == FavoriteStepKind.Failed) { SetBusy(false, next.Message); return; }
-                        followUp = next;
-                        SetBusy(false);
-                        dialog.Hide();
+                        errorBlock.Text = followUp?.Message ?? "服务器已切换，请关闭后重新操作";
+                        errorBlock.Visibility = Visibility.Visible;
+                        followUp = null;
                     }
-                    catch (Exception) { SetBusy(false, "收藏没改成，再试一次"); }
-                };
-                buttons.Add(btn);
-                body.Children.Add(btn);
+                }
+                finally { busy = false; }
+                if (followUp != null) dialog.Hide();
             }
 
-            AddPick("从所有收藏位置移除", null, null, initial.LegacyAll);
-            foreach (var loc in initial.Choices ?? Array.Empty<FavoriteLocation>()) AddPick(loc.Name, [loc.Id], loc.Name, false);
+            if (confirm)
+                dialog.PrimaryButtonClick += async (_, args) => { args.Cancel = true; await RemoveAsync(null); };
+            else
+            {
+                foreach (var location in choices.Prepend<FavoriteLocation?>(null))
+                {
+                    var btn = new Button
+                    {
+                        Content = location?.Name ?? "从所有收藏位置移除",
+                        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                        MinHeight = 38, Padding = new Thickness(14, 9, 14, 9), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0)
+                    };
+                    btn.Click += async (_, _) => await RemoveAsync(location);
+                    body.Children.Add(btn);
+                }
+            }
             body.Children.Add(errorBlock);
             try { await dialog.ShowAsync(); }
             catch (COMException) { ShowToast(initial.Message, ToastKind.Error); }
@@ -145,7 +152,7 @@ public sealed partial class MainWindow
             try
             {
                 var next = await _services.PlaybackStore.SubmitFavoriteWriteAsync(
-                    track, step.Desired, failedIds, step.LegacyAll, step.PickedName, outcome, session.Key);
+                    track, step.Desired, failedIds, step.PickedName, outcome, session.Key);
                 if (IsCurrentSession(session)) await PresentFavoriteStepAsync(track, session, next, fromMiniPlayer: false);
             }
             catch (Exception) { if (IsCurrentSession(session)) ShowToast("收藏没改成，再试一次", ToastKind.Error); }

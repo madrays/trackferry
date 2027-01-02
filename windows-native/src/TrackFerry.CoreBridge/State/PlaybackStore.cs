@@ -243,7 +243,6 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         Func<DateTimeOffset>? utcNowProvider = null)
     {
         _audioEngine = audioEngine;
-        _pendingFavorites.Clear();
         _repository = repository;
         if (repository is CoreMusicRepository core) core.WmaEngine = audioEngine as IWmaAudioEngine;
         _routeManager = routeManager;
@@ -1643,7 +1642,7 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
                 {
                     var selected = Math.Max(0, matchIdx);
                     // 进度轮询不重建相同的队列，保留列表位置和当前行。跳转凭据仍逐次更新。
-                    var changed = _libraryQueue is not null || selected != CurrentQueueIndex || !_queue.SequenceEqual(snap.Queue);
+                    var changed = _libraryQueue is not null || selected != CurrentQueueIndex || !_queue.SequenceEqual(snap.Queue.Select(SyncFavorite));
                     if (changed)
                     {
                         CloseLibraryQueue();
@@ -2173,78 +2172,58 @@ public sealed partial class PlaybackStore : ObservableObject, IDisposable
         };
     }
 
-    /// <summary>按界面当前显示的状态执行收藏或取消收藏：即时翻心、失败回滚；单处直接移除，多处或旧服缺位置返回 NeedsChoice。</summary>
-    public async Task<FavoriteStepResult> ToggleTrackFavoriteAsync(TrackItem track, CancellationToken ct = default)
+    public Task<FavoriteStepResult> ToggleTrackFavoriteAsync(TrackItem track, CancellationToken ct = default)
+        => SubmitFavoriteWriteAsync(track, desired: null, ct: ct);
+
+    // 直接点心时按按钮当时的样子翻转。选择位置和重试已有明确意图，不再翻转。
+    public async Task<FavoriteStepResult> SubmitFavoriteWriteAsync(
+        TrackItem track, bool? desired, IReadOnlyList<string>? targets = null, string? pickedName = null,
+        FavoriteWriteOutcome? previous = null, string? expectedSession = null, CancellationToken ct = default)
     {
+        var toggle = desired == null;
+        var on = desired ?? !track.IsFavorite;
         if (FavoriteRules.BlockReason(track) is { } blocked) return new(FavoriteStepKind.Failed, track.IsFavorite, blocked);
         var repo = _repository;
-        var session = repo.SessionKey;
-        var wasFav = track.IsFavorite;
-        _pendingFavorites[track.Id] = !wasFav;
-        SyncFavoriteState(track.Id, !wasFav);
-        void Settle(bool actual)
-        {
-            _pendingFavorites.TryRemove(track.Id, out _);
-            if (ReferenceEquals(repo, _repository) && session == _repository.SessionKey) SyncFavoriteState(track.Id, actual);
-        }
-        if (!wasFav)
-            return await SubmitFavoriteWriteAsync(track, true, expectedSession: session, rollbackTo: false, ct: ct).ConfigureAwait(false);
-
-        FavoriteState state;
-        try { state = await repo.GetFavoriteStateAsync(track, ct).ConfigureAwait(false); }
-        catch (Exception ex)
-        {
-            Settle(true);
-            var msg = ex is OperationCanceledException ? "收藏没改成，再试一次" : ex is InvalidOperationException ? ex.Message : "无法读取收藏位置，请稍后再试";
-            return new(FavoriteStepKind.Failed, true, msg, SessionKey: session);
-        }
-        if (!ReferenceEquals(repo, _repository) || session != _repository.SessionKey)
-        {
-            _pendingFavorites.TryRemove(track.Id, out _);
-            return new(FavoriteStepKind.Failed, true, "服务器已切换，请重新操作");
-        }
-        if (state.NeedsConfirm)
-        {
-            Settle(true);
-            return new(FavoriteStepKind.NeedsChoice, true,
-                state.HasLocations ? $"《{track.Title}》收藏在多个位置，请选择要移除的位置" : $"服务端未提供收藏位置，继续将移除《{track.Title}》的全部收藏",
-                Choices: state.Locations, LegacyAll: !state.HasLocations, SessionKey: session);
-        }
-        if (!state.IsFavorite && state.Locations.Count == 0)
-        {
-            Settle(false);
-            return new(FavoriteStepKind.Completed, false, $"已取消收藏《{track.Title}》", SessionKey: session);
-        }
-        var single = state.Locations[0];
-        return await SubmitFavoriteWriteAsync(track, false, [single.Id], pickedName: single.Name, expectedSession: session, rollbackTo: true, ct: ct).ConfigureAwait(false);
-    }
-
-    /// <summary>提交一次指定或全量的收藏写入，支持会话核对与仅重试失败位置。</summary>
-    public async Task<FavoriteStepResult> SubmitFavoriteWriteAsync(
-        TrackItem track, bool desired, IReadOnlyList<string>? targets = null, bool legacyAll = false, string? pickedName = null,
-        FavoriteWriteOutcome? previous = null, string? expectedSession = null, bool? rollbackTo = null, CancellationToken ct = default)
-    {
-        var repo = _repository;
         var session = expectedSession ?? repo.SessionKey;
-        bool StillCurrent() => ReferenceEquals(repo, _repository) && session == _repository.SessionKey;
-        void Finish(bool actual) { _pendingFavorites.TryRemove(track.Id, out _); if (StillCurrent()) SyncFavoriteState(track.Id, actual); }
-        FavoriteStepResult Step(FavoriteStepKind kind, bool fav, string msg, FavoriteWriteOutcome? outc = null) =>
-            new(kind, fav, msg, Outcome: outc ?? previous, Desired: desired, LegacyAll: legacyAll, PickedName: pickedName, SessionKey: session);
-        FavoriteStepResult Fail(string msg) { if (rollbackTo.HasValue) Finish(rollbackTo.Value); return Step(FavoriteStepKind.Failed, rollbackTo ?? IsTrackFavorited(track), msg); }
-
-        if (!StillCurrent()) { _pendingFavorites.TryRemove(track.Id, out _); return Step(FavoriteStepKind.Failed, IsTrackFavorited(track), "服务器已切换，请重新操作"); }
-        FavoriteWriteOutcome outcome;
-        try { outcome = await repo.WriteFavoriteAsync(track, desired, targets, session, ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { return Fail("收藏没改成，再试一次"); }
-        catch { return Fail("连不上服务器，收藏没改成"); }
-        if (!StillCurrent()) { _pendingFavorites.TryRemove(track.Id, out _); return Step(FavoriteStepKind.Failed, IsTrackFavorited(track), "服务器已切换，请重新加载"); }
-
-        var merged = previous is not null ? previous.WithRetry(outcome, targets ?? Array.Empty<string>()) : outcome;
-        if (!merged.Confirmed || !string.IsNullOrEmpty(merged.Error)) return Fail(merged.Error ?? "收藏没改成，再试一次");
-        Finish(merged.IsFavorite);
-        return merged.Incomplete
-            ? Step(FavoriteStepKind.NeedsRetry, merged.IsFavorite, $"《{track.Title}》的收藏没有全部完成", merged)
-            : Step(FavoriteStepKind.Completed, merged.IsFavorite, FavoriteRules.FormatSuccess(track, desired, merged, pickedName), merged);
+        bool StillCurrent() => ReferenceEquals(repo, _repository) && session == repo.SessionKey;
+        var actual = toggle ? track.IsFavorite : IsTrackFavorited(track);
+        FavoriteStepResult Fail(string message) => new(FavoriteStepKind.Failed, actual, message, SessionKey: session);
+        if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+        if (toggle)
+        {
+            _pendingFavorites[track.Id] = on;
+            SyncFavoriteState(track.Id, on);
+        }
+        try
+        {
+            if (toggle && !on)
+            {
+                var state = await repo.GetFavoriteStateAsync(track, ct).ConfigureAwait(false);
+                if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+                actual = state.IsFavorite;
+                if (!actual) return new(FavoriteStepKind.Completed, false, $"《{track.Title}》已不在收藏中");
+                if (state.NeedsConfirm)
+                    return new(FavoriteStepKind.NeedsChoice, true,
+                        state.Locations.Count > 0 ? $"《{track.Title}》收藏在多个位置，请选择要移除的位置" : "服务端未提供收藏位置，请确认是否全部移除",
+                        state.Locations, SessionKey: session);
+                var single = state.Locations.Single();
+                targets = [single.Id];
+                pickedName = single.Name;
+            }
+            var outcome = await repo.WriteFavoriteAsync(track, on, targets, session, ct).ConfigureAwait(false);
+            if (!StillCurrent()) return Fail("服务器已切换，请重新操作");
+            if (!outcome.Confirmed) return Fail(outcome.Error ?? "收藏没改成，再试一次");
+            if (previous != null) outcome = previous.WithRetry(outcome);
+            actual = outcome.IsFavorite;
+            return FavoriteRules.Result(track, on, outcome, pickedName, session);
+        }
+        catch (InvalidOperationException e) { return Fail(e.Message); }
+        catch (Exception) { return Fail("收藏没改成，再试一次"); }
+        finally
+        {
+            if (toggle) _pendingFavorites.TryRemove(track.Id, out _);
+            if (StillCurrent()) SyncFavoriteState(track.Id, actual);
+        }
     }
 
     public void SyncFavoriteState(string trackId, bool favorite) => RunOnUi(() => ApplyFavorite(trackId, favorite));
