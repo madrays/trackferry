@@ -291,6 +291,16 @@ class PlaybackStore(
         syncClockAnchor(0L, _state.value.queue[selected].durationMs, autoPlay)
     }
 
+    /** 保留当前曲、播放时钟、暂停状态和随机顺序，不把队内已有歌曲移到末尾。 */
+    internal fun appendRelated(expected: PlaybackSnapshot, songs: List<Track>): Int = synchronized(queueLock) {
+        val now = _state.value
+        check(now.outputTargetId == "local" && expected.outputTargetId == "local" && now.queue === expected.queue &&
+            now.currentIndex == expected.currentIndex && now.currentTrack != null) { "播放列表已变化" }
+        check(songs.isNotEmpty() && songs.all { it.canStart() }) { "歌曲暂时无法播放" }
+        appendDriftTracks(songs, "")
+        _state.value.queue.size - now.queue.size
+    }
+
     /** 1:1 对齐 here.ts:385-391：把服务端下发的续接歌曲追加到当前队列后面，不动当前播放曲目。 */
     fun appendDriftTracks(more: List<Track>, listName: String) = synchronized(queueLock) {
         if (more.isEmpty() || _state.value.currentTrack == null) return@synchronized

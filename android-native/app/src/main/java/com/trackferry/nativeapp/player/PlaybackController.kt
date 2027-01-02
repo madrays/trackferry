@@ -48,6 +48,7 @@ import com.trackferry.nativeapp.data.playbackQuality
 import com.trackferry.nativeapp.model.OutputKind
 import com.trackferry.nativeapp.model.OutputTarget
 import com.trackferry.nativeapp.model.PlayMode
+import com.trackferry.nativeapp.model.PlaybackSnapshot
 import com.trackferry.nativeapp.model.PlaybackNotice
 import com.trackferry.nativeapp.model.QualityTier
 import com.trackferry.nativeapp.model.Track
@@ -1776,6 +1777,16 @@ class PlaybackController(
     /** 正在随机时照列表原来的先后从头放，放完接着循环；播放方式也跟着换过去（同网页的“按名次”“按顺序”）。 */
     fun playInOrder(tracks: List<Track>, playlistId: String? = null) {
         startQueue(tracks, 0, 0L, playlistId, PlayMode.Loop)
+    }
+
+    internal fun appendRelated(expected: PlaybackSnapshot, songs: List<Track>): Int {
+        val count = store.appendRelated(expected, songs)
+        if (count > 0) {
+            driftJob?.cancel()
+            boundSession = null
+            listening.save()
+        }
+        return count
     }
 
     fun enqueue(track: Track, next: Boolean) {

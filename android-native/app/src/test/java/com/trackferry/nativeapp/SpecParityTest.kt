@@ -216,6 +216,26 @@ class SpecParityTest {
         checkVisible(false)
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun relatedGroupAddsTheWholeSetFromTheCollapsedView() {
+        val songs = SandboxRepository().library.value.tracks.take(5)
+        val group = com.trackferry.nativeapp.ui.RelatedGroup("同张专辑", songs)
+        var selected = emptyList<com.trackferry.nativeapp.model.Track>()
+        rule.setContent {
+            TrackFerryTheme(ThemePreset.Mist) {
+                Box(Modifier.width(320.dp)) {
+                    com.trackferry.nativeapp.ui.RelatedList(listOf(group), false, null, {}) { selected = it }
+                }
+            }
+        }
+        rule.onNodeWithTag("related.groups", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithText("加入队尾", substring = true).assertIsDisplayed().performClick()
+        rule.runOnIdle { assertTrue(selected === songs) }
+        rule.onNodeWithText(songs.first().title).performClick()
+        rule.runOnIdle { assertTrue(selected == songs.take(1)) }
+    }
+
     private val spec: JSONObject by lazy {
         val candidates = listOf(
             File("../../design/parity/spec.json"),

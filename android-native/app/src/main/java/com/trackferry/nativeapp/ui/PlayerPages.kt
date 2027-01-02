@@ -286,6 +286,7 @@ internal fun PlayerDetails(
                 if (track.artist.isNotBlank()) ListenOption("歌手", track.artist, forward = true) { search(track.artist) }
                 if (track.album.isNotBlank()) ListenOption("专辑", track.album, forward = true) { search(track.album) }
                 ListenOption("音质与版本", qualityText, forward = true, action = quality)
+                if (outputId == "local" && app != null) RelatedSongs(app, track)
             }
             if (app != null) PlayerLightSetting(app)
             when (talk.status) {
