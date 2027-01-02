@@ -19,13 +19,13 @@ export const NO_LIMIT = -1;
 type Part = SpaceKind | 'songs' | 'saved';
 type Place = 'data' | 'cache';
 const placeName: Record<Place, string> = { data: '数据目录', cache: '缓存目录' };
-const parts: Record<Part, { name: string; what: string }> = {
-  songs: { name: '线上听过的歌', what: '线上歌听满约 20 秒后，服务器会存下整首。下次优先从这里放。关闭会清空已存的歌。' },
+const parts: Record<Part, { name: string; what?: string }> = {
+  songs: { name: '服务器缓存' },
   mp3: { name: '转码的文件', what: '无损歌转成的 MP3 / AAC，下次直接用；清掉只是要重新转' },
   covers: { name: '线上封面', what: '线上的歌、补全来的专辑封面图片，原图存一份，页面和音箱都从这里取' },
   thumbs: { name: '曲库小封面', what: '曲库页列表用的缩小图，从歌曲文件里的封面做出来；清掉后翻到时再做' },
   db: { name: '数据库', what: '设置、播放记录、曲库目录、收藏和歌单都在这一个文件里。不是缓存，不算进上限，不能清' },
-  saved: { name: '转存的歌', what: '从音乐服务器转存进曲库的歌，是你自己的文件，不算缓存，不会被清理' },
+  saved: { name: '转存的歌' },
 };
 
 const GB = 1024;
@@ -141,11 +141,10 @@ export function StorageCard() {
 
       <ul className="sto-parts">
         {songs && (
-          <Row kind="songs" sum={off ? '不存' : `${n(songs.songs)} 首 · ${size(songs.bytes)}`} where={songs.folder} at={songsAt}
-            how={s.songs_place?.can_cache ? undefined : fixed('songs')}
+          <Row kind="songs" sum={off ? '已关闭' : `${n(songs.songs)} 首 · ${size(songs.bytes)}`} where={songs.folder} at={songsAt}
             acts={<>
-              <label className="switch"><input type="checkbox" role="switch" checked={!off} disabled={busy} aria-label="听过的歌留一份" onChange={(e) => run(api.setCacheSongs(e.target.checked))} /><span /></label>
-              {s.songs_place?.can_cache && <Pick label="听过的歌放在" value={s.songs_place.place} onPick={(v) => run(api.setSongsPlace(v))}
+              <label className="switch"><input type="checkbox" role="switch" checked={!off} disabled={busy} aria-label="服务器缓存" title="关闭会清空缓存的歌曲" onChange={(e) => run(api.setCacheSongs(e.target.checked))} /><span /></label>
+              {s.songs_place?.can_cache && <Pick label="缓存位置" value={s.songs_place.place} onPick={(v) => run(api.setSongsPlace(v))}
                 choices={[{ value: 'cache', label: '放缓存目录' }, { value: 'data', label: '放数据目录' }]} />}
               {clear('songs', songs.songs > 0)}
             </>}>
@@ -156,9 +155,7 @@ export function StorageCard() {
                 ))}
               </ul>
             )}
-            {s.songs_place?.can_cache && <p className="sto-fine">换地方后，原来存的歌会删掉，再听到时重新存。</p>}
             {!off && <p className={`sto-last ${last && !last.ok ? 'warn' : ''}`}>{last ? `最近一次（${timeAgo(new Date(last.at_ms).toISOString())}）：${last.ok ? `存下了《${last.title}》` : `《${last.title}》没存，${last.reason}`}` : '这次启动后还没有要存的歌'}</p>}
-            {!off && <p className="sto-fine">缓存的歌只供家里自己听，请勿传播。版权归词曲作者、唱片公司和平台所有，请支持正版。</p>}
           </Row>
         )}
         {mp3 && (
@@ -177,7 +174,7 @@ export function StorageCard() {
         ))}
         {savedPlace && saved && (
           <Row kind="saved" sum={`${n(saved.downloaded_files)} 首 · ${size(saved.downloaded_bytes)}`} where={saved.effective_dir || savedPlace.root} label={savedPlace.label}
-            how="在「转存」里选" acts={<button type="button" className="btn btn-small btn-quiet" onClick={() => goToSetting('acquire')}>去转存设置</button>} />
+            acts={<button type="button" className="btn btn-small btn-quiet" onClick={() => goToSetting('acquire')}>去转存设置</button>} />
         )}
         {db && <Row kind="db" sum={size(db.bytes)} where={db.path} at="data" how={fixed('db')} acts={null} />}
       </ul>
@@ -205,19 +202,29 @@ function Disk({ name, path, free, total, state, note }: { name: string; path: st
 /** 一种存的东西：名字、多少、在哪，说明折起来，能做的事放右边。 */
 function Row({ kind, sum, where, at, label, how, acts, children }: { kind: Part; sum: string; where: string; at?: Place; label?: string; how?: string; acts: ReactNode; children?: ReactNode }) {
   const tag = label ?? (at ? placeName[at] : '');
+  const usage = kind === 'songs' || kind === 'saved';
+  const heading = <>
+    <i className={`sto-dot sto-c-${kind}`} aria-hidden="true" />
+    <b>{parts[kind].name}</b>
+    {!usage && tag && <em className={`sto-at ${at === 'cache' ? 'is-cache' : ''}`}>{tag}</em>}
+    <span className="num">{sum}</span>
+  </>;
   return (
     <li className="sto-part">
-      <div className="sto-part-head">
-        <i className={`sto-dot sto-c-${kind}`} aria-hidden="true" />
-        <b>{parts[kind].name}</b>
-        {tag && <em className={`sto-at ${at === 'cache' ? 'is-cache' : ''}`}>{tag}</em>}
-        <span className="num">{sum}</span>
-      </div>
-      <details className="sto-what">
-        <summary>这是什么 · <code>{where}</code></summary>
-        <p>{parts[kind].what}。</p>
-      </details>
-      {children}
+      {usage ? (
+        <details className="sto-usage">
+          <summary className="sto-part-head">{heading}</summary>
+          <code>{tag && `${tag} · `}{where}</code>
+          {children}
+        </details>
+      ) : <>
+        <div className="sto-part-head">{heading}</div>
+        <details className="sto-what">
+          <summary>这是什么 · <code>{where}</code></summary>
+          <p>{parts[kind].what}。</p>
+        </details>
+        {children}
+      </>}
       {how && <p className="sto-fine sto-how">{how}</p>}
       {acts && <div className="sto-acts">{acts}</div>}
     </li>

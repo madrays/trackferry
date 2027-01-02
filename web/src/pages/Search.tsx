@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type Album, type Artist, type Collection, type Device, type HereListed, type OnlineShelf, type OnlineSong, type Track, shelfList } from '../api';
-import { acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
+import { AcquireAction } from '../components/AcquireAll';
+import { MAX_BATCH_SONGS } from '../batchSelection';
+import '../components/batch-tracks.css';
+import { AcquireMenuItem, useAcquire, useSingleAcquire } from '../components/Acquire';
 import { AddToSheet } from '../components/AddTo';
 import { Cover } from '../components/Cover';
 import { Heart } from '../components/Heart';
@@ -19,7 +22,6 @@ import { onDeck, songOf, useLive } from '../live';
 import { href, type Place } from '../nav';
 import { playOn } from '../playback';
 import { sourceDisplayName, sourceTooltip, stopLabel } from '../route';
-import { useServersSaid } from '../servers-said';
 import { activeTV, useTVOutputs } from '../tv';
 import { useBackdrop } from '../stage/Stage';
 import { tookNote } from '../took';
@@ -95,7 +97,7 @@ function dots() { return <svg viewBox="0 0 20 20" width="20" height="20" fill="c
 export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav }) {
   const listen = localPlayer();
   const WORDS = listen ? `trackferry.search.words.${playerScope()}` : 'trackferry.search.words';
-  const said = useServersSaid();
+  const single = useSingleAcquire();
   useBackdrop();
   const [target, setTarget] = useTarget(devices);
   const speaker = connected(devices).find((d) => d.device_id === target);
@@ -119,7 +121,9 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
   const [artists, setArtists] = useState<Artist[]>([]);
   const [busy, setBusy] = useState('');
   const [more, setMore] = useState<Song | null>(null);
-  const { overview: acq } = useAcquire(!!more && !listen && !!more.online && !more.online.restricted && !more.online.dead);
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const { overview: acq } = useAcquire(!listen && (side === 'online' && !!key || !!more?.online));
+  useEffect(() => setPicked(null), [side, kind, key, asked.turn]);
   useEffect(() => { if (more?.online?.restricted && !showMembers) setMore(null); }, [more, showMembers]);
   const [adding, setAdding] = useState<Song | null>(null);
   const [toast, say] = useToast();
@@ -245,27 +249,24 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
     </li>
   );
 
-  const downloadToLibrary = async (s: Song) => {
-    if (!s.online) return;
-    setMore(null);
-    try {
-      const r = await api.enqueueAcquire([{ key: s.key, title: s.title, artist: s.artist, album: s.online.album }]);
-      acquireChanged();
-      if (r.tasks[0]?.status === 'existed') say({ tone: 'ok', text: `《${s.title}》曲库里已经有了` });
-      else say({ tone: 'ok', text: `《${s.title}》已加入转存队列` });
-    } catch (e) {
-      say({ tone: 'bad', text: (e as ApiError).message });
-    }
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else if (next.size < MAX_BATCH_SONGS) next.add(id);
+    else return say({ tone: 'bad', text: `一次最多选择 ${MAX_BATCH_SONGS} 首` });
+    setPicked(next);
   };
-
   const row = (s: Song, pick?: () => void, all?: Song[]) => {
+    const choosing = !!(picked && s.online && all && acq);
     const locked = s.online?.restricted || !!s.online?.dead;
     const here = sounds(s);
     const artistText = people(s.artist).join(' / ') || '没有歌手信息';
     const noteText = s.online?.dead ? '放不了' : locked ? '要会员' : s.online?.note;
     return (
       <li key={s.key} className={`${locked ? 'locked' : ''} ${here ? 'here' : ''}`}>
-        <button type="button" className="hit" disabled={locked || !!busy} onClick={() => (pick ? pick() : play(s, 'now', all))} aria-label={`播放${s.title}${s.artist ? `，${s.artist}` : ''}`}>
+        <button type="button" className="hit" disabled={locked || !!busy} role={choosing && !locked ? 'checkbox' : undefined}
+          aria-checked={choosing && !locked ? picked?.has(s.key) : undefined}
+          onClick={() => choosing ? toggle(s.key) : pick ? pick() : play(s, 'now', all)} aria-label={`${choosing ? '选择' : '播放'}${s.title}${s.artist ? `，${s.artist}` : ''}`}>
           <i>{s.track || s.online?.cover ? <Cover cover={s.track ? s.track.cover : s.online!.cover} title={s.title} artist={s.artist} /> : <SourceIcon name={s.online!.source} origin={s.online!.origin} keyHint={s.key} />}{busy === s.key ? <span className="spinner" /> : here ? <em className="eq" aria-hidden="true"><u /><u /><u /></em> : null}</i>
           <span>
             <b>{s.title}{s.online?.also ? <span className="hit-also">（{s.online.also}）</span> : null}</b>
@@ -283,14 +284,17 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
                   ])}
             </small>
           </span>
+          {choosing && !locked && <span className="track-check" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m3.2 8.2 3.2 3.2L13 4.8" /></svg></span>}
         </button>
         {s.track && <MVTag song={s.track} />}
-        {!locked && <button type="button" className="hit-more" onClick={() => setMore(s)} aria-haspopup="dialog" aria-label={`${s.title}，更多操作`}>{dots()}</button>}
+        {!choosing && !locked && <button type="button" className="hit-more" onClick={() => setMore(s)} aria-haspopup="dialog" aria-label={`${s.title}，更多操作`}>{dots()}</button>}
       </li>
     );
   };
 
   const rows = kind === 'song' ? songs : songs.slice(0, FEW);
+  const selectable = rows.flatMap(({ online: song }) => song && !song.restricted && !song.dead ? [song] : []);
+  const selected = selectable.filter((s) => picked?.has(s.key));
   const showSingers = kind === 'all' ? groupsOf.artist.slice(0, 3) : kind === 'artist' ? groupsOf.artist : [];
   const showAlbums = kind === 'all' ? groupsOf.album.slice(0, 4) : kind === 'album' ? groupsOf.album : [];
   const fresh = found?.q === key;
@@ -353,6 +357,12 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
           </>}
           {(kind === 'all' || kind === 'song') && <section>
             {kind === 'all' && songs.length > FEW && <header className="search-head"><h2>歌曲</h2><button type="button" className="shelf-more" onClick={() => setKind('song')}>看全部 {songs.length}{plus(songsMore)}</button></header>}
+            {!here && acq && selectable.length > 0 && <div className="acq-select">
+              <button type="button" className="btn btn-quiet btn-small" aria-pressed={!!picked} onClick={() => setPicked(picked ? null : new Set())}>{picked ? '取消' : '多选转存'}</button>
+              {picked && <>
+                <AcquireAction overview={acq} name="所选歌曲" entries={selected} />
+              </>}
+            </div>}
             {here && fresh && near && <p className="search-near muted">曲库里没有“{key}”，下面是差一个字的，看看是不是要找的</p>}
             {loading ? <p className="center"><span className="spinner" /></p> : rows.length ? <ol className={`hits ${here && !fresh ? 'stale' : ''}`}>{rows.map((x) => row(x, undefined, songs))}</ol>
               : here ? fresh && <div className="search-none"><p className="muted">曲库里没有“{key}”</p><button type="button" className="btn ask-online" onClick={() => { setSide('online'); if (!online.res && !online.busy) ask(); }}>在线找</button></div>
@@ -391,13 +401,15 @@ export function Search({ devices, navigate }: { devices: Device[]; navigate: Nav
             {more.track && <button type="button" onClick={() => { play(more, 'last'); setMore(null); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h6M17 14v7M13.5 17.5h7" /></svg></i><span><b>放到队尾</b></span></button>}
             {(more.track || more.online && !more.online.restricted && !more.online.dead) && <button type="button" onClick={() => { setAdding(more); setMore(null); }}><i><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 4.5h13M2 10h9M2 15.5h7M15.5 10.5v8M11.5 14.5h8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></i><span><b>加入歌单</b></span></button>}
             {more.track && <MVMenu song={more.track} close={() => setMore(null)} />}
-            {!listen && acq?.status.ready && more.online && !more.online.restricted && !more.online.dead && <button type="button" onClick={() => void downloadToLibrary(more)}><i>{downloadIcon}</i><span><b>转存到曲库</b><small>经{said}转存进曲库</small></span></button>}
+            {acq && more.online && !more.online.restricted && !more.online.dead &&
+              <AcquireMenuItem overview={acq} close={() => setMore(null)} onPick={() => void single.submit({ key: more.key, title: more.title, artist: more.artist, album: more.online?.album })} />}
             {more.track?.album_id && <button type="button" onClick={() => { setMore(null); navigate({ page: 'library', kind: 'album', id: more.track!.album_id! }); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg></i><span><b>看专辑</b><small>{more.track.album}</small></span></button>}
             {people(more.artist).map((a) => <button key={a} type="button" onClick={() => { const s = more; setMore(null); if (s.track) navigate({ page: 'library', kind: 'artist', id: a }); else look(a); }}><i><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20c1-4.4 4-6 7.5-6s6.5 1.6 7.5 6" /></svg></i><span><b>{more.track ? '看歌手' : '搜这位歌手'}</b><small>{a}</small></span></button>)}
           </div>
         </Sheet>
       )}
       {adding && <AddToSheet song={adding.track ? { track_id: adding.track.id } : { key: adding.key }} title={adding.title} onClose={() => setAdding(null)} cover={adding.track?.cover ?? adding.online?.cover} />}
+      {single.feedback}
       {toast}
     </div>
   );

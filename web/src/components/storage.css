@@ -35,6 +35,11 @@
 .sto-part-head b { flex: 1; font-weight: 480; font-size: 14.5px; color: var(--ink); }
 .sto-part-head span { color: var(--ink2); font-size: 13.5px; }
 .sto-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.sto-usage summary { cursor: pointer; list-style: none; min-height: 36px; }
+.sto-usage summary::-webkit-details-marker { display: none; }
+.sto-usage summary::after { content: '›'; color: var(--ink2); transition: transform .2s; }
+.sto-usage[open] summary::after { transform: rotate(90deg); }
+.sto-usage code { color: var(--ink2); font-size: 12px; overflow-wrap: anywhere; }
 .sto-what { padding-left: 20px; }
 .sto-what summary { cursor: pointer; list-style: none; color: var(--ink3); font-size: 12.5px; overflow-wrap: anywhere; }
 .sto-what summary::-webkit-details-marker { display: none; }

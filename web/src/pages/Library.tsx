@@ -7,7 +7,8 @@ import { useOnNow } from '../onNow';
 import { Cover } from '../components/Cover';
 import { Filter } from '../components/Filter';
 import { within } from '../search-results';
-import { AcquireAll, AcquireQueue, acquireChanged, downloadIcon, useAcquire } from '../components/Acquire';
+import { AcquireAction, AcquireAll } from '../components/AcquireAll';
+import { AcquireQueue, downloadIcon, useAcquire, useSingleAcquire } from '../components/Acquire';
 import { EditableListCover, ListCover } from '../components/ListCover';
 import { PlaylistExportButton, PlaylistImportButton, PlaylistImportSheet } from '../components/PlaylistTransfer';
 import { ListSourcePicker, NewList } from '../components/AddTo';
@@ -32,7 +33,6 @@ import { catalogSort, href, scrollBehavior, type CatalogKind, type CatalogSort, 
 import { songPicture, useBackdrop } from '../stage/Stage';
 import './library-catalog.css';
 import { sourceDisplayName, sourceTooltip } from '../route';
-import { useServersSaid } from '../servers-said';
 import { localPlayer } from '../experience';
 import { QueueButton, RandomButton } from '../local-player/PlayerTools';
 import { FoldersPage } from './Folders';
@@ -511,7 +511,10 @@ function PlaylistPage({ guid, devices, navigate }: { guid: string; devices: Devi
           {canManage ? <EditableListCover id={guid} cover={list.coverId} title={list.name} /> : <ListCover id={guid} cover={list.coverId} title={list.name} size={600} />}
           <div>
             <p className="fixed-kind">{list.local ? 'TrackFerry 本地歌单' : list.from || '曲库歌单'}</p>
-            <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <Play what={from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放歌单'} />}</div>
+            <div className="list-head"><h1>{list.name}</h1><span className="num">{list.total.toLocaleString('zh-CN')} 首</span>{list.total > 0 && <div className="acq-play">
+              <Play what={from} title={`歌单${list.name}`} devices={devices} label={list.resume ? '继续播放' : '播放全部'} />
+              <AcquireAll id={guid} name={list.name} entries={list.entries} filtered={key ? mixed : undefined} />
+            </div>}</div>
             <ListAbout about={list.about} />
             {list.resume && (() => {
               const first = list.entries.find((e) => e.state !== 'missing');
@@ -1064,13 +1067,13 @@ function ArtistPage({ name, devices, navigate }: { name: string; devices: Device
 }
 
 function MissingPage({ navigate }: { navigate: Nav }) {
-  const said = useServersSaid();
   useEffect(() => { keepNext = true; }, []);
   const { shown, grow } = useGrow();
   const [songs, setSongs] = useState<Missing[] | null>(null);
   const [gone, setGone] = useState<Missing | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
+  const single = useSingleAcquire();
+  const { canSettings } = useSession();
   const [busyKey, setBusyKey] = useState('');
   const [toast, say] = useToast();
   const { overview: acq, setOverview: setAcq } = useAcquire(true);
@@ -1101,30 +1104,8 @@ function MissingPage({ navigate }: { navigate: Nav }) {
     const k = `${s.title}\n${s.artist}`;
     if (busyKey) return;
     setBusyKey(k);
-    try {
-      const r = await api.enqueueAcquire([{ title: s.title, artist: s.artist }]);
-      setAcq(r.overview);
-      acquireChanged();
-      say({ tone: 'ok', text: `《${s.title}》已加入转存队列` });
-    } catch (e) {
-      say({ tone: 'bad', text: (e as ApiError).message });
-    } finally {
-      setBusyKey('');
-    }
-  };
-  const fillAll = async () => {
-    if (batchBusy) return;
-    setBatchBusy(true);
-    try {
-      const r = await api.enqueueMissing(50);
-      setAcq(r.overview);
-      acquireChanged();
-      say({ tone: 'ok', text: r.queued ? `${r.queued} 首缺歌已加入转存队列` : '没有要补的缺歌' });
-    } catch (e) {
-      say({ tone: 'bad', text: (e as ApiError).message });
-    } finally {
-      setBatchBusy(false);
-    }
+    await single.submit({ title: s.title, artist: s.artist });
+    setBusyKey('');
   };
   const clearDone = async () => {
     try {
@@ -1138,22 +1119,17 @@ function MissingPage({ navigate }: { navigate: Nav }) {
     <article className="artist">
       <Back navigate={navigate} title="缺歌清单" />
       <header className="lack-head">
-        <div><h1>缺歌清单</h1><p>最近在线放过、曲库还没有的歌。补进曲库后自动消失。</p></div>
-        {!!songs?.length && (
-          <div className="lack-acts">
-            {acq?.status.ready && (
-              <button type="button" className="btn btn-primary" disabled={batchBusy} onClick={() => void fillAll()}>
-                {batchBusy ? <><span className="spinner spinner-tiny" />正在排队</> : `经${said}全部补齐`}
-              </button>
-            )}
-            <a className="btn" href="/api/library/missing.csv" download>导出表格</a>
-          </div>
-        )}
+        <h1 title="来自在线播放记录和同步歌单，入库后自动移出">缺歌清单</h1>
+        <div className="lack-acts">
+          {acq && songs && <AcquireAction overview={acq} name="缺歌清单" entries={songs} missing />}
+          {!!songs?.length && <a className="btn btn-small" href="/api/library/missing.csv" download>导出表格</a>}
+        </div>
       </header>
+      {single.feedback}
       {error && <Notice tone="error" title={error} />}
-      {acq && acq.tasks.length > 0 && <AcquireQueue tasks={acq.tasks} onClear={() => void clearDone()} />}
+      {acq && <AcquireQueue tasks={acq.tasks} batches={acq.batches} onClear={() => void clearDone()} />}
       {!songs && !error && <div className="boot"><span className="spinner" /></div>}
-      {songs?.length === 0 && <p className="muted">点过的歌，曲库里都有。</p>}
+      {songs?.length === 0 && <p className="muted">已全部在曲库</p>}
       {!!songs?.length && (
         <ol className="hits lacks">
           {[...songs].sort((a, b) => b.plays - a.plays || b.last_ms - a.last_ms).slice(0, shown).map((s) => {
@@ -1169,7 +1145,7 @@ function MissingPage({ navigate }: { navigate: Nav }) {
                     {busyKey === k ? <span className="spinner spinner-tiny" /> : downloadIcon}
                   </button>
                 )}
-                <button type="button" className="lack-x" onClick={() => take(s)} aria-label={`移除${s.title}`} title="移除"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>
+                {canSettings && <button type="button" className="lack-x" onClick={() => take(s)} aria-label={`移除${s.title}`} title="移除"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 2l12 12M14 2L2 14" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>}
               </li>
             );
           })}
@@ -1382,6 +1358,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
   const load = () => api.listDetail(id).then((r) => { setD(r); setError(null); }).catch((e) => setError((e as ApiError).message));
   useEffect(() => { load(); }, [id]);
   useBackdrop(d?.list.coverId ? songPicture({ title: d.list.name, cover: d.list.coverId }) : undefined);
+  useListsChanged(() => void load());
   const sync = async () => {
     setBusy('sync'); setSaid(null);
     try { await api.listSync(id); await load(); setSaid({ text: '刷新好了' }); } catch (e) { setSaid({ text: (e as ApiError).message }); await load(); } finally { setBusy(''); }
@@ -1394,7 +1371,7 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
   const save = async () => {
     const [, p, k] = id.split(':');
     setBusy('save'); setSaid(null);
-    try { const r = await api.chartSave(p, k); setSaid({ text: `存好了：歌单“${r.list.name}”，${r.added} 首`, to: listHref(r.list) }); } catch (e) { setSaid({ text: (e as ApiError).message }); } finally { setBusy(''); }
+    try { const r = await api.chartSave(p, k); setSaid({ text: `已存成歌单“${r.list.name}”，${r.added} 首，只保存清单`, to: listHref(r.list) }); } catch (e) { setSaid({ text: (e as ApiError).message }); } finally { setBusy(''); }
   };
   const k = q.trim().toLowerCase();
   const all = (d?.entries ?? []).map((e, i) => ({ e, i })).filter(({ e }) => (!only || e.state === 'library') && (!k || `${e.title} ${e.artist} ${e.album ?? ''}`.toLowerCase().includes(k)));
@@ -1420,8 +1397,8 @@ function FixedListPage({ id, devices, navigate }: { id: string; devices: Device[
             <p className="fixed-when">{shelf ? `曲目来自${sourceDisplayName(l.source, undefined, id.split(':').slice(2).join(':')) || '在线平台'}；曲库有的放曲库的，放不了的换一家在线音源` : chart ? `${ago(l.synced_ms)}读的，半小时更新一次` : `${l.synced_ms ? `${ago(l.synced_ms)}同步` : '还没同步'}，每天自动刷新`}</p>
             <div className="fixed-acts">
               {s.library + s.online > 0 && <Play what={{ collection: from }} title={l.name} devices={devices} label={only ? `播放这 ${s.library} 首` : `${chart ? '播放全榜' : '播放全部'} ${s.library + s.online} 首`} ordered={chart ? '按名次' : shelf === 'artist' ? '按热度' : '按顺序'} />}
+              {!only && d && <AcquireAll id={id} name={l.name} entries={d.entries} filtered={k ? all.map(({ e }) => e) : undefined} />}
               {s.library > 0 && s.library < s.library + s.online && <button type="button" className="btn btn-quiet btn-small" aria-pressed={only} onClick={() => setOnly(!only)}>{only ? '看全部' : '只看曲库有的'}</button>}
-              {!localPlayer() && live && !only && d && s.online > 0 && <AcquireAll entries={d.entries} />}
               {!localPlayer() && !live && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={sync}>{busy === 'sync' ? <span className="spinner spinner-tiny" /> : '现在刷新'}</button>}
               {chart && <button type="button" className="btn btn-quiet btn-small" disabled={!!busy} onClick={save}>{busy === 'save' ? <span className="spinner spinner-tiny" /> : '存成歌单'}</button>}
               {!localPlayer() && s.library < s.total && <a className="btn btn-quiet btn-small" href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a>}

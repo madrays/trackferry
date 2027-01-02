@@ -139,8 +139,7 @@ export function ServersCard() {
   return (
     <Setting id="servers" title="Subsonic 服务器" light={light}
       state={servers.length ? (on ? `${on} 台在用` : '都关着') : undefined}
-      says={servers.length ? '找歌时优先使用这些服务器' : '按需搜索 Gonic、Airsonic 等'}
->
+    >
       {!data ? (error ? <p className="field-error">{error}</p> : <span className="spinner" />) : !servers.length ? (
         <div className="srv-empty">
           <div className="srv-kinds" aria-label="支持的服务器">{KINDS.map((k, i) => <span key={k.name} style={{ animationDelay: `${i * 70}ms` }}>{k.brand && <ServerLogo brand={k.brand} />}{k.name}</span>)}<span className="srv-more" style={{ animationDelay: `${KINDS.length * 70}ms` }}><ServerLogo brand="subsonic" />及其他 Subsonic 服务器</span></div>
@@ -162,7 +161,6 @@ export function ServersCard() {
             const kept = store?.songs?.by?.[s.source];
             const isOpen = servers.length === 1 || opened.has(s.id);
             const cacheOff = !!store?.songs && !store.songs.on;
-            const keptAt = store?.songs_place ? (store.songs_place.place === 'cache' ? '缓存目录' : '数据目录') : '';
             return (
               <li key={s.id} className={`srv ${h.enabled ? '' : 'off'} ${dropping === s.id ? 'dropping' : ''}`} style={{ animationDelay: `${i * 60}ms` }}>
                 <div className="srv-head">
@@ -181,36 +179,26 @@ export function ServersCard() {
                   </small>
                   {all > 0 && <span className="srv-rate" title={`成功 ${h.ok} 次，共 ${all} 次`}><i><i style={{ width: `${h.ok / all * 100}%` }} /></i><small className="num">成功 {Math.round(h.ok / all * 100)}%</small></span>}
                 </div>
-                {!isOpen && <p className="srv-sum">{[s.keep ? (kept?.songs ? `存本机 ${kept.songs.toLocaleString('zh-CN')} 首` : '存本机') : '不存本机', s.keep && (s.keep_mp3 ? '存 MP3' : '存原文件'), s.cast_mp3 ? '投屏 MP3' : '投屏原文件'].filter(Boolean).join(' · ')}</p>}
+                {!isOpen && <p className="srv-sum">{s.keep ? `服务器缓存 · ${kept?.songs ? size(kept.bytes) : '已开启'}` : '服务器缓存已关'}</p>}
                 {isOpen && (
                   <div className="srv-body" id={`srv-body-${s.id}`}>
                   {twin(s) && <p className="srv-twin">和曲库里的 {twin(s)!.view.name} 是同一台、同一个账号{twin(s)!.on ? '：它的歌已经都在曲库里，点歌先问曲库，这里再问一遍找不到别的，可以移除' : '；曲库里它关着，这里照常问'}</p>}
                   <ul className="srv-opts">
                     <li>
-                      <span className="srv-opt-text">
-                        <b>听过的存到本机</b>
-                        <small>{!s.keep ? '不再保存，已存的歌可以继续用' : cacheOff ? '「缓存与空间」里线上歌留一份关着，打开后才会存' : `听满约 20 秒后，整首存到 TrackFerry 服务器。${kept?.songs ? `已存 ${kept.songs.toLocaleString('zh-CN')} 首 · ${size(kept.bytes)}` : '还没存过'}`}</small>
-                      </span>
-                      <label className="switch"><input type="checkbox" role="switch" checked={s.keep} disabled={busy === s.id} onChange={(e) => audioPrefs(s, { keep: e.target.checked })} aria-label={`${s.name}听过的歌存到本机`} /><span /></label>
+                      <span className="srv-opt-text"><b>服务器缓存</b></span>
+                      <button type="button" className="link num" onClick={() => goToSetting('storage')} aria-label="管理服务器缓存">
+                        {cacheOff ? '总开关已关' : kept?.songs ? size(kept.bytes) : '管理'}
+                      </button>
+                      <label className="switch"><input type="checkbox" role="switch" checked={s.keep} disabled={busy === s.id} onChange={(e) => audioPrefs(s, { keep: e.target.checked })} aria-label={`${s.name}服务器缓存`} /><span /></label>
                     </li>
                     {s.keep && (
-                      <li className="srv-opt-where">
-                        <span className="srv-opt-text">
-                          <b>存在{keptAt}</b>
-                          <small>和线上平台的歌共用缓存上限，超了先删最久没听的</small>
-                        </span>
-                        {(cacheOff || store?.songs_place?.can_cache) && <button type="button" className="btn btn-small btn-quiet" onClick={() => goToSetting('storage')}>{cacheOff ? '去打开' : '换位置'}</button>}
-                        <code>{store?.songs?.folder ?? '…'}</code>
-                      </li>
-                    )}
-                    {s.keep && (
                       <li>
-                        <span className="srv-opt-text"><b>存成</b><small>原文件更占地方；存不了的改存 MP3</small></span>
-                        <Seg label={`${s.name}存成`} on={s.keep_mp3} busy={busy === s.id} onPick={(mp3) => audioPrefs(s, { mp3 })} />
+                        <span className="srv-opt-text"><b>缓存格式</b></span>
+                        <Seg label={`${s.name}服务器缓存格式`} on={s.keep_mp3} busy={busy === s.id} onPick={(mp3) => audioPrefs(s, { mp3 })} />
                       </li>
                     )}
                     <li>
-                      <span className="srv-opt-text"><b>投屏</b><small>投到电视和投放设备时用原文件还是 MP3</small></span>
+                      <span className="srv-opt-text"><b>投屏格式</b></span>
                       <Seg label={`${s.name}投屏`} on={s.cast_mp3} busy={busy === s.id} onPick={(cast_mp3) => audioPrefs(s, { cast_mp3 })} />
                     </li>
                   </ul>

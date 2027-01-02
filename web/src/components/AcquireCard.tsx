@@ -15,11 +15,10 @@ const layouts: { value: AcquireLayout; label: string; sample: string }[] = [
   { value: 'track_nested', label: '歌手 / 专辑 / 曲号 - 歌名', sample: '周杰伦/叶惠美/03 - 晴天.flac' },
 ];
 
-/** 一行开关：标题加一句说明。 */
-function Toggle({ on, busy, onChange, title, says }: { on: boolean; busy: boolean; onChange: (v: boolean) => void; title: string; says: string }) {
+function Toggle({ on, busy, onChange, title }: { on: boolean; busy: boolean; onChange: (v: boolean) => void; title: string }) {
   return (
     <label className="acq-opt">
-      <span><b>{title}</b><small>{says}</small></span>
+      <span><b>{title}</b></span>
       <span className="switch"><input type="checkbox" role="switch" checked={on} disabled={busy} onChange={(e) => onChange(e.target.checked)} aria-label={title} /><span /></span>
     </label>
   );
@@ -52,7 +51,7 @@ export function AcquireCard() {
   const light: Light = !status ? 'off' : status.ready ? 'ok' : status.mounted && !status.writable ? 'bad' : status.mounted ? 'warn' : 'off';
 
   if (!overview || !status) {
-    return <Setting id="acquire" title="转存" says="把在线歌曲存进曲库" />;
+    return <Setting id="acquire" title="转存到曲库" />;
   }
   const { settings, tasks } = overview;
   const failed = tasks.filter((t) => t.status === 'failed').length;
@@ -115,11 +114,9 @@ export function AcquireCard() {
   const state = status.ready ? (active ? `${active} 首处理中` : '可用') : !status.place ? '没选位置' : !status.mounted ? '没挂载' : !status.writable ? '写不进去' : '没有可用服务器';
   const sample = (layouts.find((l) => l.value === settings.layout)?.sample ?? '').replace(/\.flac$/, settings.prefer_quality === 'high' ? '.mp3' : '.flac');
   const shownDir = subdir ?? settings.subdir;
-  const destination = status.effective_dir || status.dir;
 
   return (
-    <Setting id="acquire" title="转存" light={light} state={state}
-      says={status.ready && destination ? `存到 ${destination}` : '把在线歌曲存进曲库'}
+    <Setting id="acquire" title="转存到曲库" light={light} state={state}
       actions={status.ready ? <button className="btn" disabled={!!acting} onClick={() => void scan()}>{acting === 'scan' ? <><span className="spinner spinner-tiny" />通知中</> : '扫描曲库'}</button> : undefined}>
 
       {err && <p className="field-error" role="alert">{err}</p>}
@@ -130,7 +127,7 @@ export function AcquireCard() {
           <button className="btn btn-small" disabled={!!acting} onClick={() => void retry()}>{acting === 'retry' ? <><span className="spinner spinner-tiny" />重试中</> : '全部重试'}</button>
         </div>
       )}
-      <AcquireQueue tasks={tasks} onClear={() => void clear()} onRetry={(id) => void retry(id)} />
+      <AcquireQueue tasks={tasks} batches={overview.batches} onClear={() => void clear()} onRetry={(id) => void retry(id)} />
       <section className="acq-group" aria-labelledby="acq-g0">
         <h3 id="acq-g0">存到哪里</h3>
         <div className="acq-places" role="radiogroup" aria-labelledby="acq-g0">
@@ -138,17 +135,15 @@ export function AcquireCard() {
             const on = status.place === p.id;
             const tag = !p.writable ? '写不进去' : on ? '正在用' : '可以用';
             return (
-              <button key={p.id} type="button" role="radio" aria-checked={on} className={`acq-place ${on ? 'on' : ''} ${p.mounted && p.writable ? '' : 'dim'}`}
+              <button key={p.id} type="button" role="radio" aria-checked={on} title={p.says} className={`acq-place ${on ? 'on' : ''} ${p.mounted && p.writable ? '' : 'dim'}`}
                 disabled={busy || !p.mounted} onClick={() => { if (!on) void update({ place: p.id }); }}>
                 <span className="acq-place-head"><b>{p.label}</b><em className={`tag ${!p.writable ? 'tag-bad' : on ? 'tag-ok' : ''}`}>{tag}</em></span>
                 <span className="mono">{p.root}</span>
-                <small>{p.says}</small>
-                {p.free_bytes ? <small className="num acq-place-free">这块盘剩 {size(p.free_bytes)}</small> : null}
+                {p.free_bytes ? <small className="num acq-place-free">可用 {size(p.free_bytes)}</small> : null}
               </button>
             );
           })}
         </div>
-        <p className="acq-hint-quiet">只列出已经有的目录。换位置后，之前转存的歌留在原处。要加到飞牛等曲库的歌单，请确认转存目录已加入相应媒体库。</p>
       </section>
 
       <div className="acq-status">
@@ -176,22 +171,22 @@ export function AcquireCard() {
       <section className="acq-group" aria-labelledby="acq-g1">
         <h3 id="acq-g1">什么时候转存</h3>
         <Toggle on={settings.auto_favorite} busy={busy} onChange={(v) => void update({ auto_favorite: v })}
-          title="收藏在线歌时转存" says="点红心或对音箱说“收藏这首歌”时一并转存，自动扫描找到后同步收藏" />
+          title="收藏在线歌时转存" />
         <Toggle on={settings.auto_playlist} busy={busy} onChange={(v) => void update({ auto_playlist: v })}
-          title="加入曲库歌单时转存" says="在线歌先转存，等目标曲库自动扫描找到后再写入歌单" />
+          title="加入曲库歌单时转存" />
         <Toggle on={settings.auto_scan} busy={busy} onChange={(v) => void update({ auto_scan: v })}
-          title="存好后通知曲库扫描" says="关掉后新转存的歌只保存文件。可等曲库定时扫描或手动点“扫描曲库”，入库后再手动同步收藏和歌单" />
+          title="存好后通知曲库扫描" />
       </section>
 
       <section className="acq-group" aria-labelledby="acq-g2">
         <h3 id="acq-g2">存成什么样</h3>
         <div className="acq-row">
-          <span><b>音质</b><small>{settings.prefer_quality === 'lossless' ? '服务器有 FLAC 等无损文件时存无损，没有再存 MP3' : '统一存 320k MP3，省空间'}</small></span>
+          <span><b>转存音质</b></span>
           <Choose value={settings.prefer_quality} busy={busy} label="音质" onPick={(v) => void update({ prefer_quality: v })}
             choices={[{ value: 'lossless', label: '无损优先' }, { value: 'high', label: '320k MP3' }]} />
         </div>
         <div className="acq-row">
-          <span><b>曲库里已经有</b><small>{settings.duplicate_policy === 'skip' ? '同名同歌手的歌已在曲库里就不再转存' : '曲库里只有 MP3 时，再转存一份无损的换上'}</small></span>
+          <span><b>单曲已在曲库时</b></span>
           <Choose value={settings.duplicate_policy} busy={busy} label="曲库里已经有" onPick={(v) => void update({ duplicate_policy: v })}
             choices={[{ value: 'skip', label: '跳过' }, { value: 'upgrade', label: '升级无损' }]} />
         </div>
@@ -200,8 +195,8 @@ export function AcquireCard() {
           <Pick value={settings.layout} label="文件名和文件夹" choices={layouts} onPick={(v) => void update({ layout: v })} />
         </div>
         <label className="acq-row acq-subdir">
-          <span><b>放进子文件夹</b><small>留空直接放在上面选的位置；最多三层，例如“TrackFerry/新歌”</small></span>
-          <input value={shownDir} placeholder="不用子文件夹" maxLength={120} disabled={busy} spellCheck={false} autoCapitalize="off"
+          <span><b>子文件夹</b></span>
+          <input value={shownDir} placeholder="可选，最多三层" maxLength={120} disabled={busy} spellCheck={false} autoCapitalize="off"
             onChange={(e) => setSubdir(e.target.value)} onBlur={saveSubdir} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
         </label>
       </section>
@@ -209,19 +204,16 @@ export function AcquireCard() {
       <section className="acq-group" aria-labelledby="acq-g3">
         <h3 id="acq-g3">一起写进去</h3>
         <Toggle on={settings.embed_tags} busy={busy} onChange={(v) => void update({ embed_tags: v })}
-          title="写入歌曲标签" says="写进音频文件的标签，曲库服务器按它归类" />
+          title="写入歌曲标签" />
         <Toggle on={settings.embed_cover} busy={busy} onChange={(v) => void update({ embed_cover: v })}
-          title="内嵌封面" says="把服务器返回的封面大图嵌进文件里" />
+          title="内嵌封面" />
         <Toggle on={settings.save_album_cover} busy={busy} onChange={(v) => void update({ save_album_cover: v })}
-          title="专辑文件夹放 cover.jpg" says="只在按专辑分文件夹时生效，方便别的播放器认封面" />
+          title="专辑文件夹放 cover.jpg" />
         <Toggle on={settings.embed_lyrics} busy={busy} onChange={(v) => void update({ embed_lyrics: v })}
-          title="内嵌歌词" says="带时间轴的歌词嵌进文件，播放器里能跟着滚动" />
+          title="内嵌歌词" />
         <Toggle on={settings.lrc} busy={busy} onChange={(v) => void update({ lrc: v })}
-          title="保存同名歌词文件" says="在歌旁边再放一份歌词文件，给不读内嵌歌词的播放器用" />
+          title="保存同名歌词文件" />
       </section>
-
-      <p className="acq-hint-quiet">只从你自己接入的标准 Subsonic 服务器同步文件到本机曲库（比如把另一处住处 NAS 里的自建曲库存回这台机器）。存入的音频仅限个人与家庭自用，请勿传播；版权归词曲作者、唱片公司与原平台所有，请支持正版。</p>
-
     </Setting>
   );
 }

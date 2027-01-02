@@ -1,0 +1,268 @@
+// 所有请求都在本地拦截。指定 ACQUIRE_SHOTS 时另存交互截图。
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser } from './browser.mjs';
+
+const assets = fileURLToPath(new URL('../../internal/webui/dist', import.meta.url));
+const names = ['潮水来信', '远山', '清晨的船', '潮汐', '春风慢', '晚归', '茶色天空'];
+const songs = (n) => Array.from({ length: n }, (_, i) => ({
+  key: 'demo:' + i, ref: 'on:demo:' + i, title: names[i] ?? '云上漫游 ' + i, artist: i % 2 ? '江晚' : '林间',
+  album: '纸风车', duration_ms: 182000, state: 'online', source: 'kuwo', plays: 1, last_ms: Date.now() - i * 60000,
+}));
+let browser;
+before(async () => { browser = await launchBrowser(); });
+after(() => browser?.close());
+
+async function open(t, path, { n = 4, width = 390, theme = 'light', old, admin = true, present = 0 } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 900 }, serviceWorkers: 'block', colorScheme: theme });
+  const errors = [], sent = [], entries = songs(n), reads = [];
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
+  entries.slice(0, present).forEach((e, i) => { e.state = 'library'; e.track = { ...e, id: i + 1, format: 'flac' }; });
+  const overview = { batch_supported: old ? undefined : true, settings: { auto_scan: false, subdir: '', layout: 'flat' }, status: { ready: true, downloaded_files: 12, downloaded_bytes: 123456789 }, tasks: [] };
+  const name = path === 'library/missing' ? '缺歌清单' : '海边散步';
+  const used = { songs: 42, bytes: 352321536 };
+  const cache = { ...used, on: true, folder: '/cache/songs', by: { 'subsonic-one': used } };
+  const list = { guid: 'local:1', name, local: true, trackCount: n };
+  const summary = { total: n, online: n - present, library: present, missing: 0, by_name: 0 };
+  const batch = { batch_id: 'group', name, total: n, existing: present, submitted: n - present,
+    duplicates: 0, already_queued: 0, skipped: 0, retained: 0, finished: false, imported: 0, pending_scan: 0, failed: 0, unsynced: 0 };
+  const task = (s, i) => ({ id: s.key ?? s.title, key: s.key, title: s.title, artist: s.artist, status: 'queued', updated_ms: Date.now() - i });
+  await page.addInitScript(() => { window.EventSource = class extends EventTarget { close() {} }; });
+  await page.route('**/*', async (route) => {
+    const req = route.request(), { origin, pathname: url } = new URL(req.url());
+    if (origin !== 'http://localhost') return route.abort();
+    if (url === '/' || url.startsWith('/assets/')) return route.fulfill({ path: assets + (url === '/' ? '/index.html' : url) });
+    if (url.startsWith('/api/acquire')) {
+      if (req.method() === 'POST') sent.push({ url, body: req.postDataJSON() });
+      else reads.push(url);
+    }
+    if (url === '/api/acquire/batches') {
+      const body = req.postDataJSON();
+      if (body.songs) batch.submitted = body.songs.length;
+      overview.batches = [batch];
+      overview.tasks = [task({ key: 'other', title: '其他批次' }, 0), ...entries.map(task)];
+      return route.fulfill({ status: 202, json: batch });
+    }
+    if (url === '/api/acquire/batches/group') {
+      const tasks = entries.slice(present).map(task);
+      const results = ['pending_scan', 'failed', 'unsynced', 'imported'];
+      const messages = ['已存好，自动扫描已关闭', '没有找到匹配的歌曲', '已入库，歌单未同步', '已入库'];
+      if (tasks.length === 4) {
+        tasks.forEach((s, i) => Object.assign(s, { status: i === 0 || i === 3 ? 'done' : 'failed', result: results[i], message: messages[i] }));
+        Object.assign(batch, { finished: true, imported: 1, pending_scan: 1, failed: 1, unsynced: 1 });
+      }
+      return route.fulfill({ json: { ...batch, tasks } });
+    }
+    if (url === '/api/acquire/tasks') {
+      const tasks = req.postDataJSON().songs.map(task);
+      overview.tasks.push(...tasks);
+      return route.fulfill({ status: 202, json: { tasks, overview } });
+    }
+    if (url === '/api/acquire/tasks/retry') return route.fulfill({ status: 202, json: { tasks: [], overview } });
+    if (url.startsWith('/api/library/playlists/')) return route.fulfill({ json: { ...list, entries, total: n, tracks: [] } });
+    if (url.startsWith('/api/lists/') && !url.endsWith('cover')) return route.fulfill({ json: { list, entries, tracks: [], summary } });
+    const json = {
+      '/api/session': { authenticated: true, user: { id: 1, name: '演示', role: admin ? 'admin' : 'member' }, server_id: 'demo',
+        experience: { mode: 'home_control', policy: 'switchable', can_change_mode: true }, can: { settings: admin, alarm_devices: '*' }, build: { version: 'test' } },
+      '/api/sources/subsonic': { max: 8, servers: [{ id: 'one', name: '海湾电台', source: 'subsonic-one', url: 'https://demo.invalid', user: 'demo',
+        keep: true, keep_mp3: false, cast_mp3: false, added_ms: Date.now(), health: { enabled: true, ok: 12, failed: 0, last_at_ms: Date.now(), last_ms: 190 } }] },
+      '/api/cache': cache, '/api/storage': { data: { dir: '/data' }, parts: [], songs: cache, songs_place: { place: 'cache', can_cache: true },
+        cache_dir: { dir: '/cache', by: 'mount' }, limit_mb: 4096, used_bytes: used.bytes },
+      '/api/devices': { devices: [] }, '/api/xiaomi': { account: { linked: true } }, '/api/commands': { commands: [] },
+      '/api/sources': { sources: [] }, '/api/library/missing': { songs: entries.map(({ title, artist, last_ms, plays }) => ({ title, artist, last_ms, plays })) }, '/api/acquire': overview,
+      '/api/library/online': { songs: entries, sources: [] }, '/api/library': { tracks: [], artists: [], albums: [] },
+      '/api/charts': { platforms: [{ key: 'netease', name: '示例', plays: true, charts: [{ key: 'top', title: name }] }] },
+      '/api/charts/netease': { charts: [{ ...list, key: 'top', summary }] },
+    }[url];
+    return json ? route.fulfill({ json }) : route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto('http://localhost/#/' + path);
+  const shot = async (key) => {
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+    assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('dialog[open] .sheet-body')].every((e) => e.scrollWidth <= e.clientWidth + 1)));
+    const confirm = page.locator('.acq-confirm');
+    if (await confirm.count()) {
+      assert.ok(await confirm.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length === 1;
+      }));
+    }
+    if (process.env.ACQUIRE_SHOTS) {
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: `${process.env.ACQUIRE_SHOTS}/${key}-${width}-${theme}.png` });
+    }
+  };
+  const confirm = page.locator('dialog .acq-sheet-foot button');
+  return { page, sent, reads, shot, confirm };
+}
+
+test('全在库时不提交，成员没有管理入口', async (t) => {
+  const { page, sent, shot, confirm } = await open(t, 'library/playlist/local:1', { present: 4 });
+  await page.locator('.acq-play button[aria-haspopup=dialog]').last().click();
+  await page.locator('.acq-confirm').waitFor();
+  assert.equal(await confirm.count(), 0);
+  await shot('owned');
+  assert.deepEqual(sent, []);
+  const member = await open(t, 'library/playlist/local:1', { admin: false });
+  await member.page.locator('.entries').waitFor();
+  assert.deepEqual(member.reads, []);
+});
+
+test('缺歌按来源提交，进度和重试只指向这一批', async (t) => {
+  const { page, sent, reads, shot, confirm } = await open(t, 'library/missing', { theme: 'dark' });
+  await page.locator('.lack-acts button').click();
+  await confirm.click();
+  assert.deepEqual(sent, [{ url: '/api/acquire/batches', body: { missing: true } }]);
+  await page.locator('.play-act').waitFor();
+  await shot('submitted');
+  await page.locator('.play-act').click();
+  const rows = page.locator('dialog .acq-task');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 4);
+  assert.deepEqual((await page.locator('dialog .acq-summary b').innerText()).match(/\d+/g), ['2', '1', '1']);
+  assert.ok(reads.includes('/api/acquire/batches/group'));
+  await shot('results');
+  await rows.first().click();
+  assert.equal(await page.locator('dialog .acq-sheet-foot button').count(), 0);
+  await page.keyboard.press('Escape');
+  await page.locator('.acq-detail-head').waitFor({ state: 'hidden' });
+  await rows.nth(1).click();
+  await page.locator('.acq-detail-head').waitFor();
+  await shot('retry');
+  await page.locator('dialog .acq-sheet-foot button').click();
+  await page.waitForFunction(() => !document.querySelector('.acq-detail-head'));
+  assert.deepEqual(sent.at(-1), { url: '/api/acquire/tasks/retry', body: { id: 'demo:1' } });
+});
+
+test('大清单不截屏幕首段，旧服逐批确认', async (t) => {
+  for (const old of [false, true]) {
+    const { page, sent, shot, confirm } = await open(t, 'library/missing', { n: 517, old, width: 1280, theme: old ? 'dark' : 'light' });
+    await page.locator('.lack-acts button').click();
+    assert.match(await confirm.innerText(), /517/);
+    await shot(old ? 'legacy' : 'missing');
+    await confirm.click();
+    await page.locator('.play-act').waitFor();
+    if (old) {
+      assert.deepEqual(sent.map((s) => s.body.songs.length), [...Array(10).fill(50), 17]);
+      assert.equal(new Set(sent.flatMap((s) => s.body.songs.map((song) => song.title))).size, 517);
+    }
+    else assert.deepEqual(sent.map((s) => s.body), [{ missing: true }]);
+  }
+});
+
+test('歌单筛选默认只交所见，可切回整份', async (t) => {
+  const { page, sent, shot, confirm } = await open(t, 'library/playlist/local:1', { n: 40, theme: 'dark' });
+  await page.locator('.filter input').fill('潮');
+  await page.locator('.acq-play button[aria-haspopup=dialog]').last().click();
+  const tabs = page.getByRole('dialog').getByRole('tab');
+  await tabs.last().click();
+  assert.match(await confirm.innerText(), /40/);
+  await tabs.first().click();
+  assert.match(await confirm.innerText(), /2/);
+  await shot('filtered');
+  await confirm.click();
+  assert.deepEqual(sent[0].body.songs.map((s) => s.key), ['demo:0', 'demo:3']);
+});
+
+test('同步歌单、在线专辑、歌手和榜单都提交完整来源编号', async (t) => {
+  for (const id of ['mirror:1', 'album:netease:1', 'artist:netease:1', 'chart:netease:top']) {
+    const chart = id.startsWith('chart:');
+    const { page, sent, confirm } = await open(t, chart ? 'charts/netease/top' : 'library/playlist/' + id, { n: 66, present: 3 });
+    await page.getByRole('button', { name: '更多', exact: true }).last().click();
+    await confirm.click();
+    assert.deepEqual(sent.map((s) => s.body), [{ playlist_id: id }]);
+  }
+});
+
+test('在线搜索只转存勾选的歌曲', async (t) => {
+  const { page, sent, shot, confirm } = await open(t, 'search', { width: 1280 });
+  await page.locator('.search-box input').fill('潮');
+  await page.getByText('在线音源', { exact: true }).first().click();
+  await page.locator('.acq-select button').click();
+  const picks = page.locator('.hit[role=checkbox]');
+  await picks.first().click();
+  await picks.last().click();
+  await shot('search');
+  await page.locator('.acq-select .btn-primary').click();
+  await confirm.click();
+  assert.deepEqual(sent[0].body.songs.map((s) => s.key), ['demo:0', 'demo:3']);
+});
+
+test('一次导入多张歌单后能打开第二张，导入本身不转存', async (t) => {
+  const { page, sent, confirm } = await open(t, 'library/playlists');
+  const lists = ['落日', '海边散步'].map((name, i) => ({ name, id: 'local:' + (i + 1), added: 1, action: 'created' }));
+  await page.route('**/api/lists/import/preview', (route) => route.fulfill({ json: {
+    detected_format: 'text', playlists: lists.map(({ name }) => ({ name, stats: { total: 1, matched_library: 0,
+      matched_online: 0, fallback_name: 1, unmatched: 0 }, items: [{ index: 1, status: 'fallback', raw_title: name }] })),
+  } }));
+  await page.route('**/api/lists/import/commit', (route) => route.fulfill({ json: { imported: lists } }));
+  await page.locator('.list-head-icons button[aria-label="更多歌单操作"]').click();
+  await page.locator('.head-tool-row').first().click();
+  await page.locator('.pt-wrap [role=tab]').last().click();
+  await page.locator('.pt-textarea').fill('落日\n海边散步');
+  await page.locator('.pt-actions .btn-primary').click();
+  await page.locator('.pt-pl-tabs').waitFor();
+  await page.locator('.pt-actions .btn-primary').click();
+  await page.locator('.pt-done-list button').last().click();
+  await page.locator('.acq-play .btn-quiet').last().click();
+  assert.deepEqual(sent, []);
+  await confirm.click();
+  await page.locator('.play-act').waitFor();
+  assert.deepEqual(sent.map((s) => s.body), [{ playlist_id: 'local:2' }]);
+});
+
+test('批次失效时保留错误提示，不改走单曲排队', async (t) => {
+  const { page, sent, confirm } = await open(t, 'library/missing');
+  await page.route('**/api/acquire/batches/group', (route) => route.fulfill({ status: 404, json: { error: 'batch_expired' } }));
+  await page.locator('.lack-acts button').click();
+  await confirm.click();
+  await page.locator('.play-act').click();
+  await page.locator('dialog [role=alert]').waitFor();
+  assert.equal(await page.locator('dialog .acq-task').count(), 0);
+  assert.equal(sent.length, 1);
+});
+
+test('缺歌单曲已落盘但扫描失败时不显示排队成功', async (t) => {
+  const { page } = await open(t, 'library/missing');
+  await page.route('**/api/acquire/tasks', (route) => route.fulfill({ status: 202, json: {
+    tasks: [{ id: 'single', title: names[0], status: 'failed', result: 'pending_scan', track_id: 8 }],
+  } }));
+  await page.locator('.lack-dl').first().click();
+  await page.locator('.play-state [role=alert]').waitFor();
+  assert.equal(await page.locator('.play-act').count(), 0);
+});
+
+test('服务器缓存用量能直达明细，窄屏下开关与用量同行', async (t) => {
+  const { page, shot } = await open(t, 'account/servers', { theme: 'light' });
+  const row = page.locator('.srv-opts li').first();
+  await row.getByRole('switch').waitFor();
+  await row.scrollIntoViewIfNeeded();
+  assert.ok(await row.evaluate((r) => {
+    const mid = (el) => { const b = el.getBoundingClientRect(); return b.y + b.height / 2; };
+    return Math.abs(mid(r.querySelector('b')) - mid(r.querySelector('.switch'))) < 2;
+  }));
+  await page.locator('#set-servers.st-located').waitFor({ state: 'hidden' });
+  await shot('cache');
+  await row.getByRole('button').click();
+  const usage = page.locator('.sto-usage').first();
+  await usage.locator('summary').click();
+  await usage.locator('.sto-by').waitFor();
+});
+
+test('单曲菜单能直接提交，转存设置保留扫描控制', async (t) => {
+  const { page, shot, sent } = await open(t, 'library/playlist/local:1', { theme: 'dark' });
+  await page.locator('.entry .track-more').first().click();
+  const action = page.getByRole('button', { name: '转存到曲库', exact: true });
+  await action.waitFor();
+  await shot('song');
+  await action.click();
+  await page.locator('.play-act').waitFor();
+  assert.deepEqual(sent[0].body.songs.map((s) => s.key), ['demo:0']);
+  await page.goto('http://localhost/#/account/acquire');
+  await page.locator('#set-acquire.open .acq-opt [role=switch]').first().waitFor();
+});

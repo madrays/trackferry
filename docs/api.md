@@ -264,7 +264,7 @@
 | `PUT /api/library/cast` `{"mp3":true}` | 投屏时曲库里的无损歌转成 MP3 再投；没有 ffmpeg 也没连上曲库服务器（飞牛音乐、Navidrome、Jellyfin、Emby）时打开会回 409 |
 | `GET /api/sources/subsonic` · `POST /api/sources/subsonic/try` · `POST /api/sources/subsonic` · `PUT·DELETE /api/sources/subsonic/{id}` | 找歌用的 Subsonic 服务器：列表与各自状态；按表单试连不保存；新加；改、删。表单 `{"name":"","url":"","user":"","password":""}`，改的时候密码留空表示不变 |
 | `GET /api/sources/subsonic/{id}/search?q=` | 在一台服务器上试搜，返回 `songs` 和耗时 `ms` |
-| `PUT /api/sources/subsonic/{id}/keep` `{"keep":true,"mp3":false,"cast_mp3":false}` | 这台服务器的音频选项，只改带上的字段：`keep` 听过的歌要不要存到本机，`mp3` 存成 MP3（否则存原文件），`cast_mp3` 投屏一律给 MP3（否则优先原文件） |
+| `PUT /api/sources/subsonic/{id}/keep` `{"keep":true,"mp3":false,"cast_mp3":false}` | 这台服务器的音频选项，只改带上的字段：`keep` 听过的歌是否使用服务器缓存，`mp3` 存成 MP3（否则存原文件），`cast_mp3` 投屏一律给 MP3（否则优先原文件） |
 | `PUT /api/sources/subsonic/{id}/badge` `{"badge":"data:image/png;base64,…"}` | 换上这台服务器的自选角标（正方形小图），空字符串恢复成服务器软件的徽标 |
 | `GET /api/acquire` · `PUT /api/acquire/settings` | 转存：能存的位置、已存多少、入库后扫描哪些曲库、任务列表；改设置（存到哪里、什么时候转存、音质、文件名排法、标签、封面、歌词等） |
 | `POST /api/acquire/tasks` `{"songs":[{"key":"","title":"","artist":"","album":""}],"favorite":false,"playlists":[]}` | 把歌加进转存队列；带 `favorite` 或 `playlists` 时入库后再点亮收藏、写进那些歌单 |

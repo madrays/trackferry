@@ -105,10 +105,10 @@ export function QualityCard() {
       )}
 
       {canSettings && servers && (
-        <section className="q-tile">
+        <section className="q-tile" id="set-cache-format">
           <header><b>Subsonic 服务器</b>{servers.length > 0 && <button type="button" className="link" onClick={() => goToSetting('servers')}>管理服务器</button>}</header>
           {servers.length === 0 && (
-            <Row title="还没加服务器" hint="加了之后，投屏和存到本机的格式在这里选">
+            <Row title="还没加服务器">
               <button type="button" className="link" onClick={() => goToSetting('servers')}>去添加</button>
             </Row>
           )}
@@ -121,12 +121,12 @@ export function QualityCard() {
               </Row>
               {s.keep
                 ? (
-                  <Row title="存到本机" hint={s.keep_mp3 ? '存 MP3，哪台设备都能放' : '存原文件，放不了无损的设备另取 MP3'}>
-                    <Seg label={`${s.name}存到本机的格式`} value={s.keep_mp3} busy={busy === s.id} onPick={(v) => serverPrefs(s, { mp3: v })}
+                  <Row title="服务器缓存格式">
+                    <Seg label={`${s.name}服务器缓存格式`} value={s.keep_mp3} busy={busy === s.id} onPick={(v) => serverPrefs(s, { mp3: v })}
                       options={[{ value: false, label: '原文件' }, { value: true, label: 'MP3' }]} />
                   </Row>
                 )
-                : <Row title="存到本机" hint="没打开，听过的歌不存"><button type="button" className="link" onClick={() => goToSetting('servers')}>去打开</button></Row>}
+                : <Row title="服务器缓存格式"><button type="button" className="link" onClick={() => goToSetting('servers')}>去打开</button></Row>}
             </div>
           ))}
         </section>
@@ -138,10 +138,10 @@ export function QualityCard() {
   );
 }
 
-export function Row({ id, title, hint, children }: { id?: string; title: ReactNode; hint: ReactNode; children: ReactNode }) {
+export function Row({ id, title, hint, children }: { id?: string; title: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
     <div className="q-row" id={id && `set-${id}`}>
-      <span><b>{title}</b><small>{hint}</small></span>
+      <span><b>{title}</b>{hint && <small>{hint}</small>}</span>
       {children}
     </div>
   );

@@ -14,7 +14,7 @@ import { songPicture, useBackdrop } from '../stage/Stage';
 import { lookFor } from './Search';
 import { sourceDisplayName, sourceTooltip } from '../route';
 import { useFit } from '../fit';
-import { AcquireAll } from '../components/Acquire';
+import { AcquireAll } from '../components/AcquireAll';
 import { localPlayer } from '../experience';
 
 type Nav = (p: Place, from?: Element | null) => void;
@@ -134,7 +134,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
     setBusy(true); setSaid(null);
     try {
       const r = await api.chartSave(p.key, k);
-      setSaid({ text: `存好了：歌单“${r.list.name}”，${r.added} 首`, to: { page: 'library', kind: 'playlist', id: r.list.guid } });
+      setSaid({ text: `已存成歌单“${r.list.name}”，${r.added} 首，只保存清单`, to: { page: 'library', kind: 'playlist', id: r.list.guid } });
     } catch (e) { setSaid({ text: (e as ApiError).message }); } finally { setBusy(false); }
   };
 
@@ -215,7 +215,7 @@ export function Charts({ at, devices, navigate }: { at?: string; devices: Device
             </dl>
             <div className="bd-acts">
               {plays > 0 && <Play what={{ collection: from }} title={show === 'library' ? `${title}里曲库有的歌` : title} devices={devices} label={show === 'library' ? `播放这 ${s.library} 首` : plays < s.total ? `播放 ${plays} 首` : `播放全榜 ${plays} 首`} ordered="按名次" />}
-              {!localPlayer() && show !== 'library' && s.online > 0 && <AcquireAll key={id} entries={d.entries} />}
+              {show !== 'library' && <AcquireAll key={id} name={d.list.name} id={id} entries={d.entries} />}
               <button type="button" className="btn btn-small btn-line" disabled={busy} onClick={save}>{busy ? '正在存…' : '存成歌单'}</button>
             </div>
             <p className="bd-when num">{p?.name} · {ago(d.list.synced_ms)}更新{!localPlayer() && s.library < s.total && <> · <a href={`/api/lists/${encodeURIComponent(id)}/missing.csv`} download>导出曲库没有的</a></>}</p>
