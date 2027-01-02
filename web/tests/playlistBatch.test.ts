@@ -42,7 +42,9 @@ test('半批成功或断线时，读不全和撤权均不重写，核实后仅�
     }, () => true);
     await run();
     for (let i = 0; i < 2; i++) assert.equal((await run('r'))[0].status, 'unconfirmed');
-    assert.equal((await run('r'))[0].added, 1);
+    const [result] = await run('r');
+    assert.equal(result.added, lost ? 1 : 2);
+    assert.equal(result.unchanged, lost ? 2 : 1);
     assert.deepEqual(writes, [[1,2,3], [2]]);
   }
 });
@@ -59,4 +61,18 @@ test('换服后中止下一批和重试', async () => {
   await assert.rejects(run());
   await assert.rejects(run('r'));
   assert.equal(count, 1);
+});
+
+test('回读总数自洽但缺少已确认的歌曲，保留断点且不覆盖已有计数', async () => {
+  let writes = 0;
+  const run = playlistBatch(['a'], tracks.slice(0, 3), {
+    async playlist() { return detail([1]); },
+    async addTracksToPlaylists() {
+      writes++;
+      return { targets: [{ id: 'a', status: 'failed', added: 1, unchanged: 1, failed: 1 }] };
+    },
+  }, () => true);
+  await run();
+  const [result] = await run('a');
+  assert.deepEqual([result.status, result.added, result.unchanged, writes], ['unconfirmed', 1, 1, 1]);
 });
