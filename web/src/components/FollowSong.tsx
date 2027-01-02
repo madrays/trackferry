@@ -38,13 +38,15 @@ function FollowSheet({ song, close, added }: { song: HereSong; close: () => void
   const [groups, setGroups] = useState<SongGroup[]>();
   const [error, setError] = useState('');
   const [owner] = useState(experienceVersion);
+  const [version, setVersion] = useState(here.findVersion);
   const [turn, setTurn] = useState(0);
-  const current = () => owner === experienceVersion() && hereSong(hereNow())?.key === song.key;
+  const current = () => owner === experienceVersion() && version === here.findVersion && hereSong(hereNow())?.key === song.key;
   useEffect(() => {
     let live = true;
     setError('');
     discover(song, () => live && current()).then(({ groups, failed }) => {
-      if (!live || !current()) return;
+      if (!live) return;
+      if (!current()) { setGroups([]); setError('播放列表已变化'); return; }
       const h = hereNow(), next = suggestions(h.songs, h.i, groups);
       if (!next.length && failed) setError('暂时读不到相关歌曲');
       setGroups(next);
@@ -52,7 +54,7 @@ function FollowSheet({ song, close, added }: { song: HereSong; close: () => void
     return () => { live = false; };
   }, [turn]);
   const append = (group: SongGroup) => {
-    if (!current()) return;
+    if (!current()) { setGroups([]); setError('播放列表已变化'); return; }
     const h = hereNow(), [fresh] = suggestions(h.songs, h.i, [group]);
     if (fresh && here.append(fresh.songs)) added(fresh.songs.length);
     close();
@@ -60,7 +62,7 @@ function FollowSheet({ song, close, added }: { song: HereSong; close: () => void
   return <Sheet title="顺着听" onClose={close}>
     {!groups && <p className="center"><span className="spinner" /></p>}
     {groups?.length === 0 && <p className="center">{error || '暂时没有其他相关歌曲'}</p>}
-    {error && <button className="btn btn-small" onClick={() => { setGroups(undefined); setTurn(turn + 1); }}>重试</button>}
+    {error && <button className="btn btn-small" onClick={() => { setVersion(here.findVersion); setGroups(undefined); setTurn(turn + 1); }}>重试</button>}
     {groups?.map((group, i) => <section className="follow-group" key={i}>
       <header><b>{group.name}</b><button className="btn btn-small" onClick={() => append(group)}>{group.songs.length} 首放到队尾</button></header>
       <ol>{group.songs.map((x) => <li key={x.key}><Cover cover={x.cover} title={x.title} artist={x.artist} /><b>{x.title}</b></li>)}</ol>

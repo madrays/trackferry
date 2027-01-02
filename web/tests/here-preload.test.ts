@@ -1384,3 +1384,19 @@ test('只播当前页按点击时的末页排队，翻页不改它，发送到�
   assert.equal(body.source, 'songs');
   assert.deepEqual(body.songs.map((s) => s.track_id), [9,2]);
 });
+
+test('批量移出不让旧接力快照接管，确认之前不转出半份列表', async () => {
+  await play();
+  const { hereTransfer } = await import('../src/here.ts');
+  const before = hereTransfer()!;
+  const { version, songs } = await here.whole();
+  const blocked = Promise.withResolvers<void>();
+  nas.hold = blocked.promise;
+  const removing = here.removeMany(version, [songs[1]]);
+  await settle();
+  assert.equal(before.isCurrent(), false);
+  assert.equal(hereTransfer(), null);
+  blocked.resolve();
+  await removing;
+  assert.deepEqual(hereTransfer()?.items.map((x) => x.id), [1, 3]);
+});

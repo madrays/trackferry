@@ -158,6 +158,7 @@ export class PlaySession implements Hand<HereSong> {
   /** 这页正独占着指定会话（非借用、未离开）。 */
   owns(id: string) { return !!id && this.id === id && !this.shared && !this.left && !this.gone; }
   get borrowing() { return this.shared; }
+  get removingBatch() { return this.removing; }
   /** 发现别的标签页正用着同一份：退回借用态，下次操作建自己的。 */
   markShared() { if (this.id && !this.left) this.shared = true; }
 
@@ -315,8 +316,8 @@ export class PlaySession implements Hand<HereSong> {
       const v = await this.host.ask<View>('GET', `${BASE}/${this.id}/window?from=${songs.length}&limit=${limit}`, undefined, false, signal);
       this.checkFind(version, signal);
       if (v.id !== this.id || v.rev !== this.rev || v.round !== this.round || v.total !== this.count ||
-          v.at !== on.slot || v.index !== on.index || (v.check ?? '') !== this.check ||
-          !v.window?.length || v.window.length > limit) return stale();
+          v.at !== on.slot || v.index !== on.index || (v.check ?? '') !== this.check) this.refreshList();
+      if (!v.window?.length || v.window.length > limit) return stale();
       for (const x of v.window) {
         if (x.index !== songs.length || x.round !== this.round || !Number.isSafeInteger(x.slot) || x.slot < 0 ||
             slots.has(x.slot) || known.has(x.index) && known.get(x.index) !== x.slot) return stale();
@@ -426,6 +427,8 @@ export class PlaySession implements Hand<HereSong> {
     this.checkFind(version);
     if (this.removing || this.shared || this.around) throw new Error('播放列表正在更改');
     this.removing = true;
+    this.touched++; // 已读走的接力快照不能带着旧列表接管
+    version = this.findVersion;
     try {
       for (let i = 0; i < songs.length; i += 200) {
         this.checkFind(version);
@@ -437,7 +440,7 @@ export class PlaySession implements Hand<HereSong> {
         let v: View;
         try {
           v = await this.host.ask<View>('POST', `${BASE}/${this.id}/ops`, body);
-          if (v.id !== this.id || v.round !== on.round || v.at !== on.slot || v.rev <= this.rev ||
+          if (v.id !== this.id || v.round !== on.round || v.at !== on.slot || v.rev !== this.rev + part.length ||
               v.total !== this.count - part.length || !v.window?.length || v.gone?.length || v.step !== 'keep') {
             throw new Error('没有收到完整的移出结果');
           }

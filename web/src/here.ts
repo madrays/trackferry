@@ -1845,7 +1845,7 @@ function position() {
 export function hereTransfer() {
   const song = hereSong(s), x = line;
   cancelPendingPlay();
-  if (!song || !x || s.waiting || s.seeking !== null) return null;
+  if (!song || !x || x.removingBatch || s.waiting || s.seeking !== null) return null;
   cache.interrupt('transfer');
   const stamp = intent, load = loadID, mode = s.mode, touched = x.touched;
   const isCurrent = () => intent === stamp && loadID === load && x === line && x.touched === touched;
