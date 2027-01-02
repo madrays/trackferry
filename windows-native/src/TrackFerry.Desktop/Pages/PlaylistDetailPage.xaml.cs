@@ -140,6 +140,9 @@ public sealed partial class PlaylistDetailPage : Page
             PlayPlaylistBtn.Visibility = playable ? Visibility.Visible : Visibility.Collapsed;
             PushPlaylistBtn.Visibility = playable && _services.CanUseHomeControl ? Visibility.Visible : Visibility.Collapsed;
             PlaylistActions.Visibility = Visibility.Visible;
+            SyncButton.Visibility = _playlist.IsReadOnly && _playlist.Id.StartsWith("mirror:", StringComparison.Ordinal) &&
+                _services.CanSettings && !_services.IsSandboxMode && HttpTrackFerryApiClient.CanSync(_services.CurrentMe)
+                ? Visibility.Visible : Visibility.Collapsed;
             var editable = _playlist.Editable && _services.LiveApiClient != null;
             PlaylistTrackTable.RemoveFromPlaylist = editable ? RemoveEntryAsync : null;
             RenameItem.Visibility = _playlist.CanRename ? Visibility.Visible : Visibility.Collapsed;
@@ -225,6 +228,41 @@ public sealed partial class PlaylistDetailPage : Page
     {
         if (_playlist is null) return;
         await LibraryPage.ExportPlaylistWithPickerAsync(this, _playlist.Id, _playlist.Name);
+    }
+
+    private async void OnSyncChange(object sender, RoutedEventArgs e)
+    {
+        if (_services.LiveApiClient is not { } api || _playlist is not { IsReadOnly: true } list) return;
+        var scope = _services.SearchScope;
+        var remove = sender is MenuFlyoutItem { Tag: "stop" };
+        bool Current() => IsLoaded && _playlist == list && _services.LiveApiClient == api &&
+            scope == _services.SearchScope && _services.CanSettings;
+        if (remove)
+        {
+            var confirm = new ContentDialog
+            {
+                Title = $"取消同步「{list.Name}」？", Content = "只移除这里的同步副本，网易云原歌单会保留。",
+                XamlRoot = XamlRoot, RequestedTheme = DialogLook.Theme, PrimaryButtonText = "取消同步", CloseButtonText = "保留"
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+        if (!Current()) return;
+        SyncButton.IsEnabled = false;
+        try
+        {
+            using var loading = _services.MainWindow?.BeginLoading("正在更新歌单…");
+            var result = await api.UpdateMirrorAsync(_services.CurrentMe, list.Id, remove);
+            if (!Current()) return;
+            _services.MainWindow?.ShowToast(result.Message);
+            _services.CoreRepository.NotifyPlaylistsChanged();
+            if (remove && result.Ok)
+            {
+                if (Frame.CanGoBack) Frame.GoBack();
+                else _services.MainWindow?.NavigateToSection("library", "playlists");
+            }
+            else { _playlist = null; await LoadPlaylistAsync(); }
+        }
+        finally { SyncButton.IsEnabled = true; }
     }
 
     private async Task EditAsync(string title, object content, string submit, Func<HttpTrackFerryApiClient, PlaylistItem, Task<ApiActionResult>> apply)

@@ -29,6 +29,25 @@ public sealed partial class WindowsPlaybackRegressionTests
     }
 
     [Fact]
+    public async Task MirrorChangesRequireAdminAndNeverDeleteOrdinaryLists()
+    {
+        using var api = new HttpTrackFerryApiClient(_route.ActiveBaseUrl);
+        var admin = ClientMeInfo.DefaultAdmin;
+        var member = admin with { User = admin.User with { Role = "member" } };
+        Assert.False((await api.FollowPlaylistAsync(member, "7", false)).Ok);
+        Assert.False((await api.UpdateMirrorAsync(admin, "local:7", true)).Ok);
+        Assert.False((await api.UpdateMirrorAsync(admin with { ExperienceMode = "local_player" }, "mirror:7", false)).Ok);
+        Assert.Empty(_calls);
+        _reply = path => (200, path.EndsWith("/mine") ? """{"lists":[{"id":"1","liked":true},{"id":"2","followed":"mirror:3"}]}""" :
+            """{"guid":"mirror:7","linked":true}""");
+        Assert.True(Assert.Single(await api.SyncChoicesAsync(admin, default)).Liked);
+        Assert.True((await api.FollowPlaylistAsync(admin, "", true)).Ok);
+        Assert.True((await api.UpdateMirrorAsync(admin, "mirror:7", false)).Ok);
+        Assert.True((await api.UpdateMirrorAsync(admin, "mirror:7", true)).Ok);
+        Assert.StartsWith("DELETE /api/lists/", _calls.Last());
+    }
+
+    [Fact]
     public void SharedPlaylistActions()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

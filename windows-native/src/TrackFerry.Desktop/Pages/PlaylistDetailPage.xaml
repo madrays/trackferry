@@ -61,6 +61,14 @@
                         <Button Style="{StaticResource TfActionIconStyle}" Padding="15,3" Click="OnExportPlaylistClick" BorderBrush="{ThemeResource TfLineBrush}">
                             <TextBlock Text="导出整张歌单" FontSize="12.5" Foreground="{ThemeResource TfInk2Brush}" />
                         </Button>
+                        <DropDownButton x:Name="SyncButton" Content="管理同步" Visibility="Collapsed">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="立即刷新" Click="OnSyncChange" />
+                                    <MenuFlyoutItem Text="取消同步" Tag="stop" Click="OnSyncChange" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
                         <DropDownButton x:Name="EditButton" Content="整理歌单" Visibility="Collapsed">
                             <DropDownButton.Flyout>
                                 <MenuFlyout>
