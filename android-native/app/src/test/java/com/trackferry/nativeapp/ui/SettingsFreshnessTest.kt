@@ -202,6 +202,18 @@ class SettingsFreshnessTest {
         return actions[0].performScrollTo().assertIsDisplayed().assertIsEnabled()
     }
 
+    @Test fun localAvatarSelectionDoesNotChangeFamilyBrandAndIsForgottenOnSignOut() {
+        val brand = com.trackferry.nativeapp.core.BrandCatalog.state.value
+        show { AccountAvatar(app, app.currentMe.value) { androidx.compose.material3.Text("管理员") } }
+        rule.onNodeWithTag("account.avatar").performClick()
+        rule.onNodeWithContentDescription("听歌小猫", useUnmergedTree = true).performClick()
+        until { app.avatars.read("fake:1")?.preset == "kitten" }
+        assertEquals(brand, com.trackferry.nativeapp.core.BrandCatalog.state.value)
+        assertEquals(0, count("PUT /api/brand"))
+        rule.runOnIdle { app.signOut() }
+        assertEquals(null, app.avatars.read("fake:1"))
+    }
+
     @Test fun followChecksOnlyInForegroundAndPreservesOldCopiesWhenMembershipChanges() {
         val follows = com.trackferry.nativeapp.data.DownloadFollows(app) { com.trackferry.nativeapp.player.PreloadAccess.Unmetered }
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)

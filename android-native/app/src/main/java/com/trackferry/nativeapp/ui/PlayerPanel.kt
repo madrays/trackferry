@@ -382,9 +382,13 @@ private fun ListeningAccount(app: TrackFerryApp, sessions: Boolean) {
     }
     LaunchedEffect(Unit) { runAction { name = AdminApiHelper.requestJson(app, "GET", "/api/me").getOrThrow().getString("name") } }
     Column(Modifier.fillMaxWidth().padding(DesignTokens.Layout.spaceXlDp).spec("listen.account.identity")) {
-        Text(me.displayName, color = palette.inkBright, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.SemiBold)
-        Text(listOf(if (me.isAdmin) "管理员" else "家庭成员", me.username).filter { it.isNotBlank() }.joinToString(" · "),
-            color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+        AccountAvatar(app, me) {
+            Column {
+                Text(me.displayName, color = palette.inkBright, fontSize = DesignTokens.TypeSize.sheetTitle, fontWeight = FontWeight.SemiBold)
+                Text(listOf(if (me.isAdmin) "管理员" else "家庭成员", me.username).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = palette.ink2, fontSize = DesignTokens.TypeSize.caption)
+            }
+        }
     }
     SettingThinDivider()
     if (me.canChangeMode) ModeRow(listening = true, enabled = !busy) { app.openExperience() }

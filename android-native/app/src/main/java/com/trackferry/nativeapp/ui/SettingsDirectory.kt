@@ -137,7 +137,7 @@ internal fun settingsDirectory(
         entry("me", "这台设备", "设备名称 清空本机播放列表")
     }
     entry("appearance", "外观", "外观与主题 外观与窗口 日间主题 夜间主题 跟随系统")
-    entry("password", "我的账号", "账号与成员 播放与账号 播放设置 管理密码 修改密码 退出登录",
+    entry("password", "我的账号", "账号与成员 播放与账号 播放设置 本机头像 管理密码 修改密码 退出登录",
         "account_family", sheet = SheetRoute.Account.takeIf { listen })
     field("sessions", "登录设备", "我的设备 踢下线 移除登录设备", SheetRoute.Sessions.takeIf { listen })
     if (admin) {
