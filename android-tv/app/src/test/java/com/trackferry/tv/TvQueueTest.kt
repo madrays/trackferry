@@ -32,6 +32,21 @@ class TvQueueTest {
         assertEquals(2, player.currentMediaItemIndex)
     }
 
+    @Test fun insertAndMoveAcrossLoopBoundaryKeepCurrentSlot() = withQueue { player ->
+        val old = player.snapshot()
+        player.repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL
+        assertFalse(player.movePending(1, 1))
+        assertTrue(player.movePending(2, 1))
+        assertEquals(old.items[2].mediaId, player.getMediaItemAt(0).mediaId)
+        assertTrue(player.enqueue(listOf(song(5)), true))
+        assertEquals("5", player.getMediaItemAt(2).identity)
+        player.removeMediaItem(0)
+        assertEquals(old.mediaId, player.currentMediaItem?.mediaId)
+        assertEquals(5400, player.currentPosition)
+        assertFalse(player.playWhenReady)
+        assertFalse(player.enqueue(listOf(song(8).copy(restricted = true))))
+    }
+
     @Test fun relatedGroupsAndAppend() = withQueue { player ->
         val now = player.snapshot()
         val groups = relatedGroups(song(2), now.items.mapNotNull { it.song() },

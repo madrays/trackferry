@@ -929,6 +929,21 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             delay(4_000)
         }
     }
+    var editing by remember(playback.items, playback.mediaId, mode) { mutableIntStateOf(-1) }
+    val slot = editing
+    if (nas != null && slot in playback.items.indices && slot != playback.itemIndex) {
+        val at = coming.indexOf(slot)
+        fun edit(action: Player.() -> Unit) {
+            nas.queuePlayer(playback)?.takeIf { it.modeName() == mode }?.action()
+            editing = -1
+        }
+        CarSheet(playback.items[slot].mediaMetadata.title.toString(), { editing = -1 }) { focus ->
+            TvButton("返回", Modifier.focusRequester(focus), glyph = TvGlyph.Back) { editing = -1 }
+            if (at > 0) TvButton("上移", Modifier.fillMaxWidth()) { edit { movePending(slot, -1) } }
+            if (at >= 0 && at < coming.lastIndex) TvButton("下移", Modifier.fillMaxWidth()) { edit { movePending(slot, 1) } }
+            TvButton("移出队列", Modifier.fillMaxWidth(), glyph = TvGlyph.Close) { edit { removeMediaItem(slot) } }
+        }
+    }
     // 再显示一批以后，焦点落到新出来的第一首
     var fresh by remember { mutableIntStateOf(-1) }
     val freshFocus = remember { FocusRequester() }
@@ -941,7 +956,10 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
             val extras = item.mediaMetadata.extras
             val source = p?.source?.ifBlank { null } ?: extras?.getString("source").orEmpty()
             val origin = if (p?.source.isNullOrBlank()) extras?.getString("origin").orEmpty() else p!!.origin
-            FerryTile(Modifier.fillMaxWidth().then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }), { choose(i) }, selected = current) {
+            val more: (() -> Unit)? = if (nas != null && !current) ({ editing = i }) else null
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FerryTile(Modifier.weight(1f).then(when (at) { 0 -> Modifier.focusRequester(first); fresh -> Modifier.focusRequester(freshFocus); else -> Modifier }),
+                { choose(i) }, selected = current, onLongClick = more) {
                 Row(Modifier.padding(horizontal = 13.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (current) "▶" else "${i + 1}", Modifier.widthIn(min = 24.dp), color = if (current) CurrentTrackInk else Muted, fontSize = 15.sp)
                     Column(Modifier.weight(1f)) {
@@ -954,6 +972,8 @@ private fun QueuePanel(playback: Playback, mode: String, nas: NasConnection?, fi
                             color = tone, fontSize = 12.sp)
                     }
                 }
+            }
+            if (more != null) RowActionIcon("调整队列", TvGlyph.More, onClick = more)
             }
         }
         if (!finding && coming.size > shown) item(key = "more") {

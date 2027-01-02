@@ -2,6 +2,8 @@ package com.trackferry.tv
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -109,7 +111,7 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
         val inSubPanel = picking || fav.view != null
         Column(Modifier.widthIn(max = 620.dp).fillMaxWidth(panelPart(.54f)).heightIn(max = 620.dp)
             .glass(shape).carPanel()
-            .padding(horizontal = 26.dp, vertical = 22.dp).then(if (inSubPanel) Modifier else Modifier.carScroll()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            .padding(horizontal = 26.dp, vertical = 22.dp).then(if (inSubPanel) Modifier else Modifier.verticalScroll(rememberScrollState())), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (picking) {
                 CarBack { closeSubOrDialog() }
                 TvPlaylistPicker(nas, PlaylistSong(track), changed = changed) {
@@ -139,6 +141,18 @@ internal fun TvSongActions(nas: NasConnection, song: NasTrack, onDismiss: () -> 
                     fav.toggle(PlaylistSong(track), starred)
                 }
                 ActionRow("加入歌单", TvGlyph.Add, mod().focusRequester(pickFocus), enabled = !locked) { said = ""; picking = true }
+                if (track.canPlay) {
+                    fun insert(next: Boolean) {
+                        val player = PlaybackService.localQueue
+                        when {
+                            player == null || NasPlayback.connection?.pairing != nas.pairing -> said = "播放连接已变化"
+                            player.enqueue(listOf(track), next) -> onDismiss()
+                            else -> said = "播放队列已满"
+                        }
+                    }
+                    ActionRow("下一首放", TvGlyph.Next, mod(), enabled = !locked) { insert(true) }
+                    ActionRow("放到队尾", TvGlyph.Queue, mod(), enabled = !locked) { insert(false) }
+                }
                 if (LocalCarFrame.current != null && !online) {
                     val (words, press) = rememberCarSong(track) { said = it }
                     ActionRow(words.label, TvGlyph.Download, mod(), on = words.on, note = words.note, onClick = press)
