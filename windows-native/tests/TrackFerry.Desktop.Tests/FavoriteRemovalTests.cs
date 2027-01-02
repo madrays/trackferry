@@ -378,6 +378,35 @@ public sealed partial class WindowsPlaybackRegressionTests
     private const string LocalOnly = """{"favorite":true,"locations":[{"id":"local"}]}""";
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APartialListCannotEraseLocationsConfirmedByAnAddOrEarlierList(bool fromAdd)
+    {
+        using var audio = new SynthFallbackAudioEngine();
+        using var store = new PlaybackStore(audio, _repository, _route);
+        if (fromAdd)
+        {
+            _reply = _ => (200, """{"favorite":true,"targets":[{"id":"local","status":"changed"},{"id":"emby","status":"changed"}]}""");
+            Assert.True((await store.ToggleTrackFavoriteAsync(await SampleTrackAsync("42", false))).IsFavorite);
+        }
+        else
+        {
+            _reply = _ => (200, BothLocations);
+            await _repository.GetFavoriteTracksAsync();
+            var page = 0;
+            _reply = _ => (200, ++page == 1 ? """{"total":2,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}""" :
+                """{"total":2,"entries":[]}""");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _repository.GetFavoriteTracksAsync());
+        }
+        _calls.Clear();
+        _reply = path => (200, path.EndsWith("/favorite") ? LocalOnly : BothLocations);
+        var ask = await store.ToggleTrackFavoriteAsync(await SampleTrackAsync("42"));
+        Assert.All(_calls, call => Assert.StartsWith("GET ", call));
+        Assert.Equal(FavoriteStepKind.NeedsChoice, ask.Kind);
+        Assert.Equal(["local", "emby"], ask.Choices!.Select(l => l.Id));
+    }
+
+    [Theory]
     [InlineData("""{"total":1,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}],"unavailable":[{"id":"emby"}]}""")]
     [InlineData("""{"total":2,"entries":[{"track":{"id":42},"locations":[{"id":"local"}]}]}""")]
     [InlineData("""{"total":2,"entries":[{"track":{"id":43},"locations":[{"id":"local"}]}]}""")]

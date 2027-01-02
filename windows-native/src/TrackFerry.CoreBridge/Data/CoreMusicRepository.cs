@@ -831,8 +831,11 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
         var page = ParseCollection(root, verify ?? ((id, locations) =>
         {
             if (session != SessionKey) return;
-            if (unavailable) _favoriteLocations.TryAdd(StripOnlinePrefix(id), []);
-            else RecordListLocations(id, locations);
+            var key = StripOnlinePrefix(id);
+            if (unavailable) _favoriteLocations.TryAdd(key, []);
+            // 浏览时可能只读到一页。先记下新位置，旧位置只在完整复核或写入确认后移除。
+            else if (locations.Count > 0)
+                _favoriteLocations.AddOrUpdate(key, locations, (_, old) => locations.UnionBy(old, l => l.Id).ToArray());
         }));
         return (page.Select(t => t with { IsFavorite = true }).ToArray(), total < 0 ? offset + page.Count : total);
     }
@@ -1204,11 +1207,6 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
     public string SessionKey => $"{CurrentServerKey()}:{Volatile.Read(ref _accountGeneration)}";
 
-    private void RecordListLocations(string trackId, IReadOnlyList<FavoriteLocation> locations)
-    {
-        if (locations.Count > 0) _favoriteLocations[StripOnlinePrefix(trackId)] = locations;
-    }
-
     public bool IsTrackFavorited(TrackItem track)
     {
         if (IsSandboxMode) return _fallback.IsTrackFavorited(track);
@@ -1236,8 +1234,7 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
             var live = await VerifyLiveFavoriteLocationsAsync(session, favKey, ct).ConfigureAwait(false);
             if (live.Count > 0) state = new(true, state.Locations.UnionBy(live, l => l.Id).ToArray());
         }
-        RecordListLocations(favKey, state.Locations);
-        await RecordConfirmedFavoriteAsync(session, key, track.Id, state.IsFavorite, ct).ConfigureAwait(false);
+        await RecordConfirmedFavoriteAsync(session, key, track.Id, state, ct).ConfigureAwait(false);
         return state;
     }
 
@@ -1319,32 +1316,33 @@ public sealed partial class CoreMusicRepository : IMusicRepository, IDisposable
 
         var outcome = FavoriteWriteOutcome.Parse(text, favorite, reqTargets);
         if (!outcome.Confirmed) return outcome;
-        if (!favorite && known is { Count: > 0 })
+        if (usePut && outcome.Targets.Count == 0) return new(false, !favorite, [], "未收到收藏位置的更新结果");
+
+        var applied = outcome.Targets.Where(t => t.Status is "changed" or "unchanged").Select(t => new FavoriteLocation(t.Id, t.Name));
+        IReadOnlyList<FavoriteLocation> locations = favorite
+            ? applied.UnionBy(known ?? [], l => l.Id).ToArray()
+            : (known ?? []).ExceptBy(applied.Select(t => t.Id), l => l.Id).ToArray();
+        // 尚未扫入曲库的远端收藏不会计入总红心。只有实时列表也确认空了才熄心。
+        if (!outcome.IsFavorite && locations.Count > 0)
         {
-            if (outcome.Targets.Count == 0) return new(false, true, [], "未收到收藏位置的更新结果");
-            var removed = outcome.Targets.Where(t => t.Ok).Select(t => t.Id);
-            IReadOnlyList<FavoriteLocation> left = known.ExceptBy(removed, l => l.Id).ToArray();
-            // 尚未扫入曲库的远端收藏不会计入总红心。只有实时列表也确认空了才熄心。
-            if (!outcome.IsFavorite && left.Count > 0)
-            {
-                try { left = await VerifyLiveFavoriteLocationsAsync(session, favKey, ct).ConfigureAwait(false); }
-                catch (InvalidOperationException) when (session == SessionKey) { /* 暂时读不全，保留未移除的位置。 */ }
-                outcome = outcome with { IsFavorite = left.Count > 0 };
-            }
-            if (session != SessionKey) return new(false, true, [], "服务器已切换，请重新加载");
-            if (left.Count > 0) _favoriteLocations[favKey] = left;
-            else _favoriteLocations.TryRemove(favKey, out _);
+            try { locations = await VerifyLiveFavoriteLocationsAsync(session, favKey, ct).ConfigureAwait(false); }
+            catch (InvalidOperationException) when (session == SessionKey) { /* 暂时读不全，保留未移除的位置。 */ }
+            outcome = outcome with { IsFavorite = locations.Count > 0 };
         }
-        await RecordConfirmedFavoriteAsync(session, key, trackId, outcome.IsFavorite, ct).ConfigureAwait(false);
+        await RecordConfirmedFavoriteAsync(session, key, trackId, new(outcome.IsFavorite, locations), ct).ConfigureAwait(false);
         return outcome;
     }
 
-    private async Task RecordConfirmedFavoriteAsync(string session, string serverKey, string trackId, bool actualFavorite, CancellationToken ct)
+    private async Task RecordConfirmedFavoriteAsync(string session, string serverKey, string trackId, FavoriteState state, CancellationToken ct)
     {
         if (session != SessionKey) return;
+        var actualFavorite = state.IsFavorite;
+        var favKey = StripOnlinePrefix(trackId);
+        if (actualFavorite && state.Locations.Count > 0) _favoriteLocations[favKey] = state.Locations;
+        else _favoriteLocations.TryRemove(favKey, out _);
         _confirmedFavorites[trackId] = actualFavorite;
         if (actualFavorite) _favoriteTrackIds.Add(trackId);
-        else { _favoriteTrackIds.Remove(trackId); _favoriteLocations.TryRemove(StripOnlinePrefix(trackId), out _); }
+        else _favoriteTrackIds.Remove(trackId);
         var idx = _cachedTracks.FindIndex(t => t.Id == trackId);
         if (idx >= 0) _cachedTracks[idx] = _cachedTracks[idx] with { IsFavorite = actualFavorite };
         if (OpenMirror(serverKey) is { } mirror)
