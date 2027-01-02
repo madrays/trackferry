@@ -15,6 +15,7 @@ public sealed partial class PlaybackStore
     private string? _sourceQuality;
 
     private (long Generation, byte Codec) _played;
+    private byte PlayedCodec => _played.Generation == Volatile.Read(ref _playRequestGeneration) ? _played.Codec : (byte)0;
 
     /// <summary>先看当前音轨，曲库规格与实际编码相符时保留原有的详细标签。</summary>
     public string? CurrentQuality
@@ -22,8 +23,7 @@ public sealed partial class PlaybackStore
         get
         {
             if (!ViewingLocal) return _sourceQuality;
-            var codec = _played.Generation == Volatile.Read(ref _playRequestGeneration) ? _played.Codec : 0;
-            var actual = codec switch
+            var actual = PlayedCodec switch
             {
                 1 => "MP3",
                 2 => "AAC",
@@ -42,12 +42,19 @@ public sealed partial class PlaybackStore
         var generation = Volatile.Read(ref _playRequestGeneration);
         if (_played == (generation, codec)) return;
         var before = CurrentQuality;
+        var beforeTech = CurrentTech;
         _played = (generation, codec);
+        if (beforeTech != CurrentTech) CurrentTechChanged?.Invoke(this, CurrentTech);
         if (before != CurrentQuality) CurrentQualityChanged?.Invoke(this, CurrentQuality);
     }
 
     /// <summary>当前这首的完整 /api/tech 信息（含曲库真实存放来源 origin/origin_name/brand 与在线 upstream/source）。</summary>
-    public SongTech? CurrentTech { get; private set; }
+    public SongTech? CurrentTech =>
+        ViewingLocal && PlayedCodec == 3 && _sourceTech is { OriginalFormat: "dts" or "dts-wav" } tech
+            ? tech with { Format = tech.OriginalFormat, Label = tech.OriginalFormat.ToUpperInvariant(),
+                Kbps = 0, Bits = 0, SampleRate = 0, Known = true }
+            : _sourceTech;
+    private SongTech? _sourceTech;
 
     public event EventHandler<string?>? CurrentQualityChanged;
     public event EventHandler<SongTech?>? CurrentTechChanged;
@@ -133,8 +140,8 @@ public sealed partial class PlaybackStore
 
     private void SetTech(SongTech? tech)
     {
-        if (Equals(CurrentTech, tech)) return;
-        CurrentTech = tech;
-        CurrentTechChanged?.Invoke(this, tech);
+        if (Equals(_sourceTech, tech)) return;
+        _sourceTech = tech;
+        CurrentTechChanged?.Invoke(this, CurrentTech);
     }
 }

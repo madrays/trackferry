@@ -1654,7 +1654,8 @@ public sealed partial class HttpTrackFerryApiClient : ITrackFerryApiClient
             OriginName: Str("origin_name"),
             Brand: Str("brand"),
             Upstream: Str("upstream"),
-            Source: Str("source"));
+            Source: Str("source"),
+            OriginalFormat: DtsOriginalFormat(r) ?? "");
         return tech.Label.Length == 0 && tech.Format.Length == 0 && tech.Origin.Length == 0 && tech.Source.Length == 0 && tech.Upstream.Length == 0
             ? null
             : tech;

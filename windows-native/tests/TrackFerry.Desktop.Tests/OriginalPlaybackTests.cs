@@ -244,6 +244,28 @@ public sealed partial class PlaybackPreloadTests
     }
 
     [Fact]
+    public async Task FeiniuDtsDetailsFollowTheDecodedFileAndTheCompatibilityCopy()
+    {
+        using var api = new SettingsSafetyTests.LocalApi(path => path == "/api/tech" ? (200, """
+            {"format":"mp3","kbps":320,"label":"MP3 320k","known":true,"dts":true,"origin":"feiniu","original_format":"dts-wav"}
+            """) : (200, "{}"));
+        using var s = new Scene(api: api.Client);
+        s.Audio.HasLocalDecoder = true;
+        var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        s.Store.CurrentTechChanged += (_, tech) => { if (tech != null) loaded.TrySetResult(); };
+        await s.Store.PlayQueueAsync([First with { Format = "dts-wav" }]);
+        await loaded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        s.Audio.SelectedCodec = 3;
+        s.Tick(2);
+        Assert.Equal("dts-wav", s.Store.CurrentTech?.Format);
+        Assert.Equal(0, s.Store.CurrentTech?.Kbps);
+        s.Audio.SelectedCodec = 1;
+        s.Tick(3);
+        Assert.Equal("mp3", s.Store.CurrentTech?.Format);
+        Assert.Equal(320, s.Store.CurrentTech?.Kbps);
+    }
+
+    [Fact]
     public async Task ChangingCodecOnTheSameEntryOverridesTheOriginalLibraryFormat()
     {
         using var s = new Scene();
